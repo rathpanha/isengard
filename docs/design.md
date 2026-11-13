@@ -219,12 +219,18 @@ Add a row here whenever a new shared component is created.
   `overflow_y_scrollbar` never overflows — the wrapper just grows. Once a list
   is long (Java menus > 14 rows — 400px wide, 440px tall when scrolling — LSP > 8, JDK > 9) give it a definite `.h(…)` so
   it scrolls with a scrollbar.
+- **Failed server:** the start-up status item turns into a ghost `Button`
+  (danger `CircleAlert` + danger label `Java · <message> — Restart`, tooltip
+  "Restart the Java language server"); clicking restarts. In the LSP popover a
+  running / failed server row gets a ghost `RotateCw` before Remove.
 - **Server start-up status:** a language server that reports its own progress
   (jdtls `language/status`) shows it in the status bar, left of the JDK item:
   Kit `Spinner` + `Java · 24% Importing project …` (status mark, no button —
   nothing started it), danger `CircleAlert` + message on error, absent when
   ready. Text is cut at 44 characters.
-- **Reload project:** first row of the Maven / Gradle popovers — a ghost
+- **Reload project / Clean index…:** first row of the Maven / Gradle popovers —
+  ghost `RotateCw` and `Trash` buttons with labels (Clean index asks first via a
+  choice dialog: Cancel · **Clean & Restart** (danger outline) · Keep). Reload is a ghost
   `RotateCw` button with a label (icon present, so `.loading()` would work; the
   progress is the status-bar start-up item instead). Closes the menu.
 - **Run-menu loading:** follows the in-flight rule above — the control that

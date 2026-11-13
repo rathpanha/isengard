@@ -940,6 +940,15 @@ impl IsengardApp {
                                                 !server.installed && server.recipe.is_some();
                                             let can_remove = server.installed
                                                 && is_app_local(&server.process_key);
+                                            // A running or failed server can be started afresh.
+                                            let can_restart = matches!(
+                                                server.status,
+                                                ServerDisplayStatus::Running
+                                                    | ServerDisplayStatus::Error(_)
+                                            );
+                                            let app_restart = app.clone();
+                                            let popover_restart = popover.clone();
+                                            let key_restart = server.process_key.clone();
                                             h_flex()
                                                 .w_full()
                                                 .items_center()
@@ -989,6 +998,37 @@ impl IsengardApp {
                                                                         &key, window, cx,
                                                                     );
                                                                     this.focus_active_editor(
+                                                                        window, cx,
+                                                                    );
+                                                                    cx.notify();
+                                                                },
+                                                            );
+                                                        }),
+                                                    )
+                                                })
+                                                .when(can_restart, |row| {
+                                                    row.child(
+                                                        Button::new(SharedString::from(format!(
+                                                            "lsp-restart-{key_restart}"
+                                                        )))
+                                                        .ghost()
+                                                        .cursor_pointer()
+                                                        .xsmall()
+                                                        .icon(LucideIcon::RotateCw)
+                                                        .tooltip("Restart")
+                                                        .on_click(move |_, window, cx| {
+                                                            if let Some(p) =
+                                                                popover_restart.upgrade()
+                                                            {
+                                                                p.update(cx, |p, cx| {
+                                                                    p.dismiss(window, cx);
+                                                                });
+                                                            }
+                                                            let _ = app_restart.update(
+                                                                cx,
+                                                                |this, cx| {
+                                                                    this.lsp_catalog_open = false;
+                                                                    this.restart_lsp_servers(
                                                                         window, cx,
                                                                     );
                                                                     cx.notify();

@@ -5181,6 +5181,63 @@ fn a_changed_pom_reaches_the_run_menus_and_the_lombok_check(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+fn a_failed_java_server_offers_a_restart_in_the_status_bar(cx: &mut TestAppContext) {
+    use crate::lsp::LspEvent;
+    let h = Harness::new(cx);
+    let proj = h.folder("proj");
+    std::fs::write(proj.join("pom.xml"), "<project/>").unwrap();
+    h.open_folder(&proj, cx);
+    h.with_app(cx, |app, _, cx| {
+        app.handle_lsp_event(
+            LspEvent::Status {
+                server: "jdtls".into(),
+                kind: "Error".into(),
+                message: "Language server stopped".into(),
+            },
+            cx,
+        )
+    });
+    assert!(h.has("status-java-server", cx), "the failure is visible");
+    h.click("status-java-server", cx);
+    assert!(
+        !h.has("status-java-server", cx),
+        "Restart starts from a clean slate (the old failure is gone)"
+    );
+}
+
+#[gpui_kit::test]
+fn clean_index_asks_then_wipes_the_workspace_index(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    let proj = h.folder("proj");
+    std::fs::write(proj.join("pom.xml"), "<project/>").unwrap();
+    h.open_folder(&proj, cx);
+    let index = crate::lsp::java_data_dir(&proj);
+    std::fs::create_dir_all(index.join(".metadata")).unwrap();
+    std::fs::write(index.join(".metadata/.lock"), "x").unwrap();
+
+    h.click("status-maven", cx);
+    h.click("java-clean-maven", cx);
+    assert!(h.has("dialog-secondary", cx), "asks first");
+    h.click("dialog-primary", cx);
+    assert!(index.exists(), "Keep leaves the index alone");
+
+    h.click("status-maven", cx);
+    h.click("java-clean-maven", cx);
+    h.click("dialog-secondary", cx);
+    for _ in 0..100 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(10));
+        cx.run_until_parked();
+        if !index.exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(!index.exists(), "the index is gone");
+    let _ = std::fs::remove_dir_all(index);
+}
+
+#[gpui_kit::test]
 fn add_jdk_rejects_non_jdk_folder(cx: &mut TestAppContext) {
     let h = Harness::new(cx);
     let empty = h.folder("not-a-jdk");

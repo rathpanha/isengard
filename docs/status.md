@@ -179,6 +179,19 @@ What works today:
   module's classpath after the watch notification, and removing it is gone
   after `java.project.import` (classpath via `java.project.getClasspaths`,
   whose options argument must be a JSON **string**).
+  **Recovery:** a language server whose process ends on its own (crash, OOM
+  kill) is noticed — the event thread reports the exit with the client's
+  identity, so a late report never blames its replacement — marked failed
+  (LSP icon red, popover row red) and, for jdtls in a Java context, the
+  status-bar item becomes a danger **`Java · Language server stopped —
+  Restart`** button. Every running or failed server row in the LSP popover has
+  a **Restart** (`RotateCw`) button; Restart re-attaches the open tabs (it
+  restarts all servers). Opening another Java file after a crash also starts a
+  fresh server. **Clean index…** (Maven / Gradle menu, next to Reload project)
+  asks first, then stops jdtls, deletes its per-workspace index
+  (`<cache dir>/isengard/jdtls-data/<hash>`, off the UI thread) and restarts —
+  nothing in the project changes; the next import is a full one. Still manual:
+  if jdtls keeps dying on a big project, raise `java.jdtls_xmx`.
   **Run menu (Maven / Gradle):** a root with `pom.xml` or `build.gradle*` /
   `settings.gradle*` (Maven wins if both) adds its own status-bar button with the Material Maven /
   Gradle icon (one button per tool present) — its menu lists, per build folder, Maven: clean, compile, test, package, clean install (+

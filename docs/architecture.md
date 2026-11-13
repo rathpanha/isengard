@@ -339,6 +339,7 @@ src/
 │   ├── java.rs          jdtls launch: server JDK (21+), runtimes, -Xmx, -data dir
 │   ├── watched.rs       `didChangeWatchedFiles` params (files changed behind the server's back)
 │   ├── progress.rs      server start-up reports (`language/status`) → status-bar text
+│   ├── crash_tests.rs   (test) fake server that dies → exit event → marked failed
 │   ├── baseline.rs      (test, ignored) jdtls on a real Maven project: import / RSS / diagnostics
 │   ├── edits.rs         apply TextEdit / WorkspaceEdit to buffers
 │   ├── protocol.rs      Content-Length framing

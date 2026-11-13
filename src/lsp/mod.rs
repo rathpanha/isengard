@@ -9,6 +9,8 @@
 mod baseline;
 mod bridge;
 mod client;
+#[cfg(test)]
+mod crash_tests;
 mod edits;
 mod host;
 mod install;
@@ -30,6 +32,6 @@ pub use install::{
     InstallRecipe, bun_install, install_lombok, is_app_local, lsp_root, recipe_for_command,
     resolve_command, run_install, run_uninstall,
 };
-pub use java::{JDTLS_MIN_JAVA, JavaLaunch, find_lombok};
+pub use java::{JDTLS_MIN_JAVA, JavaLaunch, data_dir as java_data_dir, find_lombok};
 pub use progress::{PROGRESS_STALE, ProgressPhase};
 pub use watched::{FILE_CHANGED, FILE_CREATED, FILE_DELETED};

@@ -106,7 +106,7 @@ impl IsengardApp {
     /// jdtls start-up progress while a Java project is open: a spinner with the
     /// import step (`24% Importing project common`), or the error. Nothing
     /// once the server is ready.
-    pub(super) fn java_server_status(&self, cx: &App) -> Option<AnyElement> {
+    pub(super) fn java_server_status(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.file_tree.is_open() || !self.java_context() {
             return None;
         }
@@ -123,19 +123,20 @@ impl IsengardApp {
                     .test_support()
                     .into_any_element(),
             ),
+            // A stopped / failed server: the item is the way back.
             ProgressPhase::Error => Some(
-                row.child(
-                    Icon::new(LucideIcon::CircleAlert)
-                        .small()
-                        .text_color(cx.theme().danger),
-                )
-                .child(
-                    div()
-                        .text_color(cx.theme().danger)
-                        .child(format!("Java · {}", progress.message)),
-                )
-                .test_support()
-                .into_any_element(),
+                Button::new("status-java-server")
+                    .ghost()
+                    .cursor_pointer()
+                    .small()
+                    .icon(Icon::new(LucideIcon::CircleAlert).text_color(cx.theme().danger))
+                    .label(format!("Java · {} — Restart", progress.message))
+                    .text_color(cx.theme().danger)
+                    .tooltip("Restart the Java language server")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.restart_lsp_servers(window, cx);
+                    }))
+                    .into_any_element(),
             ),
             _ => None,
         }
@@ -603,19 +604,39 @@ fn build_menu_body(
     let on_reload = actions.act(Box::new(|this, window, cx| {
         this.reload_java_projects(window, cx)
     }));
+    let on_clean = actions.act(Box::new(|this, window, cx| {
+        this.offer_clean_java_workspace(window, cx)
+    }));
+    let clean_id = match tool {
+        Tool::Maven => "java-clean-maven",
+        Tool::Gradle => "java-clean-gradle",
+    };
     menu_body(rows + 1)
         .overflow_y_scrollbar()
         .child(
-            div().px_1().child(
-                Button::new(reload_id)
-                    .ghost()
-                    .cursor_pointer()
-                    .small()
-                    .icon(LucideIcon::RotateCw)
-                    .label("Reload project")
-                    .tooltip("Re-read the build files and import the projects again")
-                    .on_click(move |e, window, cx| on_reload(e, window, cx)),
-            ),
+            h_flex()
+                .px_1()
+                .gap_1()
+                .child(
+                    Button::new(reload_id)
+                        .ghost()
+                        .cursor_pointer()
+                        .small()
+                        .icon(LucideIcon::RotateCw)
+                        .label("Reload project")
+                        .tooltip("Re-read the build files and import the projects again")
+                        .on_click(move |e, window, cx| on_reload(e, window, cx)),
+                )
+                .child(
+                    Button::new(clean_id)
+                        .ghost()
+                        .cursor_pointer()
+                        .small()
+                        .icon(LucideIcon::Trash)
+                        .label("Clean index…")
+                        .tooltip("Delete the Java language server's index and restart it")
+                        .on_click(move |e, window, cx| on_clean(e, window, cx)),
+                ),
         )
         .children(builds.iter().map(|(b, build)| {
             let b = *b;

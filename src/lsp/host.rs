@@ -54,6 +54,13 @@ pub enum LspEvent {
         kind: String,
         message: String,
     },
+    /// The server's output ended: it exited (or crashed). `id` identifies the
+    /// client, so a late report about an old process is not blamed on its
+    /// replacement.
+    Exited {
+        server: String,
+        id: usize,
+    },
 }
 
 /// First-time "server missing" signal for the host UI (install dialog / toast).
@@ -174,6 +181,26 @@ impl LspHost {
     /// Apply a `language/status` report. Returns whether the display changed.
     pub fn apply_status(&mut self, server: &str, kind: &str, message: &str, now: Instant) -> bool {
         self.progress.apply(server, kind, message, now)
+    }
+
+    /// A server's process ended on its own (not through [`Self::stop_server`] /
+    /// [`Self::shutdown_all`], which remove it first). Marks it failed so the
+    /// UI can offer a restart. False for a stale report about an older process.
+    pub fn server_exited(&mut self, server: &str, id: usize) -> bool {
+        let Some(running) = self.servers.get(server) else {
+            return false;
+        };
+        if Arc::as_ptr(&running.client) as usize != id || running.client.is_alive() {
+            return false;
+        }
+        self.servers.remove(server);
+        self.lifecycle.insert(
+            server.to_string(),
+            ServerDisplayStatus::Error("language server stopped".into()),
+        );
+        self.progress
+            .apply(server, "Error", "Language server stopped", Instant::now());
+        true
     }
 
     /// The live client of `server` (e.g. to run a command off the UI thread).
@@ -880,6 +907,7 @@ impl LspHost {
                 Some(WorkspaceFolder { uri, name })
             })
             .collect();
+        let client_id = Arc::as_ptr(&client) as usize;
         let client_for_events = client;
 
         std::thread::Builder::new()
@@ -944,6 +972,11 @@ impl LspHost {
                         }
                     }
                 }
+                // The reader ended: the process is gone.
+                let _ = events_tx.send(LspEvent::Exited {
+                    server: server.clone(),
+                    id: client_id,
+                });
             })
             .context("spawn LSP event thread")?;
         Ok(())

@@ -437,6 +437,56 @@ impl IsengardApp {
         self.refresh_java_services(cx);
     }
 
+    /// Maven / Gradle menu → Clean Java index…: ask first (the next import is
+    /// a full one, a minute on a big project), then wipe and restart jdtls.
+    pub(super) fn offer_clean_java_workspace(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_choice_dialog(
+            "Clean the Java index?",
+            "This deletes the Java language server's index for this workspace and restarts \
+             it. Nothing in your project changes, but the next import starts from scratch \
+             and takes longer. Use it when IntelliSense is stuck or shows stale errors.",
+            "Clean & Restart",
+            "Keep",
+            |this, window, cx| this.clean_java_workspace(window, cx),
+            |_, _, _| {},
+            window,
+            cx,
+        );
+    }
+
+    /// Stop jdtls, delete its per-workspace index, start it again.
+    pub(super) fn clean_java_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(folder) = self.workspace.folders().first().cloned() else {
+            return;
+        };
+        let dir = crate::lsp::java_data_dir(&folder);
+        let paths = self.lsp.stop_server("jdtls");
+        self.clear_lsp_providers_for_paths(&paths, cx);
+        notify_success("Cleaning the Java index…", window, cx);
+        cx.spawn_in(window, async move |this, window| {
+            let result = window
+                .background_spawn(async move {
+                    match std::fs::remove_dir_all(&dir) {
+                        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                        _ => Ok(()),
+                    }
+                })
+                .await;
+            this.update_in(window, |this, window, cx| match result {
+                Ok(()) => this.restart_lsp_servers(window, cx),
+                Err(err) => {
+                    notify_error(format!("Could not clean the Java index: {err}"), window, cx)
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Maven / Gradle menu → Reload project: re-read the build files and make
     /// jdtls import the projects again (`java.project.import`). Progress shows
     /// in the status bar like the first import.

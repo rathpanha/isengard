@@ -80,6 +80,11 @@ impl IsengardApp {
                     cx.notify();
                 }
             }
+            LspEvent::Exited { server, id } => {
+                if self.lsp.server_exited(&server, id) {
+                    cx.notify();
+                }
+            }
             LspEvent::ApplyEdit(edit) => {
                 let weak = cx.weak_entity();
                 cx.spawn(async move |_, cx| {

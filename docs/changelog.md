@@ -3,6 +3,7 @@
 Newest first. Append **one** bullet per change here only — never duplicate in
 status, architecture, or design. See [README.md](README.md).
 
+- **2026-11-13** — Java step 0.5: a server that exits on its own is detected and marked failed; status-bar Restart button for jdtls, Restart per row in the LSP popover; Clean index… (wipe jdtls's per-workspace index and restart) in the Maven / Gradle menus.
 - **2026-11-13** — Java step 0.4: file changes (pom / Gradle / `.java`) are forwarded to jdtls (`didChangeWatchedFiles`), jdtls re-imports automatically (`updateBuildConfiguration: automatic`), and the Maven / Gradle menus get Reload project (`java.project.import`). Verified on the real project via classpath checks.
 - **2026-11-13** — Java step 0.3: jdtls import progress (`language/status`) in the status bar (spinner + step, error, hidden when ready) and in the LSP popover row; baseline test replays the real reports through it.
 - **2026-11-12** — Java step 0.2: jdtls loads Lombok as a `-javaagent` when the project uses it (jar from the jdtls Install, `~/.m2`, or a one-time download offer) — false "blank final field" errors gone on the real project (4/10 → 0/14 sampled files); launcher script refreshed at launch.
