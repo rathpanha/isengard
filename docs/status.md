@@ -561,6 +561,18 @@ What works today:
 - Windows: the agent (ACP) subprocess is spawned inside the SDK, not via
   `process::command`; unverified whether it flashes a console window.
 - Terminal scrollback UI is still minimal.
+- Java: jdtls starts when the first Java tab opens, not when the folder
+  opens, so the first hover / completion waits for import (~7 s warm). A
+  crashed jdtls is not restarted automatically (the status-bar Restart is
+  manual) and Restart in the LSP popover restarts every server. Services with
+  the same class name in different folders look identical in the menu (no
+  tooltip on plain rows); Java 21 instance `void main()` is not detected as
+  runnable; run configurations have no env / VM options / working dir;
+  plain terminal tabs opened before a JDK pick keep their old `JAVA_HOME`.
+  Untested: Windows `.cmd` launchers, macOS, Gradle projects, Kotlin / Groovy,
+  JDK-21-only machines, multi-root Java, annotation processors other than
+  MapStruct, and the editor's own hover / completion / rename UI against a
+  real jdtls (see the Java roadmap).
 - Windows installer / updater: not yet smoke-tested on a clean PC (needs a
   second release to exercise update-to).
 
@@ -631,6 +643,24 @@ model so the UI does not wait on Cursor’s catalog re-fetch. Composer Model
 menus use a fixed ~240px scroll viewport when long. Tool permissions
 auto-allow on Cursor (`--force` + client AllowAlways); Claude still
 prompts. Core chat/tools should work on stock ACP once Phase 0 passes.
+
+### Java (IntelliJ-lite) — phased
+
+Goal: use Isengard instead of IntelliJ for day-to-day Spring / Maven work
+(IntelliJ's RAM is the reason). Phase 0 is what exists; everything else is
+**todo** unless marked.
+
+| Phase | Goal | Status |
+| --- | --- | --- |
+| **0** | jdtls trustworthy on a real project: baseline (import, RSS, no repo pollution), Lombok agent, import progress, reload on pom / Java changes + Reload project, crash detection + Restart + Clean index, 15 editor-job checks, library sources (`jdt://`) | **done** (see the Java block above; ignored tests `jdtls_baseline`, `jdtls_features`, `go_to_definition_with_real_jdtls`) |
+| **0b** | Finish verifying Phase 0 by hand and in tests: hover card, completion popup, rename dialog and **cross-file rename** through the real UI; format-on-save's first-save diff noise; start jdtls when the Java folder opens (prewarm); JDK-21-only machine; Windows / macOS launchers; Gradle; Kotlin / Groovy; multi-root Java; annotation processors beyond MapStruct; OOM guidance (`java.jdtls_xmx`) | **todo** |
+| **1** | Daily-driver gaps: **Problems panel**; **find-usages panel** (references); **go to class / symbol** box (`workspace/symbol`); **outline** view (`documentSymbol`); generate-code actions (getters, constructors, `toString`, `equals`) and Organize Imports reachable from a shortcut / menu; run-configuration depth (env vars, VM options, program args, working dir, Spring profile, Maven profiles, skip-tests toggle); clickable `:port` (open browser / Swagger); disambiguate same-named services (tooltip with module); Restart for non-service tasks; persist the accordion's open state; auto-restart jdtls after a crash (with back-off) and restart only the failed server | **todo** (language-server side already answers most of these) |
+| **2** | **Test runner**: run a test class / method (gutter or menu), JUnit results tree with output, re-run failed | **todo** |
+| **3** | **Debugger**: DAP client, `java-debug` plugin in jdtls (`java.debug.startDebugSession`), breakpoints in the editor gutter (needs a patch to the vendored Kit `Editor`: no gutter-click / breakpoint hook today), debug panel (call stack, variables, watches, step controls), Run/Debug icons next to `main` | **todo** (large; own project) |
+| **4** | Spring and containers: Spring Boot language server for `application.yml` / `.properties` completion; endpoints list (`@RequestMapping` routes); `.http` file runner; Docker Compose up / down panel (the pod use case beyond running several instances) | **todo** |
+
+Deliberately not planned: database client (use DBeaver), profiler /
+coverage, UML diagrams, Local History (git covers it).
 
 ### Other deferred
 
