@@ -85,7 +85,10 @@ fn eclipse_files(root: &Path) -> BTreeSet<PathBuf> {
         .build();
     for entry in walk.flatten() {
         let name = entry.file_name().to_string_lossy();
-        if matches!(name.as_ref(), ".project" | ".classpath" | ".factorypath" | ".settings") {
+        if matches!(
+            name.as_ref(),
+            ".project" | ".classpath" | ".factorypath" | ".settings"
+        ) {
             found.insert(entry.into_path());
         }
     }
@@ -94,9 +97,14 @@ fn eclipse_files(root: &Path) -> BTreeSet<PathBuf> {
 
 fn rss_kb(pid: u32, field: &str) -> Option<u64> {
     let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
-    status
-        .lines()
-        .find_map(|l| l.strip_prefix(field)?.trim().trim_end_matches("kB").trim().parse().ok())
+    status.lines().find_map(|l| {
+        l.strip_prefix(field)?
+            .trim()
+            .trim_end_matches("kB")
+            .trim()
+            .parse()
+            .ok()
+    })
 }
 
 /// Server → client traffic: log it, answer what jdtls waits for.
@@ -120,11 +128,15 @@ fn handle(client: &LspClient, report: &Mutex<Report>, folders: &Value, msg: Inco
                     if !title.is_empty() {
                         r.progress_titles.insert(title.clone());
                     }
-                    if v["kind"] != "report" || v["percentage"].as_u64().is_some_and(|p| p % 25 == 0)
+                    if v["kind"] != "report"
+                        || v["percentage"].as_u64().is_some_and(|p| p % 25 == 0)
                     {
                         let kind = v["kind"].as_str().unwrap_or("?");
                         let msg = v["message"].as_str().unwrap_or("");
-                        r.log(format!("$/progress {kind} {title} {msg} {}", v["percentage"]));
+                        r.log(format!(
+                            "$/progress {kind} {title} {msg} {}",
+                            v["percentage"]
+                        ));
                     }
                 }
                 "language/progressReport" => {
@@ -160,7 +172,11 @@ fn handle(client: &LspClient, report: &Mutex<Report>, folders: &Value, msg: Inco
             }
         }
         Incoming::ServerRequest { id, method, params } => {
-            report.lock().unwrap().methods.insert(format!("(request) {method}"));
+            report
+                .lock()
+                .unwrap()
+                .methods
+                .insert(format!("(request) {method}"));
             let result = match method.as_str() {
                 "workspace/configuration" => {
                     let n = params["items"].as_array().map_or(1, Vec::len);
@@ -199,16 +215,25 @@ fn jdtls_baseline_on_a_real_maven_project() {
 
     let jdks = crate::jdk::scan(&[]);
     let xmx = std::env::var("ISENGARD_JDTLS_XMX").ok();
+    let lombok = crate::java_tasks::uses_lombok(std::slice::from_ref(&root))
+        .then(java::find_lombok)
+        .flatten();
     let launch = JavaLaunch::from_jdks(&jdks, jdks.first(), xmx.as_deref())
-        .expect("a JDK 21+ must be installed");
+        .expect("a JDK 21+ must be installed")
+        .with_lombok(lombok.clone());
     let mut spec = registry::resolve(Language::Java, &LspSettings::default()).unwrap();
     launch.apply(&mut spec, &root, super::install::is_app_local("jdtls"));
     let mut init = initialize_params(std::slice::from_ref(&root), &spec.command).unwrap();
     init.initialization_options = Some(launch.init_options());
 
     eprintln!("project : {}", root.display());
-    eprintln!("server  : JDK {} ({})", jdks[0].major, launch.server_home.display());
+    eprintln!(
+        "server  : JDK {} ({})",
+        jdks[0].major,
+        launch.server_home.display()
+    );
     eprintln!("heap    : -Xmx{}", launch.xmx);
+    eprintln!("lombok  : {lombok:?}");
     let report = Arc::new(Mutex::new(Report {
         start: Some(Instant::now()),
         ..Default::default()
@@ -249,13 +274,27 @@ fn jdtls_baseline_on_a_real_maven_project() {
             .iter()
             .filter_map(|p| {
                 let text = std::fs::read_to_string(p).ok()?;
-                markers.iter().any(|m| text.contains(m)).then_some((p.clone(), text))
+                markers
+                    .iter()
+                    .any(|m| text.contains(m))
+                    .then_some((p.clone(), text))
             })
             .take(n)
             .collect()
     };
     let groups = [
-        ("lombok", pick(&["@Slf4j", "@RequiredArgsConstructor", "@Builder", "@Data"], 4)),
+        (
+            "lombok",
+            pick(
+                &["@Slf4j", "@RequiredArgsConstructor", "@Builder", "@Data"],
+                4,
+            ),
+        ),
+        // Callers of generated members: `.builder()`, `log.…`, getters of @Data.
+        (
+            "lombok user",
+            pick(&[".builder()", "log.info(", "log.error("], 4),
+        ),
         ("mapstruct", pick(&["@Mapper("], 3)),
         ("mapper user", pick(&["Mapper mapper", "Mapper;"], 3)),
     ];
@@ -274,7 +313,8 @@ fn jdtls_baseline_on_a_real_maven_project() {
     while Instant::now() < wait_until {
         let r = report.lock().unwrap();
         let all = opened.iter().all(|(_, p)| {
-            r.diagnostics.contains_key(&path_to_uri(p).unwrap().to_string())
+            r.diagnostics
+                .contains_key(&path_to_uri(p).unwrap().to_string())
         });
         drop(r);
         if all {
@@ -288,7 +328,11 @@ fn jdtls_baseline_on_a_real_maven_project() {
         let r = report.lock().unwrap();
         for (label, path) in &opened {
             let key = path_to_uri(path).unwrap().to_string();
-            let rel = path.strip_prefix(&root).unwrap_or(path).display().to_string();
+            let rel = path
+                .strip_prefix(&root)
+                .unwrap_or(path)
+                .display()
+                .to_string();
             match r.diagnostics.get(&key) {
                 None => eprintln!("[{label}] {rel}: (no diagnostics published)"),
                 Some(list) => {
@@ -296,7 +340,11 @@ fn jdtls_baseline_on_a_real_maven_project() {
                     if !errors.is_empty() {
                         error_files += 1;
                     }
-                    eprintln!("[{label}] {rel}: {} error(s), {} other", errors.len(), list.len() - errors.len());
+                    eprintln!(
+                        "[{label}] {rel}: {} error(s), {} other",
+                        errors.len(),
+                        list.len() - errors.len()
+                    );
                     for (_, line, msg) in errors.iter().take(3) {
                         eprintln!("      line {}: {msg}", line + 1);
                     }
@@ -311,7 +359,10 @@ fn jdtls_baseline_on_a_real_maven_project() {
     let created: Vec<_> = after.difference(&before).collect();
     eprintln!("\n=== footprint ===");
     eprintln!("jdtls peak RSS {} MB (-Xmx{})", hwm / 1024, launch.xmx);
-    eprintln!("Eclipse metadata written into the project: {} path(s)", created.len());
+    eprintln!(
+        "Eclipse metadata written into the project: {} path(s)",
+        created.len()
+    );
     for p in created.iter().take(5) {
         eprintln!("      {}", p.strip_prefix(&root).unwrap_or(p).display());
     }

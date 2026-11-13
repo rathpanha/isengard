@@ -5038,6 +5038,31 @@ fn start_all_without_wrappers_uses_the_tool_probe(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_project_that_uses_lombok_is_noticed_and_the_download_is_offered(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    let plain = h.folder("plain");
+    std::fs::write(plain.join("pom.xml"), "<project/>").unwrap();
+    h.open_folder(&plain, cx);
+    assert!(!cx.read(|cx| h.app.read(cx).java_lombok));
+
+    let lombok = h.folder("lombok-app");
+    std::fs::write(
+        lombok.join("pom.xml"),
+        "<dependency><artifactId>lombok</artifactId></dependency>",
+    )
+    .unwrap();
+    h.open_folder(&lombok, cx);
+    assert!(
+        cx.read(|cx| h.app.read(cx).java_lombok),
+        "pom mentions Lombok"
+    );
+
+    h.with_app(cx, |app, window, cx| app.offer_lombok_download(window, cx));
+    assert!(h.has("dialog-primary", cx), "Download");
+    assert!(h.has("dialog-secondary", cx), "Not now");
+}
+
+#[gpui_kit::test]
 fn add_jdk_rejects_non_jdk_folder(cx: &mut TestAppContext) {
     let h = Harness::new(cx);
     let empty = h.folder("not-a-jdk");

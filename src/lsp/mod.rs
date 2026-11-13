@@ -25,7 +25,7 @@ pub use host::{
     apply_diagnostics, path_for_diagnostics,
 };
 pub use install::{
-    InstallRecipe, bun_install, is_app_local, recipe_for_command, resolve_command, run_install,
-    run_uninstall,
+    InstallRecipe, bun_install, install_lombok, is_app_local, lsp_root, recipe_for_command,
+    resolve_command, run_install, run_uninstall,
 };
-pub use java::{JDTLS_MIN_JAVA, JavaLaunch};
+pub use java::{JDTLS_MIN_JAVA, JavaLaunch, find_lombok};

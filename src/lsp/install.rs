@@ -827,8 +827,51 @@ fn jdtls_config_dir() -> &'static str {
     }
 }
 
+/// Lombok agent jar the launcher can load (`ISENGARD_JDTLS_LOMBOK`). Without
+/// it jdtls does not see Lombok-generated members and reports false errors.
+const LOMBOK_VERSION: &str = "1.18.48";
+
+/// `…/lsp/pkg/jdtls/lombok.jar` — fetched by the jdtls Install (or on demand).
+pub fn lombok_jar_path(root: &Path) -> PathBuf {
+    pkg_dir(root, "jdtls").join("lombok.jar")
+}
+
+/// Download the pinned Lombok jar next to jdtls (`jdtls` need not be installed).
+pub fn install_lombok(root: &Path) -> Result<(), String> {
+    let bytes = download(&format!(
+        "https://repo1.maven.org/maven2/org/projectlombok/lombok/{LOMBOK_VERSION}/\
+         lombok-{LOMBOK_VERSION}.jar"
+    ))?;
+    let dest = lombok_jar_path(root);
+    fs::create_dir_all(dest.parent().unwrap()).map_err(|e| e.to_string())?;
+    let tmp = dest.with_extension("part");
+    fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, &dest).map_err(|e| e.to_string())
+}
+
+/// Rewrite the installed `jdtls` launcher when this build's script differs
+/// (a launcher from an older version lacks newer env switches). No-op while
+/// jdtls is not installed app-locally.
+pub fn refresh_jdtls_launcher() -> io::Result<()> {
+    let root = lsp_root();
+    let pkg = pkg_dir(&root, "jdtls");
+    if !pkg.join("plugins").is_dir() {
+        return Ok(());
+    }
+    let windows = cfg!(windows);
+    let script = jdtls_launcher(&pkg, jdtls_config_dir(), windows);
+    let dest = bin_dir(&root).join(if windows { "jdtls.cmd" } else { "jdtls" });
+    if fs::read_to_string(&dest).is_ok_and(|current| current == script) {
+        return Ok(());
+    }
+    fs::create_dir_all(bin_dir(&root))?;
+    fs::write(&dest, script)?;
+    set_executable(&dest).map_err(io::Error::other)
+}
+
 /// `jdtls` launcher. Env: `ISENGARD_JAVA` (java binary), `ISENGARD_JDTLS_DATA`
-/// (workspace index dir), `ISENGARD_JDTLS_XMX` (heap cap, default 1g).
+/// (workspace index dir), `ISENGARD_JDTLS_XMX` (heap cap, default 1g),
+/// `ISENGARD_JDTLS_LOMBOK` (Lombok jar, loaded as a `-javaagent`).
 fn jdtls_launcher(pkg: &Path, config: &str, windows: bool) -> String {
     let pkg = pkg.display();
     const JVM: &str = "-Declipse.application=org.eclipse.jdt.ls.core.id1 \
@@ -840,14 +883,15 @@ fn jdtls_launcher(pkg: &Path, config: &str, windows: bool) -> String {
         format!(
             "@echo off\r\nsetlocal\r\nif \"%ISENGARD_JAVA%\"==\"\" set ISENGARD_JAVA=java\r\n\
              if \"%ISENGARD_JDTLS_XMX%\"==\"\" set ISENGARD_JDTLS_XMX=1g\r\n\
+             set LOMBOK=\r\nif defined ISENGARD_JDTLS_LOMBOK set LOMBOK=\"-javaagent:%ISENGARD_JDTLS_LOMBOK%\"\r\n\
              for %%f in (\"{pkg}\\plugins\\org.eclipse.equinox.launcher_*.jar\") do set JAR=%%f\r\n\
-             \"%ISENGARD_JAVA%\" {jvm} -Xmx%ISENGARD_JDTLS_XMX% -jar \"%JAR%\" \
+             \"%ISENGARD_JAVA%\" %LOMBOK% {jvm} -Xmx%ISENGARD_JDTLS_XMX% -jar \"%JAR%\" \
              -configuration \"{pkg}\\{config}\" -data \"%ISENGARD_JDTLS_DATA%\" %*\r\n"
         )
     } else {
         format!(
             "#!/bin/sh\nJAR=$(ls \"{pkg}\"/plugins/org.eclipse.equinox.launcher_*.jar | head -n 1)\n\
-             exec \"${{ISENGARD_JAVA:-java}}\" {JVM} -Xmx\"${{ISENGARD_JDTLS_XMX:-1g}}\" \
+             exec \"${{ISENGARD_JAVA:-java}}\" ${{ISENGARD_JDTLS_LOMBOK:+\"-javaagent:$ISENGARD_JDTLS_LOMBOK\"}} {JVM} -Xmx\"${{ISENGARD_JDTLS_XMX:-1g}}\" \
              -jar \"$JAR\" -configuration \"{pkg}/{config}\" \
              -data \"${{ISENGARD_JDTLS_DATA:?}}\" \"$@\"\n"
         )
@@ -868,6 +912,11 @@ fn install_jdtls(recipe: &InstallRecipe, root: &Path) -> Result<(), String> {
         .map_err(|e| format!("tar.gz extract: {e}"))?;
     if !pkg.join("plugins").is_dir() {
         return Err("jdtls archive has no plugins/ folder".into());
+    }
+    // Lombok support is optional: a failed fetch must not fail the install.
+    // `lombok.jar` lives in `pkg/jdtls`, which was just unpacked fresh.
+    if let Err(err) = install_lombok(root) {
+        log::warn!("lombok.jar not downloaded: {err}");
     }
     let windows = cfg!(windows);
     let script = jdtls_launcher(&pkg, jdtls_config_dir(), windows);
@@ -1173,8 +1222,13 @@ mod tests {
         assert!(sh.contains("-Xmx\"${ISENGARD_JDTLS_XMX:-1g}\""));
         assert!(sh.contains("-configuration \"/p/jdtls/config_linux\""));
         assert!(sh.contains("-data \"${ISENGARD_JDTLS_DATA:?}\""));
+        assert!(
+            sh.contains("${ISENGARD_JDTLS_LOMBOK:+\"-javaagent:$ISENGARD_JDTLS_LOMBOK\"}"),
+            "Lombok agent is one word even when the path has spaces"
+        );
         let cmd = jdtls_launcher(Path::new("C:\\p"), "config_win", true);
         assert!(cmd.contains("-Xmx%ISENGARD_JDTLS_XMX%"));
+        assert!(cmd.contains("-javaagent:%ISENGARD_JDTLS_LOMBOK%"));
         assert!(cmd.contains("config_win"));
     }
 
@@ -1188,6 +1242,10 @@ mod tests {
         run_install_in(&recipe_for_command("jdtls").unwrap(), tmp.path()).unwrap();
         let launcher = resolve_command_in("jdtls", tmp.path()).unwrap();
         assert!(launcher.starts_with(tmp.path()));
+        assert!(
+            lombok_jar_path(tmp.path()).is_file(),
+            "Install also fetches the Lombok agent"
+        );
         let data = tmp.path().join("data");
         let mut child = std::process::Command::new(launcher)
             .env("ISENGARD_JDTLS_DATA", &data)

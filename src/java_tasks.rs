@@ -293,6 +293,30 @@ impl Service {
     }
 }
 
+/// Does any build file under `folders` mention Lombok? (jdtls then needs the
+/// agent.) Bounded walk over build files only; skips build output.
+pub fn uses_lombok(folders: &[PathBuf]) -> bool {
+    use ignore::WalkBuilder;
+    const BUILD_FILES: [&str; 3] = ["pom.xml", "build.gradle", "build.gradle.kts"];
+    const SKIP: [&str; 4] = ["target", "build", "node_modules", ".git"];
+    folders.iter().any(|root| {
+        WalkBuilder::new(root)
+            .hidden(true)
+            .require_git(false)
+            .max_depth(Some(8))
+            .filter_entry(|e| !SKIP.iter().any(|d| e.file_name() == *d))
+            .build()
+            .flatten()
+            .filter(|e| {
+                BUILD_FILES
+                    .iter()
+                    .any(|n| e.file_name().to_str() == Some(n))
+            })
+            .take(2000)
+            .any(|e| std::fs::read_to_string(e.path()).is_ok_and(|t| t.contains("lombok")))
+    })
+}
+
 /// Group key of a Maven / Gradle task or saved run configuration.
 pub fn task_group_key(root: &Path, label: &str) -> String {
     format!("task:{}:{label}", root.display())
@@ -650,6 +674,27 @@ mod tests {
         assert_ne!(
             child_sid, our_sid,
             "must not share our controlling terminal"
+        );
+    }
+
+    #[test]
+    fn lombok_is_found_in_any_module_build_file() {
+        let none = dir_with(&[("pom.xml", "<project/>")]);
+        assert!(!uses_lombok(&[none.path().to_path_buf()]));
+
+        let nested = tempfile::tempdir().unwrap();
+        let module = nested.path().join("svc/api");
+        std::fs::create_dir_all(&module).unwrap();
+        std::fs::write(nested.path().join("pom.xml"), "<project/>").unwrap();
+        std::fs::write(module.join("pom.xml"), "<artifactId>lombok</artifactId>").unwrap();
+        assert!(uses_lombok(&[nested.path().to_path_buf()]));
+
+        let built = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(built.path().join("target")).unwrap();
+        std::fs::write(built.path().join("target/pom.xml"), "lombok").unwrap();
+        assert!(
+            !uses_lombok(&[built.path().to_path_buf()]),
+            "build output is skipped"
         );
     }
 }

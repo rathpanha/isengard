@@ -143,10 +143,18 @@ What works today:
   ~7 s, RSS ~1.2 GB / peak ~1.4 GB at `-Xmx1g`, writes **no** Eclipse metadata
   into the project, reports progress only through `language/status`
   (`Starting` with a % message → `ProjectStatus` → `Started` → `ServiceReady`;
-  no `$/progress`, which needs the client capability). **Lombok does not work
-  yet**: `@RequiredArgsConstructor` classes get "blank final field may not
-  have been initialized" (4 of 10 sampled files); MapStruct interfaces show no
-  errors.
+  no `$/progress`, which needs the client capability). **Lombok:** when any
+  `pom.xml` / `build.gradle*` under the folders mentions `lombok` (bounded
+  walk, skips `target` / `build`), jdtls starts with a `-javaagent` for it —
+  without that, `@RequiredArgsConstructor` etc. gave false "blank final field
+  may not have been initialized" errors (4 of 10 sampled files; now 0 of 14).
+  The jar is Isengard's own pinned `lombok.jar` (1.18.48, fetched by the jdtls
+  **Install** into `…/lsp/pkg/jdtls/`), else the newest `lombok-*.jar` in
+  `~/.m2`; with neither, a **Download Lombok?** dialog (once per run) fetches
+  the pinned jar from Maven Central, then restarts the language servers.
+  Adding Lombok to a build file restarts them too. The installed `jdtls`
+  launcher script is rewritten at launch when this build's differs. MapStruct
+  interfaces show no errors.
   **Run menu (Maven / Gradle):** a root with `pom.xml` or `build.gradle*` /
   `settings.gradle*` (Maven wins if both) adds its own status-bar button with the Material Maven /
   Gradle icon (one button per tool present) — its menu lists, per build folder, Maven: clean, compile, test, package, clean install (+

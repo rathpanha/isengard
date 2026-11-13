@@ -26,6 +26,8 @@ pub struct JavaLaunch {
     /// The user's project JDK (jdtls' default runtime).
     pub project_home: Option<PathBuf>,
     pub xmx: String,
+    /// Lombok jar to load as a `-javaagent` (the project uses Lombok).
+    pub lombok: Option<PathBuf>,
 }
 
 impl JavaLaunch {
@@ -44,7 +46,13 @@ impl JavaLaunch {
                 .filter(|s| !s.is_empty())
                 .unwrap_or(DEFAULT_XMX)
                 .to_string(),
+            lombok: None,
         })
+    }
+
+    pub fn with_lombok(mut self, lombok: Option<PathBuf>) -> Self {
+        self.lombok = lombok;
+        self
     }
 
     /// Env / args for the resolved `jdtls`. Isengard's own launcher reads
@@ -55,6 +63,8 @@ impl JavaLaunch {
         let _ = std::fs::create_dir_all(&data);
         let java = java_exe(&self.server_home);
         if app_local {
+            // An older launcher script lacks newer switches (e.g. Lombok).
+            let _ = super::install::refresh_jdtls_launcher();
             spec.env.extend([
                 ("ISENGARD_JAVA".into(), java.to_string_lossy().into_owned()),
                 ("ISENGARD_JDTLS_XMX".into(), self.xmx.clone()),
@@ -63,7 +73,18 @@ impl JavaLaunch {
                     data.to_string_lossy().into_owned(),
                 ),
             ]);
+            if let Some(lombok) = &self.lombok {
+                spec.env.push((
+                    "ISENGARD_JDTLS_LOMBOK".into(),
+                    lombok.to_string_lossy().into_owned(),
+                ));
+            }
         } else {
+            if let Some(lombok) = &self.lombok {
+                // The Python launcher forwards `--jvm-arg` to the JVM.
+                spec.args
+                    .push(format!("--jvm-arg=-javaagent:{}", lombok.display()));
+            }
             spec.env.push((
                 "JAVA_HOME".into(),
                 self.server_home.to_string_lossy().into_owned(),
@@ -88,6 +109,39 @@ impl JavaLaunch {
             .collect();
         json!({ "settings": { "java": { "configuration": { "runtimes": runtimes } } } })
     }
+}
+
+/// The Lombok agent for jdtls: Isengard's own jar (newest pinned release, so it
+/// understands the newest JDKs) first, else the newest `lombok-*.jar` in the
+/// local Maven repository.
+pub fn find_lombok() -> Option<PathBuf> {
+    let m2 = dirs::home_dir().map(|h| h.join(".m2/repository/org/projectlombok/lombok"));
+    find_lombok_in(
+        &super::install::lombok_jar_path(&super::install::lsp_root()),
+        m2.as_deref(),
+    )
+}
+
+pub(super) fn find_lombok_in(app_local: &Path, m2_dir: Option<&Path>) -> Option<PathBuf> {
+    if app_local.is_file() {
+        return Some(app_local.to_path_buf());
+    }
+    let mut versions: Vec<(Vec<u32>, PathBuf)> = std::fs::read_dir(m2_dir?)
+        .ok()?
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let nums: Vec<u32> = name
+                .split('.')
+                .map(str::parse)
+                .collect::<Result<_, _>>()
+                .ok()?;
+            let jar = entry.path().join(format!("lombok-{name}.jar"));
+            jar.is_file().then_some((nums, jar))
+        })
+        .collect();
+    versions.sort();
+    versions.pop().map(|(_, jar)| jar)
 }
 
 /// jdtls execution-environment name: `JavaSE-1.8`, `JavaSE-17`, …
@@ -183,5 +237,27 @@ mod tests {
     #[test]
     fn data_dir_differs_per_folder() {
         assert_ne!(data_dir(Path::new("/a")), data_dir(Path::new("/b")));
+    }
+
+    #[test]
+    fn lombok_prefers_our_jar_then_the_newest_in_m2() {
+        let dir = tempfile::tempdir().unwrap();
+        let m2 = dir.path().join("lombok");
+        for v in ["1.18.9", "1.18.34", "1.18.46"] {
+            let d = m2.join(v);
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join(format!("lombok-{v}.jar")), "").unwrap();
+        }
+        std::fs::create_dir_all(m2.join("1.18.99")).unwrap(); // no jar: skipped
+        let ours = dir.path().join("lombok.jar");
+        let found = find_lombok_in(&ours, Some(&m2)).unwrap();
+        assert!(
+            found.ends_with("1.18.46/lombok-1.18.46.jar"),
+            "numeric, not text, order"
+        );
+
+        std::fs::write(&ours, "").unwrap();
+        assert_eq!(find_lombok_in(&ours, Some(&m2)), Some(ours));
+        assert!(find_lombok_in(&dir.path().join("none.jar"), None).is_none());
     }
 }

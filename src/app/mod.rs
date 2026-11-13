@@ -250,6 +250,10 @@ pub struct IsengardApp {
     jdks_scanned: bool,
     /// The folders hold a Maven / Gradle build (recomputed on workspace change).
     java_project: bool,
+    /// A build file in the workspace mentions Lombok: jdtls needs its agent.
+    java_lombok: bool,
+    /// The Lombok download offer was shown this run.
+    java_lombok_offered: bool,
     /// Maven / Gradle builds in the workspace roots (the status-bar Run menu).
     java_builds: Vec<crate::java_tasks::Build>,
     /// Open Java status-bar popover (Maven / Gradle / Services).
@@ -513,6 +517,8 @@ impl IsengardApp {
             jdks: Vec::new(),
             jdks_scanned: false,
             java_project: false,
+            java_lombok: false,
+            java_lombok_offered: false,
             java_builds: Vec::new(),
             java_menu: None,
             java_services: Vec::new(),

@@ -124,11 +124,21 @@ impl IsengardApp {
     /// only older ones exist, say so once instead of failing silently.
     pub(super) fn refresh_java_launch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.ensure_jdks();
+        let lombok = if self.java_lombok {
+            crate::lsp::find_lombok()
+        } else {
+            None
+        };
+        if self.java_lombok && lombok.is_none() && !self.java_lombok_offered && !cfg!(test) {
+            self.java_lombok_offered = true;
+            self.offer_lombok_download(window, cx);
+        }
         let launch = crate::lsp::JavaLaunch::from_jdks(
             &self.jdks,
             self.active_jdk(),
             self.config.java.jdtls_xmx.as_deref(),
-        );
+        )
+        .map(|launch| launch.with_lombok(lombok));
         if launch.is_none() && !self.jdks.is_empty() && !self.jdtls_old_jdk_warned {
             self.jdtls_old_jdk_warned = true;
             notify_warning(
@@ -143,6 +153,47 @@ impl IsengardApp {
         }
         self.lsp.set_java(launch);
         self.sync_terminal_java_env(cx);
+    }
+
+    /// The project uses Lombok and no `lombok.jar` exists on this machine:
+    /// offer to fetch the pinned release into Isengard's data folder.
+    pub(super) fn offer_lombok_download(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_choice_dialog(
+            "Download Lombok?",
+            "This project uses Lombok. Without its agent, Java IntelliSense reports false \
+             errors (for example “blank final field may not have been initialized”). \
+             Download lombok.jar (2 MB) from Maven Central into Isengard's data folder?",
+            "Not now",
+            "Download",
+            |_, _, _| {},
+            |this, window, cx| this.download_lombok(window, cx),
+            window,
+            cx,
+        );
+    }
+
+    pub(super) fn download_lombok(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, window| {
+            let result = window
+                .background_spawn(
+                    async move { crate::lsp::install_lombok(&crate::lsp::lsp_root()) },
+                )
+                .await;
+            this.update_in(window, |this, window, cx| match result {
+                Ok(()) => {
+                    notify_success(
+                        "Lombok downloaded — restarting Java language server",
+                        window,
+                        cx,
+                    );
+                    this.refresh_java_launch(window, cx);
+                    this.restart_lsp_servers(window, cx);
+                }
+                Err(err) => notify_error(format!("Lombok download failed: {err}"), window, cx),
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Pick the project JDK; a running jdtls restarts to compile against it.

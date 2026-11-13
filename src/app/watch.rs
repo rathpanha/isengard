@@ -187,6 +187,21 @@ impl IsengardApp {
                     .is_some_and(|n| n == "pom.xml" || n == "build.gradle")
         }) {
             self.java_builds = crate::java_tasks::detect_all(self.workspace.folders());
+            if paths.iter().any(|p| {
+                p.file_name().is_some_and(|n| {
+                    n == "pom.xml" || n == "build.gradle" || n == "build.gradle.kts"
+                })
+            }) {
+                let lombok = crate::java_tasks::uses_lombok(self.workspace.folders());
+                if lombok && !self.java_lombok {
+                    // Lombok was just added to a build file: the running jdtls
+                    // has no agent yet, so start it again with one.
+                    self.java_lombok = true;
+                    self.refresh_java_launch(window, cx);
+                    self.restart_lsp_servers(window, cx);
+                }
+                self.java_lombok = lombok;
+            }
             self.refresh_java_services(cx);
         }
 
