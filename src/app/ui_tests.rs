@@ -5119,6 +5119,68 @@ fn the_status_bar_shows_jdtls_import_progress_until_it_is_ready(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
+fn reload_project_rereads_the_build_files(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    let proj = h.folder("proj");
+    let pom = proj.join("pom.xml");
+    std::fs::write(&pom, "<project/>").unwrap();
+    h.open_folder(&proj, cx);
+    assert!(!cx.read(|cx| h.app.read(cx).java_lombok));
+
+    // A pom edited behind the editor's back (git pull, a generator).
+    std::fs::write(
+        &pom,
+        "<dependency><artifactId>lombok</artifactId></dependency>",
+    )
+    .unwrap();
+    h.click("status-maven", cx);
+    assert!(
+        h.has("java-reload-maven", cx),
+        "Reload project is in the Maven menu"
+    );
+    h.click("java-reload-maven", cx);
+    assert!(
+        cx.read(|cx| h.app.read(cx).java_lombok),
+        "the build files were read again (no language server is running: only a warning)"
+    );
+    assert!(
+        cx.read(|cx| h.app.read(cx).java_menu.is_none()),
+        "the menu closes"
+    );
+}
+
+#[gpui_kit::test]
+fn a_changed_pom_reaches_the_run_menus_and_the_lombok_check(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    let proj = h.folder("proj");
+    let pom = proj.join("pom.xml");
+    std::fs::write(&pom, "<project/>").unwrap();
+    h.open_folder(&proj, cx);
+    std::fs::write(
+        &pom,
+        "<dependency><artifactId>lombok</artifactId></dependency>",
+    )
+    .unwrap();
+    h.with_app(cx, |app, window, cx| {
+        let change = crate::watch::FsChange {
+            path: pom.clone(),
+            structural: false,
+        };
+        app.java_files_changed(&[change], window, cx);
+    });
+    assert!(cx.read(|cx| h.app.read(cx).java_lombok));
+
+    // Not a Java file: nothing happens (and nothing panics).
+    h.with_app(cx, |app, window, cx| {
+        let change = crate::watch::FsChange {
+            path: proj.join("README.md"),
+            structural: true,
+        };
+        app.java_files_changed(&[change], window, cx);
+    });
+}
+
+#[gpui_kit::test]
 fn add_jdk_rejects_non_jdk_folder(cx: &mut TestAppContext) {
     let h = Harness::new(cx);
     let empty = h.folder("not-a-jdk");

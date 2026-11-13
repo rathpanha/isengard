@@ -381,6 +381,98 @@ impl IsengardApp {
         false
     }
 
+    /// Sources and build files changed on disk (a watcher batch): tell jdtls —
+    /// it only knows what the editor sends, so a pom edited by `git pull` or a
+    /// generator would otherwise go unnoticed — and keep the Run menus in step.
+    pub(super) fn java_files_changed(
+        &mut self,
+        batch: &[crate::watch::FsChange],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::lsp::{FILE_CHANGED, FILE_CREATED, FILE_DELETED};
+        let changes: Vec<(PathBuf, u8)> = batch
+            .iter()
+            .filter(|c| crate::java_tasks::is_jdtls_watched(&c.path))
+            .map(|c| {
+                let kind = match (c.structural, c.path.exists()) {
+                    (true, true) => FILE_CREATED,
+                    (true, false) => FILE_DELETED,
+                    (false, _) => FILE_CHANGED,
+                };
+                (c.path.clone(), kind)
+            })
+            .collect();
+        if changes.is_empty() {
+            return;
+        }
+        self.lsp.notify_watched_files("jdtls", &changes);
+        let build_changed = changes.iter().any(|(p, _)| {
+            p.extension().is_none_or(|e| e != "java")
+                && p.file_name().is_some_and(|n| n != "lombok.config")
+        });
+        self.refresh_java_build_info(build_changed, window, cx);
+    }
+
+    /// Re-read what the Run menus and the jdtls launch derive from the build
+    /// files: builds, services, and whether the project now uses Lombok.
+    fn refresh_java_build_info(
+        &mut self,
+        build_files_changed: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.java_builds = crate::java_tasks::detect_all(self.workspace.folders());
+        if build_files_changed {
+            let lombok = crate::java_tasks::uses_lombok(self.workspace.folders());
+            if lombok && !self.java_lombok {
+                // Lombok was just added to a build file: the running jdtls has
+                // no agent yet, so start it again with one.
+                self.java_lombok = true;
+                self.refresh_java_launch(window, cx);
+                self.restart_lsp_servers(window, cx);
+            }
+            self.java_lombok = lombok;
+        }
+        self.refresh_java_services(cx);
+    }
+
+    /// Maven / Gradle menu → Reload project: re-read the build files and make
+    /// jdtls import the projects again (`java.project.import`). Progress shows
+    /// in the status bar like the first import.
+    pub(super) fn reload_java_projects(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.refresh_java_build_info(true, window, cx);
+        let Some(client) = self.lsp.client_for_key("jdtls") else {
+            return notify_warning(
+                "The Java language server is not running — open a Java file first",
+                window,
+                cx,
+            );
+        };
+        notify_success("Reloading Java projects…", window, cx);
+        cx.spawn_in(window, async move |this, window| {
+            let result = window
+                .background_spawn(async move {
+                    client.request_raw(
+                        "workspace/executeCommand",
+                        serde_json::json!({ "command": "java.project.import", "arguments": [] }),
+                    )
+                })
+                .await;
+            this.update_in(window, |_, window, cx| {
+                // A big workspace can outlast the request timeout while the
+                // import carries on: only real failures are worth a toast.
+                if let Err(err) = result
+                    && !err.to_string().contains("timed out")
+                {
+                    notify_error(format!("Reload failed: {err:#}"), window, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Re-scan the workspace for runnable `main` classes (off the UI thread).
     pub(super) fn refresh_java_services(&mut self, cx: &mut Context<Self>) {
         self.java_services_gen += 1;

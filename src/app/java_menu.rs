@@ -185,7 +185,7 @@ impl IsengardApp {
                     app: app.clone(),
                     popover: cx.weak_entity(),
                 };
-                build_menu_body(&actions, &builds, &runs, cx)
+                build_menu_body(&actions, tool, &builds, &runs, cx)
             })
             .into_any_element()
     }
@@ -587,6 +587,7 @@ fn services_menu_body(
 
 fn build_menu_body(
     actions: &MenuActions,
+    tool: Tool,
     builds: &[(usize, Build)],
     runs: &[crate::config::RunConfig],
     cx: &mut App,
@@ -595,8 +596,27 @@ fn build_menu_body(
         .iter()
         .map(|(_, b)| 1 + b.tasks.len() + runs.iter().filter(|r| r.root == b.root).count())
         .sum();
-    menu_body(rows)
+    let reload_id = match tool {
+        Tool::Maven => "java-reload-maven",
+        Tool::Gradle => "java-reload-gradle",
+    };
+    let on_reload = actions.act(Box::new(|this, window, cx| {
+        this.reload_java_projects(window, cx)
+    }));
+    menu_body(rows + 1)
         .overflow_y_scrollbar()
+        .child(
+            div().px_1().child(
+                Button::new(reload_id)
+                    .ghost()
+                    .cursor_pointer()
+                    .small()
+                    .icon(LucideIcon::RotateCw)
+                    .label("Reload project")
+                    .tooltip("Re-read the build files and import the projects again")
+                    .on_click(move |e, window, cx| on_reload(e, window, cx)),
+            ),
+        )
         .children(builds.iter().map(|(b, build)| {
             let b = *b;
             let heading = build

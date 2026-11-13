@@ -107,7 +107,15 @@ impl JavaLaunch {
                 entry
             })
             .collect();
-        json!({ "settings": { "java": { "configuration": { "runtimes": runtimes } } } })
+        json!({
+            "settings": { "java": { "configuration": {
+                "runtimes": runtimes,
+                // Default is "interactive": jdtls asks (an actionable
+                // notification we do not show) before re-importing after a
+                // pom change — so nothing would happen. We want it to reload.
+                "updateBuildConfiguration": "automatic",
+            } } }
+        })
     }
 }
 

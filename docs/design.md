@@ -224,6 +224,9 @@ Add a row here whenever a new shared component is created.
   Kit `Spinner` + `Java · 24% Importing project …` (status mark, no button —
   nothing started it), danger `CircleAlert` + message on error, absent when
   ready. Text is cut at 44 characters.
+- **Reload project:** first row of the Maven / Gradle popovers — a ghost
+  `RotateCw` button with a label (icon present, so `.loading()` would work; the
+  progress is the status-bar start-up item instead). Closes the menu.
 - **Run-menu loading:** follows the in-flight rule above — the control that
   started the work shows Kit's loading spinner (`.loading()`, buttons already
   have an icon): Play while starting, Restart while the old instance stops,

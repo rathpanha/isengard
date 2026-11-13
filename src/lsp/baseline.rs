@@ -173,6 +173,12 @@ fn handle(client: &LspClient, report: &Mutex<Report>, folders: &Value, msg: Inco
                         .unwrap_or_default();
                     r.diagnostics.insert(uri, list);
                 }
+                "language/actionableNotification" => {
+                    r.log(format!(
+                        "actionableNotification: {} {}",
+                        params["severity"], params["message"]
+                    ));
+                }
                 "window/logMessage" | "window/showMessage" => {
                     let text = params["message"].as_str().unwrap_or("");
                     if params["type"].as_u64().is_some_and(|t| t <= 2) {
@@ -235,7 +241,12 @@ fn jdtls_baseline_on_a_real_maven_project() {
     let mut spec = registry::resolve(Language::Java, &LspSettings::default()).unwrap();
     launch.apply(&mut spec, &root, super::install::is_app_local("jdtls"));
     let mut init = initialize_params(std::slice::from_ref(&root), &spec.command).unwrap();
-    init.initialization_options = Some(launch.init_options());
+    let mut options = launch.init_options();
+    if std::env::var_os("ISENGARD_BASELINE_INTERACTIVE").is_some() {
+        options["settings"]["java"]["configuration"]["updateBuildConfiguration"] =
+            json!("interactive");
+    }
+    init.initialization_options = Some(options);
 
     eprintln!("project : {}", root.display());
     eprintln!(
@@ -364,7 +375,104 @@ fn jdtls_baseline_on_a_real_maven_project() {
         }
     }
 
-    // 3. footprint
+    // 3. reload: add a dependency to a module's pom behind jdtls's back and see
+    // whether the module's classpath picks it up. Two ways to tell jdtls:
+    // the file-watch notification the editor sends, and the explicit command.
+    let leaf = crate::java_tasks::build_files(std::slice::from_ref(&root))
+        .into_iter()
+        .filter(|p| p.parent() != Some(root.as_path()))
+        .find(|p| {
+            p.parent().unwrap().join("src/main/java").is_dir()
+                && std::fs::read_to_string(p).is_ok_and(|t| t.contains("</dependencies>"))
+        })
+        .expect("a leaf module pom");
+    let source = java_files(leaf.parent().unwrap().join("src/main/java").as_path())
+        .into_iter()
+        .next()
+        .expect("a source file in the module");
+    let source_uri = path_to_uri(&source).unwrap();
+    let classpath = |client: &LspClient| -> Vec<String> {
+        let result = client
+            .request_raw(
+                "workspace/executeCommand",
+                json!({
+                    "command": "java.project.getClasspaths",
+                    "arguments": [source_uri.to_string(), "{\"scope\":\"runtime\"}"],
+                }),
+            )
+            .map_err(|e| {
+                eprintln!(
+                    "getClasspaths failed: {}",
+                    format!("{e:#}").lines().next().unwrap_or("")
+                )
+            })
+            .unwrap_or(Value::Null);
+        result["classpaths"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let has_lang3 = |cp: &[String]| cp.iter().any(|e| e.contains("commons-lang3"));
+    eprintln!(
+        "\n=== reload: {} ===",
+        leaf.strip_prefix(&root).unwrap().display()
+    );
+    let mut commands = client.execute_commands();
+    commands.sort();
+    eprintln!("executeCommand commands: {commands:?}");
+    let before_cp = classpath(&client);
+    eprintln!(
+        "classpath before: {} entries, commons-lang3: {}",
+        before_cp.len(),
+        has_lang3(&before_cp)
+    );
+    let original_pom = std::fs::read_to_string(&leaf).unwrap();
+    let text = original_pom.replacen(
+        "</dependencies>",
+        "<dependency><groupId>org.apache.commons</groupId><artifactId>commons-lang3</artifactId><version>3.8.1</version></dependency></dependencies>",
+        1,
+    );
+    std::fs::write(&leaf, text).unwrap();
+
+    let wait_for = |label: &str, want_lang3: bool| -> bool {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while Instant::now() < deadline {
+            std::thread::sleep(Duration::from_secs(1));
+            if has_lang3(&classpath(&client)) == want_lang3 {
+                eprintln!(
+                    "{label}: classpath now {} commons-lang3",
+                    if want_lang3 { "has" } else { "lacks" }
+                );
+                return true;
+            }
+        }
+        eprintln!("{label}: classpath did NOT change within 30s");
+        false
+    };
+    // A. automatic: the editor forwards the file change.
+    for params in
+        super::watched::watched_files_params(&[(leaf.clone(), super::watched::FILE_CHANGED)])
+    {
+        client
+            .notify("workspace/didChangeWatchedFiles", params)
+            .unwrap();
+    }
+    let by_watch = wait_for("didChangeWatchedFiles", true);
+
+    // B. manual "Reload project": no file notification, just `java.project.import`.
+    std::fs::write(&leaf, &original_pom).unwrap();
+    let imported = client.request_raw(
+        "workspace/executeCommand",
+        json!({ "command": "java.project.import", "arguments": [] }),
+    );
+    eprintln!("java.project.import → {:?}", imported.is_ok());
+    let by_import = wait_for("java.project.import", false);
+
+    // 4. footprint
     let hwm = rss_kb(pid, "VmHWM:").unwrap_or(0);
     let after = eclipse_files(&root);
     let created: Vec<_> = after.difference(&before).collect();
@@ -410,4 +518,12 @@ fn jdtls_baseline_on_a_real_maven_project() {
     let _ = std::fs::remove_dir_all(java::data_dir(&root));
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
     assert!(ready, "jdtls never reported ServiceReady");
+    assert!(
+        by_watch,
+        "jdtls did not pick up a pom change from didChangeWatchedFiles"
+    );
+    assert!(
+        by_import,
+        "java.project.import did not reload the changed pom"
+    );
 }

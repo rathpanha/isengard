@@ -36,6 +36,7 @@ use super::install::{InstallRecipe, is_server_ready, recipe_for_command};
 use super::progress::{ProgressBoard, ServerProgress};
 use super::registry::{self, ResolvedServerSpec};
 use super::uri::{path_to_uri, uri_to_path};
+use super::watched::watched_files_params;
 use crate::config::LspSettings;
 use crate::editor::document;
 use crate::editor::language::Language;
@@ -173,6 +174,28 @@ impl LspHost {
     /// Apply a `language/status` report. Returns whether the display changed.
     pub fn apply_status(&mut self, server: &str, kind: &str, message: &str, now: Instant) -> bool {
         self.progress.apply(server, kind, message, now)
+    }
+
+    /// The live client of `server` (e.g. to run a command off the UI thread).
+    pub fn client_for_key(&self, server: &str) -> Option<Arc<LspClient>> {
+        self.servers
+            .get(server)
+            .filter(|s| s.client.is_alive())
+            .map(|s| s.client.clone())
+    }
+
+    /// Tell `server` about files that changed on disk behind its back
+    /// (`workspace/didChangeWatchedFiles`). False when it is not running.
+    pub fn notify_watched_files(&self, server: &str, changes: &[(PathBuf, u8)]) -> bool {
+        let Some(server) = self.servers.get(server).filter(|s| s.client.is_alive()) else {
+            return false;
+        };
+        for params in watched_files_params(changes) {
+            let _ = server
+                .client
+                .notify("workspace/didChangeWatchedFiles", params);
+        }
+        true
     }
 
     /// What `server` last said about its start-up.

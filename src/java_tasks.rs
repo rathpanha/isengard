@@ -293,28 +293,55 @@ impl Service {
     }
 }
 
-/// Does any build file under `folders` mention Lombok? (jdtls then needs the
-/// agent.) Bounded walk over build files only; skips build output.
-pub fn uses_lombok(folders: &[PathBuf]) -> bool {
+/// Build files jdtls re-imports a project for.
+const BUILD_FILE_NAMES: [&str; 5] = [
+    "pom.xml",
+    "build.gradle",
+    "build.gradle.kts",
+    "settings.gradle",
+    "settings.gradle.kts",
+];
+
+/// Every build file under `folders` (bounded walk, skips build output).
+pub fn build_files(folders: &[PathBuf]) -> Vec<PathBuf> {
     use ignore::WalkBuilder;
-    const BUILD_FILES: [&str; 3] = ["pom.xml", "build.gradle", "build.gradle.kts"];
     const SKIP: [&str; 4] = ["target", "build", "node_modules", ".git"];
-    folders.iter().any(|root| {
-        WalkBuilder::new(root)
-            .hidden(true)
-            .require_git(false)
-            .max_depth(Some(8))
-            .filter_entry(|e| !SKIP.iter().any(|d| e.file_name() == *d))
-            .build()
-            .flatten()
-            .filter(|e| {
-                BUILD_FILES
-                    .iter()
-                    .any(|n| e.file_name().to_str() == Some(n))
-            })
-            .take(2000)
-            .any(|e| std::fs::read_to_string(e.path()).is_ok_and(|t| t.contains("lombok")))
-    })
+    folders
+        .iter()
+        .flat_map(|root| {
+            WalkBuilder::new(root)
+                .hidden(true)
+                .require_git(false)
+                .max_depth(Some(8))
+                .filter_entry(|e| !SKIP.iter().any(|d| e.file_name() == *d))
+                .build()
+                .flatten()
+                .filter(|e| {
+                    e.file_name()
+                        .to_str()
+                        .is_some_and(|n| BUILD_FILE_NAMES.contains(&n))
+                })
+                .map(|e| e.into_path())
+                .take(2000)
+        })
+        .collect()
+}
+
+/// Does any build file under `folders` mention Lombok? (jdtls then needs the
+/// agent.)
+pub fn uses_lombok(folders: &[PathBuf]) -> bool {
+    build_files(folders)
+        .iter()
+        .any(|f| std::fs::read_to_string(f).is_ok_and(|t| t.contains("lombok")))
+}
+
+/// Is `path` a file jdtls wants to hear about when it changes on disk —
+/// sources and the build files that decide its classpath?
+pub fn is_jdtls_watched(path: &Path) -> bool {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    path.extension().is_some_and(|e| e == "java")
+        || BUILD_FILE_NAMES.contains(&name)
+        || matches!(name, "gradle.properties" | "lombok.config")
 }
 
 /// Group key of a Maven / Gradle task or saved run configuration.
@@ -696,5 +723,24 @@ mod tests {
             !uses_lombok(&[built.path().to_path_buf()]),
             "build output is skipped"
         );
+    }
+
+    #[test]
+    fn build_files_and_watched_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let module = dir.path().join("svc/api");
+        std::fs::create_dir_all(&module).unwrap();
+        std::fs::create_dir_all(dir.path().join("target")).unwrap();
+        std::fs::write(dir.path().join("pom.xml"), "").unwrap();
+        std::fs::write(module.join("build.gradle.kts"), "").unwrap();
+        std::fs::write(dir.path().join("target/pom.xml"), "").unwrap();
+        let mut found = build_files(&[dir.path().to_path_buf()]);
+        found.sort();
+        assert_eq!(found.len(), 2, "target is skipped: {found:?}");
+
+        assert!(is_jdtls_watched(Path::new("/p/pom.xml")));
+        assert!(is_jdtls_watched(Path::new("/p/src/Main.java")));
+        assert!(is_jdtls_watched(Path::new("/p/lombok.config")));
+        assert!(!is_jdtls_watched(Path::new("/p/README.md")));
     }
 }

@@ -164,6 +164,21 @@ What works today:
   not refreshed for 60 s stops counting as busy (a quiet server never spins
   forever). The LSP popover row of a starting server carries the same text.
   Measured on the real project: 19 distinct states over ~7 s, ending Ready.
+  **Reload on build changes:** the file watcher batch is forwarded to jdtls as
+  `workspace/didChangeWatchedFiles` for `.java`, `pom.xml`, `build.gradle*`,
+  `settings.gradle*`, `gradle.properties`, `lombok.config` (created / changed /
+  deleted, 500 per message) — jdtls only knows what the editor sends, so a pom
+  changed by `git pull` or a generator used to go unnoticed. jdtls runs with
+  `java.configuration.updateBuildConfiguration = automatic` (its default,
+  "interactive", asks via a `language/actionableNotification` we do not show).
+  The same batch refreshes the Maven / Gradle / Services menus and the Lombok
+  check. **Reload project** (first row of the Maven / Gradle menus) re-reads
+  the build files and sends `java.project.import`; progress shows in the status
+  bar; without a running jdtls it only re-reads and warns. Verified on the real
+  project (`jdtls_baseline`): adding a dependency to a module pom is in that
+  module's classpath after the watch notification, and removing it is gone
+  after `java.project.import` (classpath via `java.project.getClasspaths`,
+  whose options argument must be a JSON **string**).
   **Run menu (Maven / Gradle):** a root with `pom.xml` or `build.gradle*` /
   `settings.gradle*` (Maven wins if both) adds its own status-bar button with the Material Maven /
   Gradle icon (one button per tool present) — its menu lists, per build folder, Maven: clean, compile, test, package, clean install (+

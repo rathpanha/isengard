@@ -43,6 +43,8 @@ pub struct LspClient {
     pending: Arc<Mutex<PendingMap>>,
     next_id: AtomicI64,
     child: Mutex<Child>,
+    /// The server's answer to `initialize` (its capabilities).
+    init_result: Value,
     alive: Arc<AtomicBool>,
     _reader: JoinHandle<()>,
 }
@@ -108,16 +110,17 @@ impl LspClient {
             })
             .context("spawn LSP reader thread")?;
 
-        let client = Self {
+        let mut client = Self {
             stdin: Mutex::new(stdin),
             pending,
             next_id: AtomicI64::new(1),
             child: Mutex::new(child),
+            init_result: Value::Null,
             alive,
             _reader: reader,
         };
 
-        let _init_result: Value = client.request_raw(Initialize::METHOD, init)?;
+        client.init_result = client.request_raw(Initialize::METHOD, init)?;
         client.notify(Initialized::METHOD, InitializedParams {})?;
 
         Ok((client, incoming_rx))
@@ -127,6 +130,19 @@ impl LspClient {
     #[cfg(test)]
     pub fn pid(&self) -> Option<u32> {
         self.child.lock().ok().map(|c| c.id())
+    }
+
+    /// Commands the server offers `workspace/executeCommand` (from `initialize`).
+    #[cfg(test)]
+    pub fn execute_commands(&self) -> Vec<String> {
+        self.init_result["capabilities"]["executeCommandProvider"]["commands"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|c| c.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     pub fn is_alive(&self) -> bool {

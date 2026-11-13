@@ -17,6 +17,7 @@ mod progress;
 mod protocol;
 mod registry;
 mod uri;
+mod watched;
 
 pub use bridge::install_tab_accepts_completion;
 pub use client::LspClient;
@@ -31,3 +32,4 @@ pub use install::{
 };
 pub use java::{JDTLS_MIN_JAVA, JavaLaunch, find_lombok};
 pub use progress::{PROGRESS_STALE, ProgressPhase};
+pub use watched::{FILE_CHANGED, FILE_CREATED, FILE_DELETED};
