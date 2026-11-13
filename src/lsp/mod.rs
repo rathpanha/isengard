@@ -12,6 +12,8 @@ mod client;
 #[cfg(test)]
 mod crash_tests;
 mod edits;
+#[cfg(test)]
+mod features;
 mod host;
 mod install;
 mod java;

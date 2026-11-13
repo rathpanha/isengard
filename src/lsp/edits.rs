@@ -164,6 +164,22 @@ mod tests {
         }
     }
 
+    /// jdtls answers a rename with ONE edit from the first to the last
+    /// occurrence (a minimal diff) whose text repeats everything in between.
+    #[test]
+    fn a_single_edit_spanning_many_lines_is_applied() {
+        let text = "class A {\n  private final M mapper;\n\n  void f() {\n    mapper.run();\n    mapper.stop();\n  }\n}\n";
+        let spanning = TextEdit {
+            range: Range::new(Position::new(1, 18), Position::new(5, 10)),
+            new_text: "renamed;\n\n  void f() {\n    renamed.run();\n    renamed".into(),
+        };
+        let out = apply_text_edits(text, &[spanning]);
+        assert_eq!(
+            out,
+            "class A {\n  private final M renamed;\n\n  void f() {\n    renamed.run();\n    renamed.stop();\n  }\n}\n"
+        );
+    }
+
     #[test]
     fn applies_edits_bottom_up() {
         let text = "hello\nworld\n";

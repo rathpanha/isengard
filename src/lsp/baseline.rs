@@ -24,24 +24,24 @@ use super::uri::path_to_uri;
 use crate::config::LspSettings;
 use crate::editor::language::Language;
 
-const DEFAULT_PROJECT: &str = "hell/extreme-jobs/java-learning/e-commerce-system";
+pub(super) const DEFAULT_PROJECT: &str = "hell/extreme-jobs/java-learning/e-commerce-system";
 const READY_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const DIAGNOSTICS_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// What the server told us, with timestamps (seconds since `initialize`).
 #[derive(Default)]
-struct Report {
-    start: Option<Instant>,
-    timeline: Vec<(f64, String)>,
-    ready: bool,
+pub(super) struct Report {
+    pub(super) start: Option<Instant>,
+    pub(super) timeline: Vec<(f64, String)>,
+    pub(super) ready: bool,
     /// uri → (severity, line, message)
-    diagnostics: HashMap<String, Vec<(u64, u64, String)>>,
-    progress_titles: BTreeSet<String>,
-    methods: BTreeSet<String>,
+    pub(super) diagnostics: HashMap<String, Vec<(u64, u64, String)>>,
+    pub(super) progress_titles: BTreeSet<String>,
+    pub(super) methods: BTreeSet<String>,
     /// The status bar's view of `language/status`, fed with the real reports.
-    host: super::progress::ProgressBoard,
+    pub(super) host: super::progress::ProgressBoard,
     /// What the status bar would have shown, in order (deduplicated).
-    shown: Vec<String>,
+    pub(super) shown: Vec<String>,
 }
 
 impl Report {
@@ -53,7 +53,7 @@ impl Report {
     }
 }
 
-fn copy_project(src: &Path, dst: &Path) {
+pub(super) fn copy_project(src: &Path, dst: &Path) {
     let _ = std::fs::remove_dir_all(dst);
     std::fs::create_dir_all(dst.parent().unwrap()).unwrap();
     let status = std::process::Command::new("rsync")
@@ -66,7 +66,7 @@ fn copy_project(src: &Path, dst: &Path) {
     assert!(status.success(), "rsync failed");
 }
 
-fn java_files(root: &Path) -> Vec<PathBuf> {
+pub(super) fn java_files(root: &Path) -> Vec<PathBuf> {
     ignore::WalkBuilder::new(root)
         .hidden(true)
         .require_git(false)
@@ -112,7 +112,7 @@ fn rss_kb(pid: u32, field: &str) -> Option<u64> {
 }
 
 /// Server → client traffic: log it, answer what jdtls waits for.
-fn handle(client: &LspClient, report: &Mutex<Report>, folders: &Value, msg: Incoming) {
+pub(super) fn handle(client: &LspClient, report: &Mutex<Report>, folders: &Value, msg: Incoming) {
     match msg {
         Incoming::Notification { method, params } => {
             let mut r = report.lock().unwrap();

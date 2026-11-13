@@ -135,8 +135,8 @@ What works today:
   restarts the language servers. A `jdtls` on `PATH` is used if there is no
   app-local one (gets `JAVA_HOME` + `-data`). Verified on Linux with JDK 21
   (initialize round-trip via the ignored `jdtls_recipe_installs_a_launchable_server`
-  test); the Windows `.cmd` launcher, macOS, Lombok / annotation processors and
-  real Maven import progress are untested. **Measured baseline** (ignored test
+  test); see **Verified / untested** at the end of this Java block.
+  **Measured baseline** (ignored test
   `lsp/baseline.rs`: `cargo test -- --ignored --nocapture jdtls_baseline`, runs
   our exact launch on a /tmp copy of a real project — Spring Boot 4.1.1 / Java
   21, 34 Maven modules, Lombok + MapStruct): jdtls (on JDK 25) imports it in
@@ -293,6 +293,29 @@ What works today:
   has no gutter-click / breakpoint hook today (would be a vendor patch).
   Also not done: Spring Boot detection beyond the pom / Gradle plugin text,
   Run/Stop icons next to `main` (no code-lens UI in Kit).
+  **Verified / untested (Java).** Verified against the real project — Spring
+  Boot 4.1.1, Java 21, 34 Maven modules, Lombok + MapStruct — by the ignored
+  tests `lsp/baseline.rs` (import, memory, Lombok / MapStruct diagnostics,
+  reload) and `lsp/features.rs` (`cargo test -- --ignored --nocapture
+  jdtls_features`, 13 checks, all passing, raw LSP with our client
+  capabilities and launch): go-to-definition across modules (to the module's
+  source, 0.1 s), hover (first one cold: 3–5 s), find references (46 on a
+  domain class), workspace symbols, outline, completion after `x.` (12 of 12
+  real calls offered), rename of a Lombok field / a plain field / a local
+  variable (each result applied and recompiled clean), diagnostics on a
+  syntax error and clearing after the fix (0.6 s each), format document
+  (with the file's detected indent: 100 % of lines identical to the original),
+  organize imports as a code action. **Rename note:** jdtls returns ONE edit
+  spanning the first to the last occurrence (a minimal diff, not one edit per
+  occurrence) — `apply_text_edits` handles it (regression test). **Still
+  untested:** the Windows `.cmd` launcher and macOS; Gradle projects; Kotlin /
+  Groovy sources; a JDK 21-only machine (the runs used JDK 25); annotation
+  processors other than MapStruct; the app's own UI bridges (completion
+  popup, hover card, rename dialog) against a real jdtls — the ignored tests
+  speak raw LSP, the UI tests use no server; multi-root workspaces with Java.
+  **Not built yet (IntelliJ gaps):** Problems panel, find-usages panel, go to
+  class / symbol, outline view, test runner, run-configuration env / VM
+  options, debugger.
 - **Terminal:** multi-tab bottom panel while a folder/workspace is open (not
   on welcome). Toggle show/hide (`Ctrl+\``); New Terminal (`Ctrl+Shift+\`` /
   header `+`) always adds a tab. Multi-root asks for root only when creating
