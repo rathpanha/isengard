@@ -640,7 +640,7 @@ impl LspHost {
             completion_gen: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             apply_workspace_edit: self.workspace_edit_handler.clone(),
         });
-        let show = show_document_handler(path.to_path_buf(), app, open_location);
+        let show = show_document_handler(path.to_path_buf(), client.clone(), app, open_location);
 
         state.update(cx, |state, cx| {
             let lsp = state.lsp_mut();

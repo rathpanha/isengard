@@ -29,6 +29,7 @@ use lsp_types::{
 
 use super::client::LspClient;
 use super::host::WorkspaceEditHandler;
+use super::library::{library_source_path, write_library_source};
 use super::uri::path_to_uri;
 
 /// Forwards editor LSP hooks to one running language server for a single document URI.
@@ -723,11 +724,48 @@ fn location_to_link(loc: Location) -> LocationLink {
 /// are deferred onto the window.
 pub fn show_document_handler<A: 'static>(
     doc_path: std::path::PathBuf,
+    client: Arc<LspClient>,
     app: WeakEntity<A>,
     open: impl Fn(&mut A, &std::path::Path, lsp_types::Range, &mut Window, &mut Context<A>) + 'static,
 ) -> ShowDocumentHandler {
     let open = Rc::new(open);
     Rc::new(move |params, window, cx| {
+        // A library class (JDK, Spring, Lombok …): jdtls names it `jdt://…`
+        // and hands out its source on request. Fetch it, keep it as a
+        // read-only file, open that.
+        if params.uri.scheme().is_some_and(|s| s.as_str() == "jdt") {
+            let uri = params.uri.to_string();
+            let selection = params.selection.unwrap_or_default();
+            let (client, open, app) = (client.clone(), open.clone(), app.clone());
+            let handle = window.window_handle();
+            cx.spawn(async move |cx| {
+                let fetch = {
+                    let uri = uri.clone();
+                    cx.background_spawn(async move {
+                        client.request_raw(
+                            "java/classFileContents",
+                            serde_json::json!({ "uri": uri }),
+                        )
+                    })
+                    .await
+                };
+                let Ok(serde_json::Value::String(text)) = fetch else {
+                    log::warn!("jdtls gave no source for {uri}");
+                    return;
+                };
+                let path = library_source_path(&uri);
+                if write_library_source(&path, &text).is_err() {
+                    return;
+                }
+                cx.update(|cx| {
+                    _ = handle.update(cx, |_, window, cx| {
+                        _ = app.update(cx, |this, cx| open(this, &path, selection, window, cx));
+                    });
+                });
+            })
+            .detach();
+            return true;
+        }
         let Some(path) = super::uri::uri_to_path(&params.uri) else {
             // Virtual / non-file URIs: swallow rather than let Kit jump in the
             // *current* buffer using another file's line range.

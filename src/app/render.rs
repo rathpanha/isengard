@@ -472,6 +472,10 @@ impl IsengardApp {
         } else {
             let state = active.editor_state().expect("text tab");
             Editor::new(state)
+                // A library source jdtls handed us is for reading (the Editor
+                // re-applies this flag on every paint, so setting it on the
+                // state alone would not stick).
+                .readonly(crate::lsp::is_library_source(&active.path))
                 .bordered(false)
                 .p_0()
                 .h_full()

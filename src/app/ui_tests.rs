@@ -5238,6 +5238,33 @@ fn clean_index_asks_then_wipes_the_workspace_index(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn library_sources_open_read_only_and_never_reach_the_language_server(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    let proj = h.folder("proj");
+    h.open_folder(&proj, cx);
+    // Where jdtls library sources are kept (unique name, removed afterwards).
+    let dir = dirs::cache_dir()
+        .unwrap()
+        .join("isengard/jdt-sources/isengard-test.jar/pkg");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("Lib.java");
+    std::fs::write(&path, "package pkg;\npublic class Lib {}\n").unwrap();
+    assert!(crate::lsp::is_library_source(&path));
+
+    h.with_app(cx, |app, window, cx| {
+        app.lsp_open_location(&path, lsp_types::Range::default(), window, cx)
+    });
+    let before = h.tab(&path, cx).unwrap().1;
+    h.input("typed", cx);
+    assert_eq!(h.tab(&path, cx).unwrap().1, before, "read-only");
+    assert!(
+        !cx.read(|cx| h.app.read(cx).lsp.is_attached(&path)),
+        "not sent to the language server"
+    );
+    let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+}
+
+#[gpui_kit::test]
 fn add_jdk_rejects_non_jdk_folder(cx: &mut TestAppContext) {
     let h = Harness::new(cx);
     let empty = h.folder("not-a-jdk");
@@ -5932,4 +5959,209 @@ fn reopened_diff_keeps_panes_locked(cx: &mut TestAppContext) {
     let (_, r) = h.diff_panes(cx);
     let rb = cx.read(|cx| r.read(cx).input_bounds());
     assert_locked_scroll(&h, "reopened", rb.center(), -360., 24, cx);
+}
+
+/// The real thing: the editor window, a real jdtls, a real project. Ignored
+/// (needs jdtls installed, a JDK 21+, a Maven project; ~30 s):
+/// `cargo test -- --ignored --nocapture go_to_definition_with_real_jdtls`
+#[cfg(unix)]
+#[gpui_kit::test]
+#[ignore]
+fn go_to_definition_with_real_jdtls(cx: &mut TestAppContext) {
+    use gpui_kit::component::input::GoToDefinition;
+    let project = std::env::var_os("ISENGARD_JAVA_PROJECT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            dirs::home_dir()
+                .unwrap()
+                .join("hell/extreme-jobs/java-learning/e-commerce-system")
+        });
+    if !project.join("pom.xml").is_file() {
+        eprintln!("skipping: no Maven project at {}", project.display());
+        return;
+    }
+    let h = Harness::new(cx);
+    let root = h.dir.path().join("proj");
+    let status = std::process::Command::new("rsync")
+        .args([
+            "-a",
+            "--exclude",
+            "target",
+            "--exclude",
+            ".git",
+            "--exclude",
+            "node_modules",
+        ])
+        .arg(format!("{}/", project.display()))
+        .arg(&root)
+        .status()
+        .expect("rsync");
+    assert!(status.success());
+
+    // A file that imports a class defined in another module.
+    let import = regex::Regex::new(r"(?m)^import\s+(co\.istad[\w.]*\.(\w+));").unwrap();
+    let files: Vec<PathBuf> = ignore::WalkBuilder::new(&root)
+        .build()
+        .flatten()
+        .map(|e| e.into_path())
+        .filter(|p| {
+            p.extension().is_some_and(|e| e == "java") && !p.to_string_lossy().contains("/target/")
+        })
+        .collect();
+    let module_of = |p: &Path| {
+        p.ancestors()
+            .skip(1)
+            .find(|d| d.join("pom.xml").is_file())
+            .map(Path::to_path_buf)
+    };
+    let mut sample = None;
+    'find: for file in &files {
+        let Ok(text) = std::fs::read_to_string(file) else {
+            continue;
+        };
+        for cap in import.captures_iter(&text) {
+            let name = cap[2].to_string();
+            if let Some(target) = files
+                .iter()
+                .find(|p| p.file_stem().is_some_and(|s| s == name.as_str()))
+                && module_of(target) != module_of(file)
+            {
+                let at = cap.get(2).unwrap().start();
+                let line = text[..at].matches('\n').count();
+                let col = at - text[..at].rfind('\n').map_or(0, |i| i + 1);
+                sample = Some((file.clone(), line, col, target.clone()));
+                break 'find;
+            }
+        }
+    }
+    let (file, line, col, target) = sample.expect("a cross-module import");
+    eprintln!(
+        "sample: {}:{}:{} → {}",
+        file.display(),
+        line + 1,
+        col,
+        target.display()
+    );
+
+    h.open_folder(&root, cx);
+    let jdk = crate::jdk::scan(&[])
+        .into_iter()
+        .find(|j| j.major >= 21)
+        .expect("a JDK 21+");
+    h.with_app(cx, |app, window, cx| {
+        app.register_jdk(&jdk.home, window, cx)
+    });
+    h.open(&file, cx);
+
+    // Wait for jdtls to start and import.
+    let started = std::time::Instant::now();
+    loop {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(10));
+        cx.run_until_parked();
+        let state = cx.read(|cx| {
+            h.app
+                .read(cx)
+                .lsp
+                .progress("jdtls")
+                .map(|p| (p.phase, p.short()))
+        });
+        if matches!(state, Some((crate::lsp::ProgressPhase::Ready, _))) {
+            break;
+        }
+        assert!(
+            started.elapsed().as_secs() < 180,
+            "jdtls never became ready: {state:?}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    eprintln!("jdtls ready after {:.1}s", started.elapsed().as_secs_f32());
+
+    // Cursor on the imported name, then the Go to Definition action.
+    h.with_app(cx, |app, window, cx| {
+        let state = app.tabs.active().unwrap().editor_state().unwrap().clone();
+        state.update(cx, |s, cx| {
+            s.set_cursor_position(
+                gpui_kit::component::input::Position::new(line as u32, col as u32 + 1),
+                window,
+                cx,
+            )
+        });
+        window.dispatch_action(Box::new(GoToDefinition), cx);
+    });
+    let asked = std::time::Instant::now();
+    let mut landed = false;
+    while asked.elapsed().as_secs() < 30 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(10));
+        cx.run_until_parked();
+        let active = cx.read(|cx| h.app.read(cx).tabs.active().map(|t| t.path.clone()));
+        if active.as_deref() == Some(target.as_path()) {
+            landed = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let active = cx.read(|cx| h.app.read(cx).tabs.active().map(|t| t.path.clone()));
+    eprintln!(
+        "after {:.1}s the active tab is {active:?}",
+        asked.elapsed().as_secs_f32()
+    );
+    assert!(landed, "Go to Definition did not open {}", target.display());
+
+    // A library type (`java.util.List`): jdtls hands out a `jdt://` source,
+    // which opens as a read-only file under the library cache.
+    let (lib_file, lib_line, lib_col) = files
+        .iter()
+        .find_map(|f| {
+            let text = std::fs::read_to_string(f).ok()?;
+            let at = text.find("import java.util.List;")? + "import java.util.".len();
+            let line = text[..at].matches('\n').count();
+            let col = at - text[..at].rfind('\n').map_or(0, |i| i + 1);
+            Some((f.clone(), line, col))
+        })
+        .expect("a file importing java.util.List");
+    h.open(&lib_file, cx);
+    h.with_app(cx, |app, window, cx| {
+        let state = app.tabs.active().unwrap().editor_state().unwrap().clone();
+        state.update(cx, |s, cx| {
+            s.set_cursor_position(
+                gpui_kit::component::input::Position::new(lib_line as u32, lib_col as u32 + 1),
+                window,
+                cx,
+            )
+        });
+        window.dispatch_action(Box::new(GoToDefinition), cx);
+    });
+    let mut library = None;
+    let asked = std::time::Instant::now();
+    while asked.elapsed().as_secs() < 30 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(10));
+        cx.run_until_parked();
+        let active = cx.read(|cx| h.app.read(cx).tabs.active().map(|t| t.path.clone()));
+        if active
+            .as_ref()
+            .is_some_and(|p| crate::lsp::is_library_source(p))
+        {
+            library = active;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let library = library.expect("Go to Definition on java.util.List opened its source");
+    eprintln!(
+        "library source opened after {:.1}s: {}",
+        asked.elapsed().as_secs_f32(),
+        library.display()
+    );
+    assert!(library.ends_with("java.util/List.java"));
+    let before = h.tab(&library, cx).unwrap().1;
+    assert!(before.contains("interface List"), "the JDK's own source");
+    h.input("typed", cx);
+    assert_eq!(
+        h.tab(&library, cx).unwrap().1,
+        before,
+        "library sources are read-only"
+    );
 }

@@ -34,9 +34,27 @@ impl IsengardApp {
     pub(super) fn start_lsp_event_pump(&self, cx: &mut Context<Self>) {
         let rx = self.lsp.events();
         cx.spawn(async move |this, cx| {
-            // Async recv: no pool thread parked per wait (and GPUI's test
-            // scheduler runs background tasks inline, where a blocking recv hangs).
-            while let Ok(event) = rx.recv_async().await {
+            loop {
+                // Async recv: no pool thread parked per wait. GPUI's test
+                // scheduler rejects wakeups from other threads (the server's
+                // event thread), so tests poll on its own clock instead.
+                #[cfg(not(test))]
+                let event = rx.recv_async().await.ok();
+                #[cfg(test)]
+                let event = loop {
+                    match rx.try_recv() {
+                        Ok(event) => break Some(event),
+                        Err(flume::TryRecvError::Disconnected) => break None,
+                        Err(flume::TryRecvError::Empty) => {
+                            cx.background_executor()
+                                .timer(std::time::Duration::from_millis(5))
+                                .await
+                        }
+                    }
+                };
+                let Some(event) = event else {
+                    break;
+                };
                 let _ = this.update(cx, |this, cx| this.handle_lsp_event(event, cx));
             }
         })
@@ -145,6 +163,11 @@ impl IsengardApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A library source jdtls handed us is for reading: no didOpen (the tab
+        // renders read-only, see `render.rs`).
+        if crate::lsp::is_library_source(path) {
+            return;
+        }
         self.lsp.set_settings(self.effective_config().lsp.clone());
         self.lsp.set_folders(self.workspace.folders().to_vec());
         if language == Language::Java {

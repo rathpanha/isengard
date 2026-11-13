@@ -108,6 +108,10 @@ impl JavaLaunch {
             })
             .collect();
         json!({
+            // Without `classFileContentsSupport` jdtls answers Go to Definition
+            // on a JDK / library type with nothing: it has no way to hand us the
+            // class (we fetch its source with `java/classFileContents`).
+            "extendedClientCapabilities": { "classFileContentsSupport": true },
             "settings": { "java": { "configuration": {
                 "runtimes": runtimes,
                 // Default is "interactive": jdtls asks (an actionable

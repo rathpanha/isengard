@@ -337,6 +337,7 @@ src/
 │   ├── registry.rs      Language → default ServerSpec + config overrides
 │   ├── install.rs       app-local download / resolve (bin then PATH); Bun + jdtls recipes
 │   ├── java.rs          jdtls launch: server JDK (21+), runtimes, -Xmx, -data dir
+│   ├── library.rs       `jdt://` library sources → read-only cache files
 │   ├── watched.rs       `didChangeWatchedFiles` params (files changed behind the server's back)
 │   ├── progress.rs      server start-up reports (`language/status`) → status-bar text
 │   ├── crash_tests.rs   (test) fake server that dies → exit event → marked failed

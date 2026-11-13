@@ -331,6 +331,55 @@ fn jdtls_features_on_a_real_maven_project() {
         }),
     );
 
+    // --- definition of LIBRARY types (JDK, Spring, Lombok): where does jdtls send us?
+    for (needle, label) in [
+        ("import java.util.List;", "JDK class"),
+        (
+            "import org.springframework.stereotype.Service;",
+            "Spring annotation",
+        ),
+        (
+            "import lombok.RequiredArgsConstructor;",
+            "Lombok annotation",
+        ),
+    ] {
+        let Some((f, t0, at)) = files.iter().find_map(|f| {
+            let t0 = std::fs::read_to_string(f).ok()?;
+            let at = t0.find(needle)?;
+            Some((f.clone(), t0, at))
+        }) else {
+            continue;
+        };
+        let name_at = at + needle.rfind('.').unwrap() + 1;
+        let (l, c) = position_of(&t0, name_at);
+        s.open(&f, &t0);
+        s.diagnostics_where(&f, Duration::from_secs(30), |_| true);
+        let t = Instant::now();
+        let outcome = s
+            .request("textDocument/definition", s.at(&f, l, c + 1))
+            .and_then(|v| {
+                let loc = if v.is_array() {
+                    v[0].clone()
+                } else {
+                    v.clone()
+                };
+                let uri = loc["uri"]
+                    .as_str()
+                    .filter(|u| u.starts_with("jdt:"))
+                    .ok_or_else(|| format!("no jdt:// location, got {loc}"))?
+                    .to_string();
+                // The editor opens it by fetching the source like this.
+                let src = s.request("java/classFileContents", json!({ "uri": uri }))?;
+                let len = src.as_str().map_or(0, str::len);
+                if len > 200 {
+                    Ok(format!("a jdt:// source of {len} bytes"))
+                } else {
+                    Err(format!("classFileContents returned {len} bytes"))
+                }
+            });
+        results.check(&format!("definition of a {label}"), t, outcome);
+    }
+
     // --- references / workspace symbols of that class -----------------------
     let ttext = std::fs::read_to_string(&target).unwrap();
     s.open(&target, &ttext);

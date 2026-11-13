@@ -293,17 +293,29 @@ What works today:
   has no gutter-click / breakpoint hook today (would be a vendor patch).
   Also not done: Spring Boot detection beyond the pom / Gradle plugin text,
   Run/Stop icons next to `main` (no code-lens UI in Kit).
+  **Library sources (Go to Definition on JDK / Spring / Lombok types):** jdtls
+  answers nothing for a binary type unless the client says
+  `extendedClientCapabilities.classFileContentsSupport` — we did not, so it
+  looked like Go to Definition did nothing outside your own code. Now it
+  returns a `jdt://contents/…` URI; the editor asks `java/classFileContents`
+  for the source (the JDK's own, an attached `-sources` jar, or decompiled),
+  keeps it as `<cache dir>/isengard/jdt-sources/<jar>/<package>/<Name>.java`
+  and opens that **read-only** (the Editor flag is set at paint; the tab is
+  never sent to the language server). Verified in the real window with the
+  ignored `go_to_definition_with_real_jdtls` UI test (a cross-module import
+  and `java.util.List`).
   **Verified / untested (Java).** Verified against the real project — Spring
   Boot 4.1.1, Java 21, 34 Maven modules, Lombok + MapStruct — by the ignored
   tests `lsp/baseline.rs` (import, memory, Lombok / MapStruct diagnostics,
   reload) and `lsp/features.rs` (`cargo test -- --ignored --nocapture
-  jdtls_features`, 13 checks, all passing, raw LSP with our client
+  jdtls_features`, 15 checks, all passing, raw LSP with our client
   capabilities and launch): go-to-definition across modules (to the module's
   source, 0.1 s), hover (first one cold: 3–5 s), find references (46 on a
   domain class), workspace symbols, outline, completion after `x.` (12 of 12
   real calls offered), rename of a Lombok field / a plain field / a local
   variable (each result applied and recompiled clean), diagnostics on a
-  syntax error and clearing after the fix (0.6 s each), format document
+  syntax error and clearing after the fix (0.6 s each), go to definition of a
+  JDK / Lombok type (a `jdt://` source), format document
   (with the file's detected indent: 100 % of lines identical to the original),
   organize imports as a code action. **Rename note:** jdtls returns ONE edit
   spanning the first to the last occurrence (a minimal diff, not one edit per

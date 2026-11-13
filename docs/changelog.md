@@ -3,6 +3,7 @@
 Newest first. Append **one** bullet per change here only — never duplicate in
 status, architecture, or design. See [README.md](README.md).
 
+- **2026-11-14** — Fix Go to Definition on JDK / Spring / Lombok types (jdtls needs `classFileContentsSupport`): their source now opens read-only from a cache; ignored real-window UI test `go_to_definition_with_real_jdtls`; LSP event pump polls under test.
 - **2026-11-13** — Java step 0.6: ignored `jdtls_features` test checks 13 everyday editor jobs on the real project (definition across modules, hover, references, symbols, outline, completion, rename ×3, diagnostics, format, organize imports) — all pass; verified / untested list recorded in status. Regression test for jdtls's single spanning rename edit.
 - **2026-11-13** — Java step 0.5: a server that exits on its own is detected and marked failed; status-bar Restart button for jdtls, Restart per row in the LSP popover; Clean index… (wipe jdtls's per-workspace index and restart) in the Maven / Gradle menus.
 - **2026-11-13** — Java step 0.4: file changes (pom / Gradle / `.java`) are forwarded to jdtls (`didChangeWatchedFiles`), jdtls re-imports automatically (`updateBuildConfiguration: automatic`), and the Maven / Gradle menus get Reload project (`java.project.import`). Verified on the real project via classpath checks.

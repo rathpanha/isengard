@@ -17,6 +17,7 @@ mod features;
 mod host;
 mod install;
 mod java;
+mod library;
 mod progress;
 mod protocol;
 mod registry;
@@ -35,5 +36,6 @@ pub use install::{
     resolve_command, run_install, run_uninstall,
 };
 pub use java::{JDTLS_MIN_JAVA, JavaLaunch, data_dir as java_data_dir, find_lombok};
+pub use library::is_library_source;
 pub use progress::{PROGRESS_STALE, ProgressPhase};
 pub use watched::{FILE_CHANGED, FILE_CREATED, FILE_DELETED};
