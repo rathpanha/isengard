@@ -5063,6 +5063,62 @@ fn a_project_that_uses_lombok_is_noticed_and_the_download_is_offered(cx: &mut Te
 }
 
 #[gpui_kit::test]
+fn the_status_bar_shows_jdtls_import_progress_until_it_is_ready(cx: &mut TestAppContext) {
+    use crate::lsp::LspEvent;
+    let h = Harness::new(cx);
+    let plain = h.folder("plain");
+    h.open_folder(&plain, cx);
+    let status = |kind: &str, message: &str| LspEvent::Status {
+        server: "jdtls".into(),
+        kind: kind.into(),
+        message: message.into(),
+    };
+    h.with_app(cx, |app, _, cx| {
+        app.handle_lsp_event(
+            status("Starting", "10% Starting Java Language Server - X"),
+            cx,
+        )
+    });
+    assert!(!h.has("status-java-server", cx), "not a Java project");
+
+    let proj = h.folder("proj");
+    std::fs::write(proj.join("pom.xml"), "<project/>").unwrap();
+    h.open_folder(&proj, cx);
+    assert!(
+        !h.has("status-java-server", cx),
+        "nothing reported for this server yet"
+    );
+
+    h.with_app(cx, |app, _, cx| {
+        app.handle_lsp_event(
+            status(
+                "Starting",
+                "24% Starting Java Language Server - Importing project common",
+            ),
+            cx,
+        )
+    });
+    assert!(
+        h.has("status-java-server", cx),
+        "spinner + step while importing"
+    );
+
+    h.with_app(cx, |app, _, cx| {
+        app.handle_lsp_event(status("ProjectStatus", "OK"), cx);
+        app.handle_lsp_event(status("ServiceReady", "ServiceReady"), cx)
+    });
+    assert!(
+        !h.has("status-java-server", cx),
+        "ready: the indicator goes away"
+    );
+
+    h.with_app(cx, |app, _, cx| {
+        app.handle_lsp_event(status("Error", "Out of memory"), cx)
+    });
+    assert!(h.has("status-java-server", cx), "an error stays visible");
+}
+
+#[gpui_kit::test]
 fn add_jdk_rejects_non_jdk_folder(cx: &mut TestAppContext) {
     let h = Harness::new(cx);
     let empty = h.folder("not-a-jdk");

@@ -3,6 +3,7 @@
 Newest first. Append **one** bullet per change here only — never duplicate in
 status, architecture, or design. See [README.md](README.md).
 
+- **2026-11-13** — Java step 0.3: jdtls import progress (`language/status`) in the status bar (spinner + step, error, hidden when ready) and in the LSP popover row; baseline test replays the real reports through it.
 - **2026-11-12** — Java step 0.2: jdtls loads Lombok as a `-javaagent` when the project uses it (jar from the jdtls Install, `~/.m2`, or a one-time download offer) — false "blank final field" errors gone on the real project (4/10 → 0/14 sampled files); launcher script refreshed at launch.
 - **2026-11-12** — Java step 0.1: ignored `jdtls_baseline` test measures jdtls on a real Maven project (import time, RSS, Lombok / MapStruct diagnostics, repo pollution); first findings recorded in status.
 - **2026-11-12** — Java Services menu: loading spinners while a service starts / stops / restarts, Stop closes the service's terminal, Restart (header + per instance, keeps instance kind and number), service name only (no folder), larger popup (400 × 440).

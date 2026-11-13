@@ -60,6 +60,26 @@ impl IsengardApp {
                 };
                 crate::lsp::apply_diagnostics(&state, params, cx);
             }
+            LspEvent::Status {
+                server,
+                kind,
+                message,
+            } => {
+                if self
+                    .lsp
+                    .apply_status(&server, &kind, &message, std::time::Instant::now())
+                {
+                    // A quiet "starting" report expires by itself: repaint then.
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor()
+                            .timer(crate::lsp::PROGRESS_STALE + std::time::Duration::from_secs(1))
+                            .await;
+                        _ = this.update(cx, |_, cx| cx.notify());
+                    })
+                    .detach();
+                    cx.notify();
+                }
+            }
             LspEvent::ApplyEdit(edit) => {
                 let weak = cx.weak_entity();
                 cx.spawn(async move |_, cx| {

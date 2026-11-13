@@ -3,6 +3,7 @@
 use super::*;
 use crate::file_tree::material_icon;
 use crate::java_tasks::{Build, Service, Tool};
+use crate::lsp::ProgressPhase;
 use crate::terminal::panel::{RunningTask, TaskPhase};
 use gpui_kit::component::Icon;
 use gpui_kit::component::checkbox::Checkbox;
@@ -102,6 +103,44 @@ fn menu_body(rows: usize) -> Div {
 }
 
 impl IsengardApp {
+    /// jdtls start-up progress while a Java project is open: a spinner with the
+    /// import step (`24% Importing project common`), or the error. Nothing
+    /// once the server is ready.
+    pub(super) fn java_server_status(&self, cx: &App) -> Option<AnyElement> {
+        if !self.file_tree.is_open() || !self.java_context() {
+            return None;
+        }
+        let progress = self.lsp.progress("jdtls")?;
+        let row = h_flex()
+            .id("status-java-server")
+            .gap_1p5()
+            .items_center()
+            .flex_shrink_0();
+        match progress.phase {
+            ProgressPhase::Starting if progress.is_busy(std::time::Instant::now()) => Some(
+                row.child(Spinner::new().small())
+                    .child(format!("Java · {}", progress.short()))
+                    .test_support()
+                    .into_any_element(),
+            ),
+            ProgressPhase::Error => Some(
+                row.child(
+                    Icon::new(LucideIcon::CircleAlert)
+                        .small()
+                        .text_color(cx.theme().danger),
+                )
+                .child(
+                    div()
+                        .text_color(cx.theme().danger)
+                        .child(format!("Java · {}", progress.message)),
+                )
+                .test_support()
+                .into_any_element(),
+            ),
+            _ => None,
+        }
+    }
+
     fn java_popover(&self, menu: JavaMenu, id: &'static str, cx: &mut Context<Self>) -> Popover {
         Popover::new(id)
             .anchor(Anchor::BottomRight)

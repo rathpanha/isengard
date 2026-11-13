@@ -710,6 +710,7 @@ impl IsengardApp {
             .map(|tool| self.java_build_menu(tool, cx))
             .collect();
         let services_menu = self.java_services_menu(cx);
+        let java_status = self.java_server_status(cx);
 
         let right = h_flex()
             .gap_4()
@@ -737,6 +738,7 @@ impl IsengardApp {
             .when(has_folders, |this| {
                 this.children(java_menus).child(services_menu)
             })
+            .when_some(java_status, |this, status| this.child(status))
             .when(has_folders && self.java_context(), |this| {
                 let active = self.active_jdk().cloned();
                 let jdks = self.jdks.clone();
@@ -916,7 +918,12 @@ impl IsengardApp {
                                             let popover_remove = popover.clone();
                                             let key = server.process_key.clone();
                                             let key_remove = key.clone();
-                                            let label = server.label.clone();
+                                            let label = match &server.detail {
+                                                Some(detail) => {
+                                                    format!("{} · {detail}", server.label)
+                                                }
+                                                None => server.label.clone(),
+                                            };
                                             let status_color = match &server.status {
                                                 ServerDisplayStatus::Running => cx.theme().success,
                                                 ServerDisplayStatus::Starting => cx.theme().warning,

@@ -155,6 +155,15 @@ What works today:
   Adding Lombok to a build file restarts them too. The installed `jdtls`
   launcher script is rewritten at launch when this build's differs. MapStruct
   interfaces show no errors.
+  **Import progress:** jdtls's `language/status` reports (`Starting` with a
+  `24% … Importing project common` message, `ProjectStatus`, `Started`,
+  `ServiceReady`, `Error`) feed a status-bar item shown in Java contexts: a
+  Kit `Spinner` + `Java · 24% Importing project common` (cut at 44 chars)
+  while starting, a danger `CircleAlert` + `Java · <message>` on error,
+  nothing once ready (the LSP icon's green dot says that). A "starting" report
+  not refreshed for 60 s stops counting as busy (a quiet server never spins
+  forever). The LSP popover row of a starting server carries the same text.
+  Measured on the real project: 19 distinct states over ~7 s, ending Ready.
   **Run menu (Maven / Gradle):** a root with `pom.xml` or `build.gradle*` /
   `settings.gradle*` (Maven wins if both) adds its own status-bar button with the Material Maven /
   Gradle icon (one button per tool present) — its menu lists, per build folder, Maven: clean, compile, test, package, clean install (+

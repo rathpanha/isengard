@@ -38,6 +38,10 @@ struct Report {
     diagnostics: HashMap<String, Vec<(u64, u64, String)>>,
     progress_titles: BTreeSet<String>,
     methods: BTreeSet<String>,
+    /// The status bar's view of `language/status`, fed with the real reports.
+    host: super::progress::ProgressBoard,
+    /// What the status bar would have shown, in order (deduplicated).
+    shown: Vec<String>,
 }
 
 impl Report {
@@ -117,6 +121,13 @@ fn handle(client: &LspClient, report: &Mutex<Report>, folders: &Value, msg: Inco
                 "language/status" => {
                     let kind = params["type"].as_str().unwrap_or("?").to_string();
                     let message = params["message"].as_str().unwrap_or("").to_string();
+                    if r.host.apply("jdtls", &kind, &message, Instant::now()) {
+                        let p = r.host.get("jdtls").unwrap();
+                        let line = format!("{:?}: {}", p.phase, p.short());
+                        if r.shown.last() != Some(&line) {
+                            r.shown.push(line);
+                        }
+                    }
                     r.log(format!("language/status {kind}: {message}"));
                     if kind == "ServiceReady" {
                         r.ready = true;
@@ -372,6 +383,28 @@ fn jdtls_baseline_on_a_real_maven_project() {
         eprintln!("server → client methods: {:?}", r.methods);
     }
     eprintln!("files with errors: {error_files}/{}", opened.len());
+    {
+        let r = report.lock().unwrap();
+        eprintln!(
+            "\n=== what the status bar would show ({} states) ===",
+            r.shown.len()
+        );
+        for line in &r.shown {
+            eprintln!("  {line}");
+        }
+        let last = r.host.get("jdtls").expect("jdtls reported its status");
+        assert_eq!(
+            last.phase,
+            crate::lsp::ProgressPhase::Ready,
+            "the indicator must end up ready"
+        );
+        assert!(
+            r.shown
+                .iter()
+                .any(|l| l.starts_with("Starting:") && l.contains('%')),
+            "import progress with a percentage was shown"
+        );
+    }
 
     client.shutdown();
     let _ = std::fs::remove_dir_all(java::data_dir(&root));

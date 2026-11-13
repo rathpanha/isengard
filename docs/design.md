@@ -219,6 +219,11 @@ Add a row here whenever a new shared component is created.
   `overflow_y_scrollbar` never overflows — the wrapper just grows. Once a list
   is long (Java menus > 14 rows — 400px wide, 440px tall when scrolling — LSP > 8, JDK > 9) give it a definite `.h(…)` so
   it scrolls with a scrollbar.
+- **Server start-up status:** a language server that reports its own progress
+  (jdtls `language/status`) shows it in the status bar, left of the JDK item:
+  Kit `Spinner` + `Java · 24% Importing project …` (status mark, no button —
+  nothing started it), danger `CircleAlert` + message on error, absent when
+  ready. Text is cut at 44 characters.
 - **Run-menu loading:** follows the in-flight rule above — the control that
   started the work shows Kit's loading spinner (`.loading()`, buttons already
   have an icon): Play while starting, Restart while the old instance stops,

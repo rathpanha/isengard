@@ -13,6 +13,7 @@ mod edits;
 mod host;
 mod install;
 mod java;
+mod progress;
 mod protocol;
 mod registry;
 mod uri;
@@ -29,3 +30,4 @@ pub use install::{
     resolve_command, run_install, run_uninstall,
 };
 pub use java::{JDTLS_MIN_JAVA, JavaLaunch, find_lombok};
+pub use progress::{PROGRESS_STALE, ProgressPhase};

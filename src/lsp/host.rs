@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI32, Ordering};
+use std::time::Instant;
 
 use anyhow::Context as _;
 use gpui_kit::base::input::Diagnostic;
@@ -32,6 +33,7 @@ use serde_json::{Value, json};
 use super::bridge::{DocBridge, show_document_handler, try_path_uri};
 use super::client::{Incoming, LspClient};
 use super::install::{InstallRecipe, is_server_ready, recipe_for_command};
+use super::progress::{ProgressBoard, ServerProgress};
 use super::registry::{self, ResolvedServerSpec};
 use super::uri::{path_to_uri, uri_to_path};
 use crate::config::LspSettings;
@@ -44,6 +46,13 @@ pub enum LspEvent {
     Diagnostics(PublishDiagnosticsParams),
     /// Server asked us to apply an edit (`workspace/applyEdit`).
     ApplyEdit(lsp_types::WorkspaceEdit),
+    /// jdtls `language/status`: its own start-up / import progress.
+    Status {
+        /// Process key of the server (`jdtls`).
+        server: String,
+        kind: String,
+        message: String,
+    },
 }
 
 /// First-time "server missing" signal for the host UI (install dialog / toast).
@@ -74,6 +83,8 @@ pub struct CatalogServer {
     /// Binary ready app-local or on PATH (or remembered / running).
     pub installed: bool,
     pub recipe: Option<InstallRecipe>,
+    /// Start-up progress while the server is still starting (`24% Importing…`).
+    pub detail: Option<String>,
 }
 
 /// Result of opening a document for LSP.
@@ -118,6 +129,8 @@ pub struct LspHost {
     workspace_edit_handler: Option<WorkspaceEditHandler>,
     /// jdtls launch settings (`None` → no JDK 21+, jdtls is not started).
     java: Option<super::java::JavaLaunch>,
+    /// Start-up progress each server reported (`language/status`).
+    progress: ProgressBoard,
 }
 
 impl Default for LspHost {
@@ -134,6 +147,7 @@ impl Default for LspHost {
             events_rx,
             workspace_edit_handler: None,
             java: None,
+            progress: ProgressBoard::default(),
         }
     }
 }
@@ -156,6 +170,16 @@ impl LspHost {
         self.java = java;
     }
 
+    /// Apply a `language/status` report. Returns whether the display changed.
+    pub fn apply_status(&mut self, server: &str, kind: &str, message: &str, now: Instant) -> bool {
+        self.progress.apply(server, kind, message, now)
+    }
+
+    /// What `server` last said about its start-up.
+    pub fn progress(&self, server: &str) -> Option<&ServerProgress> {
+        self.progress.get(server)
+    }
+
     pub fn settings(&self) -> &LspSettings {
         &self.settings
     }
@@ -170,6 +194,7 @@ impl LspHost {
             server.client.shutdown();
         }
         self.lifecycle.clear();
+        self.progress.clear();
         self.invalidate_ready_cache();
     }
 
@@ -245,12 +270,18 @@ impl LspHost {
                 if !installed && recipe.is_none() {
                     return None;
                 }
+                let detail = self
+                    .progress
+                    .get(&process_key)
+                    .filter(|p| p.is_busy(Instant::now()))
+                    .map(ServerProgress::short);
                 Some(CatalogServer {
                     label: command_label(&process_key),
                     process_key,
                     status,
                     installed,
                     recipe,
+                    detail,
                 })
             })
             .collect();
@@ -307,6 +338,7 @@ impl LspHost {
     /// so the UI can clear Kit LSP providers / diagnostics.
     pub fn stop_server(&mut self, process_key: &str) -> Vec<PathBuf> {
         self.lifecycle.remove(process_key);
+        self.progress.remove(process_key);
         let Some(server) = self.servers.remove(process_key) else {
             return Vec::new();
         };
@@ -436,7 +468,8 @@ impl LspHost {
     ) -> anyhow::Result<Arc<LspClient>> {
         let process_key = spec.process_key().to_string();
         let client = Arc::new(client);
-        self.spawn_event_thread(client.clone(), incoming)?;
+        self.progress.remove(&process_key);
+        self.spawn_event_thread(process_key.clone(), client.clone(), incoming)?;
         self.servers.insert(
             process_key.clone(),
             RunningServer {
@@ -456,6 +489,7 @@ impl LspHost {
             process_key.to_string(),
             ServerDisplayStatus::Error(format!("{err:#}")),
         );
+        self.progress.remove(process_key);
     }
 
     /// Whether a start failure should offer the Install dialog.
@@ -806,6 +840,7 @@ impl LspHost {
 
     fn spawn_event_thread(
         &self,
+        server: String,
         client: Arc<LspClient>,
         incoming: flume::Receiver<Incoming>,
     ) -> anyhow::Result<()> {
@@ -829,14 +864,30 @@ impl LspHost {
             .spawn(move || {
                 while let Ok(msg) = incoming.recv() {
                     match msg {
-                        Incoming::Notification { method, params } => {
-                            if method == PublishDiagnostics::METHOD
-                                && let Ok(p) =
+                        Incoming::Notification { method, params } => match method.as_str() {
+                            m if m == PublishDiagnostics::METHOD => {
+                                if let Ok(p) =
                                     serde_json::from_value::<PublishDiagnosticsParams>(params)
-                            {
-                                let _ = events_tx.send(LspEvent::Diagnostics(p));
+                                {
+                                    let _ = events_tx.send(LspEvent::Diagnostics(p));
+                                }
                             }
-                        }
+                            "language/status" => {
+                                let text = |key: &str| {
+                                    params
+                                        .get(key)
+                                        .and_then(Value::as_str)
+                                        .unwrap_or_default()
+                                        .to_string()
+                                };
+                                let _ = events_tx.send(LspEvent::Status {
+                                    server: server.clone(),
+                                    kind: text("type"),
+                                    message: text("message"),
+                                });
+                            }
+                            _ => {}
+                        },
                         Incoming::ServerRequest { id, method, params } => {
                             let result = match method.as_str() {
                                 "workspace/configuration" => {
