@@ -1132,6 +1132,29 @@ mod tests {
     }
 
     #[test]
+    fn java_session_options_survive_a_save_and_reload() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.json");
+        let mut config = AppConfig::default();
+        let mut session = WorkspaceSession::default();
+        session.java_service_options.insert(
+            "service:/p/A.java".into(),
+            RunOptions {
+                vm_options: "-Xmx512m".into(),
+                profiles: "dev".into(),
+                ..Default::default()
+            },
+        );
+        session.java_maven_repo = Some("/m/repo".into());
+        config.put_session("/p".into(), session);
+        config.save_to(&path).unwrap();
+        let back = AppConfig::load_from(&path);
+        let s = back.session("/p").unwrap();
+        assert_eq!(s.java_service_options["service:/p/A.java"].profiles, "dev");
+        assert_eq!(s.java_maven_repo.as_deref(), Some(Path::new("/m/repo")));
+    }
+
+    #[test]
     fn invalid_or_missing_file_gives_defaults() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("config.json");

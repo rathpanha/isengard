@@ -4206,6 +4206,21 @@ fn service_run_options_dialog_opens_and_saves(cx: &mut TestAppContext) {
     h.with_app(cx, |app, _, _| {
         assert_eq!(app.java_service_options[&key].vm_options, "-Xmx1g")
     });
+    let stored = h.with_app(cx, |app, _, _| {
+        let k = app.workspace.session_key().unwrap();
+        app.config
+            .session(&k)
+            .map(|s| s.java_service_options.clone())
+    });
+    assert_eq!(stored.unwrap()[&key].vm_options, "-Xmx1g");
+    // The Save button itself (not just the method) stores what the dialog shows.
+    h.click("java-options-cancel", cx);
+    h.click("status-java-services", cx);
+    h.click("java-service-0-options", cx);
+    h.with_app(cx, |app, _, _| app.java_service_options.clear());
+    h.click("java-options-save", cx);
+    let stored = h.with_app(cx, |app, _, _| app.java_service_options.get(&key).cloned());
+    assert_eq!(stored.map(|o| o.vm_options).as_deref(), Some("-Xmx1g"));
 }
 
 #[gpui_kit::test]
