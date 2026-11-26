@@ -103,6 +103,37 @@ pub fn detect_all(folders: &[PathBuf]) -> Vec<Build> {
     folders.iter().filter_map(|f| detect(f)).collect()
 }
 
+/// The two Maven options Isengard lets the user set per workspace.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MavenOptions {
+    /// `mvn -s <file>` (and jdtls' user settings).
+    pub settings: Option<PathBuf>,
+    /// `mvn -Dmaven.repo.local=<dir>` (and the same property for jdtls).
+    pub repo: Option<PathBuf>,
+}
+
+impl MavenOptions {
+    /// Command-line switches, already quoted for the shell.
+    fn args(&self) -> Vec<String> {
+        let quote = |s: String| {
+            if cfg!(windows) {
+                format!("\"{s}\"")
+            } else {
+                sh_quote(&s)
+            }
+        };
+        let mut out = Vec::new();
+        if let Some(file) = &self.settings {
+            out.push("-s".to_string());
+            out.push(quote(file.to_string_lossy().into_owned()));
+        }
+        if let Some(dir) = &self.repo {
+            out.push(quote(format!("-Dmaven.repo.local={}", dir.display())));
+        }
+        out
+    }
+}
+
 fn wrapper_name(tool: Tool) -> &'static str {
     match (tool, cfg!(windows)) {
         (Tool::Maven, false) => "mvnw",
@@ -140,8 +171,23 @@ impl Build {
     }
 
     /// Terminal program that runs `task` with `JAVA_HOME` pointing at `jdk`.
-    pub fn command(&self, task: &Task, jdk: Option<&Path>) -> TerminalCommand {
-        shell_command(&format!("{} {}", self.program(), task.args.join(" ")), jdk)
+    /// Maven also gets the user's settings file / local repository.
+    pub fn command(
+        &self,
+        task: &Task,
+        jdk: Option<&Path>,
+        maven: &MavenOptions,
+    ) -> TerminalCommand {
+        let opts = match self.tool {
+            Tool::Maven => maven.args(),
+            Tool::Gradle => Vec::new(),
+        };
+        let mut line = self.program();
+        for part in opts.iter().chain(&task.args) {
+            line.push(' ');
+            line.push_str(part);
+        }
+        shell_command(&line, jdk)
     }
 }
 
@@ -562,7 +608,11 @@ mod tests {
         let dir = dir_with(&[("pom.xml", "<project/>"), (wrapper_name(Tool::Maven), "")]);
         let b = detect(dir.path()).unwrap();
         assert!(b.wrapper);
-        let cmd = b.command(&b.tasks[4], Some(Path::new("/jdk 17")));
+        let cmd = b.command(
+            &b.tasks[4],
+            Some(Path::new("/jdk 17")),
+            &MavenOptions::default(),
+        );
         let line = cmd.args.last().unwrap();
         if !cfg!(windows) {
             assert!(line.contains("export JAVA_HOME='/jdk 17'"));
@@ -570,6 +620,29 @@ mod tests {
             assert_eq!(&cmd.args[..3], ["-l", "-i", "-c"]);
         }
         assert_eq!(b.title(&b.tasks[4]), "mvn clean install");
+    }
+
+    #[test]
+    fn maven_gets_settings_and_local_repo_but_gradle_does_not() {
+        let opts = MavenOptions {
+            settings: Some(PathBuf::from("/my dir/settings.xml")),
+            repo: Some(PathBuf::from("/my dir/repo")),
+        };
+        let dir = dir_with(&[("pom.xml", "<project/>"), (wrapper_name(Tool::Maven), "")]);
+        let b = detect(dir.path()).unwrap();
+        let line = b.command(&b.tasks[4], None, &opts).args.pop().unwrap();
+        if !cfg!(windows) {
+            assert_eq!(
+                line,
+                "./mvnw -s '/my dir/settings.xml' '-Dmaven.repo.local=/my dir/repo' clean install"
+            );
+        }
+        let none = b.command(&b.tasks[4], None, &MavenOptions::default());
+        assert!(none.args.last().unwrap().ends_with("mvnw clean install"));
+        let gradle = dir_with(&[("build.gradle", "")]);
+        let g = detect(gradle.path()).unwrap();
+        let line = g.command(&g.tasks[0], None, &opts).args.pop().unwrap();
+        assert!(!line.contains("settings.xml") && !line.contains("repo.local"));
     }
 
     #[test]

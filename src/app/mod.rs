@@ -266,6 +266,8 @@ pub struct IsengardApp {
     java_runs: Vec<crate::config::RunConfig>,
     /// Services ticked "Allow multiple instances" (`sessions.*.java_multi_services`).
     java_multi_services: std::collections::HashSet<String>,
+    /// Maven user settings file / local repository (`sessions.*.java_maven_*`).
+    java_maven: crate::java_tasks::MavenOptions,
     /// Service / task groups whose instance list is open in the Services menu.
     java_expanded: std::collections::HashSet<String>,
     /// Launches that have no tab yet (tool probe running), per group key.
@@ -525,6 +527,7 @@ impl IsengardApp {
             java_services_gen: 0,
             java_runs: Vec::new(),
             java_multi_services: std::collections::HashSet::new(),
+            java_maven: Default::default(),
             java_expanded: std::collections::HashSet::new(),
             java_launching: HashMap::new(),
             java_home: None,

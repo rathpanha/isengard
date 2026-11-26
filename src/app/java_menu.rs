@@ -607,6 +607,9 @@ fn build_menu_body(
     let on_clean = actions.act(Box::new(|this, window, cx| {
         this.offer_clean_java_workspace(window, cx)
     }));
+    let on_options = actions.act(Box::new(|this, window, cx| {
+        this.edit_maven_options(window, cx)
+    }));
     let clean_id = match tool {
         Tool::Maven => "java-clean-maven",
         Tool::Gradle => "java-clean-gradle",
@@ -636,7 +639,19 @@ fn build_menu_body(
                         .label("Clean index…")
                         .tooltip("Delete the Java language server's index and restart it")
                         .on_click(move |e, window, cx| on_clean(e, window, cx)),
-                ),
+                )
+                .when(tool == Tool::Maven, |row| {
+                    row.child(
+                        Button::new("java-maven-options")
+                            .ghost()
+                            .cursor_pointer()
+                            .small()
+                            .icon(LucideIcon::Settings)
+                            .label("Maven settings…")
+                            .tooltip("User settings file and local repository")
+                            .on_click(move |e, window, cx| on_options(e, window, cx)),
+                    )
+                }),
         )
         .children(builds.iter().map(|(b, build)| {
             let b = *b;

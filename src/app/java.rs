@@ -138,7 +138,12 @@ impl IsengardApp {
             self.active_jdk(),
             self.config.java.jdtls_xmx.as_deref(),
         )
-        .map(|launch| launch.with_lombok(lombok));
+        .map(|launch| {
+            launch.with_lombok(lombok).with_maven(
+                self.java_maven.settings.clone(),
+                self.java_maven.repo.clone(),
+            )
+        });
         if launch.is_none() && !self.jdks.is_empty() && !self.jdtls_old_jdk_warned {
             self.jdtls_old_jdk_warned = true;
             notify_warning(
@@ -743,7 +748,7 @@ impl IsengardApp {
         let Some(jdk) = self.active_jdk().map(|j| j.home.clone()) else {
             return self.show_jdk_missing(window, cx);
         };
-        let command = build.command(&task, Some(&jdk));
+        let command = build.command(&task, Some(&jdk), &self.java_maven);
         let spec = TaskSpec {
             title: launch.title.unwrap_or_else(|| build.title(&task)),
             group: launch.group,
@@ -917,6 +922,113 @@ impl IsengardApp {
         });
     }
 
+    /// Maven menu → Maven settings…: the user settings file and local repository.
+    pub(super) fn edit_maven_options(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let show = |path: &Option<PathBuf>| {
+            path.as_ref()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        };
+        let (settings_text, repo_text) =
+            (show(&self.java_maven.settings), show(&self.java_maven.repo));
+        let settings = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("~/.m2/settings.xml")
+                .default_value(settings_text)
+        });
+        let repo = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("~/.m2/repository")
+                .default_value(repo_text)
+        });
+        let app = cx.entity().downgrade();
+        window.open_dialog(cx, move |dialog, window, _| {
+            let app_ok = app.clone();
+            let (settings_ok, repo_ok) = (settings.clone(), repo.clone());
+            center_dialog(
+                dialog
+                    .title("Maven")
+                    .child(
+                        v_flex()
+                            .gap_2()
+                            .child("User settings file (passed as -s)")
+                            .child(Input::new(&settings).w_full().min_w(px(420.)))
+                            .child("Local repository (passed as -Dmaven.repo.local)")
+                            .child(Input::new(&repo).w_full()),
+                    )
+                    .footer(
+                        DialogFooter::new()
+                            .gap_2()
+                            .child(
+                                Button::new("java-maven-cancel")
+                                    .cursor_pointer()
+                                    .outline()
+                                    .label("Cancel")
+                                    .on_click(|_, window, cx| window.close_dialog(cx)),
+                            )
+                            .child(
+                                Button::new("java-maven-save")
+                                    .cursor_pointer()
+                                    .primary()
+                                    .label("Save")
+                                    .on_click(move |_, window, cx| {
+                                        let settings = settings_ok.read(cx).value().to_string();
+                                        let repo = repo_ok.read(cx).value().to_string();
+                                        window.close_dialog(cx);
+                                        _ = app_ok.update(cx, |this, cx| {
+                                            this.save_maven_options(&settings, &repo, window, cx);
+                                        });
+                                    }),
+                            ),
+                    ),
+                window,
+            )
+        });
+    }
+
+    /// Store the Maven options (blank → default). A changed value restarts the
+    /// language servers: jdtls only reads them at start-up.
+    pub(super) fn save_maven_options(
+        &mut self,
+        settings: &str,
+        repo: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let path = |text: &str| {
+            let text = text.trim();
+            (!text.is_empty()).then(|| expand_home(text))
+        };
+        let new = crate::java_tasks::MavenOptions {
+            settings: path(settings),
+            repo: path(repo),
+        };
+        if let Some(file) = &new.settings
+            && !file.is_file()
+        {
+            return notify_warning(
+                format!("Maven settings file not found: {}", file.display()),
+                window,
+                cx,
+            );
+        }
+        if new == self.java_maven {
+            return;
+        }
+        self.java_maven = new;
+        self.persist_session(cx);
+        self.refresh_java_launch(window, cx);
+        if self
+            .tabs
+            .iter()
+            .any(|t| t.language() == Some(Language::Java))
+        {
+            self.restart_lsp_servers(window, cx);
+        }
+        notify_success("Maven settings saved", window, cx);
+        cx.notify();
+    }
+
     pub(super) fn save_run_config(
         &mut self,
         name: String,
@@ -938,5 +1050,13 @@ impl IsengardApp {
             self.persist_session(cx);
             cx.notify();
         }
+    }
+}
+
+/// `~/x` → the home directory's `x`.
+fn expand_home(text: &str) -> PathBuf {
+    match text.strip_prefix("~/") {
+        Some(rest) => dirs::home_dir().map_or_else(|| PathBuf::from(text), |h| h.join(rest)),
+        None => PathBuf::from(text),
     }
 }

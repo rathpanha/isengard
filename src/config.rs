@@ -208,6 +208,12 @@ pub struct WorkspaceSession {
     /// Services (group keys) that may run several instances at once.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub java_multi_services: Vec<String>,
+    /// Maven `-s` file for this folder/workspace (`None` → Maven's default).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub java_maven_settings: Option<PathBuf>,
+    /// Maven `-Dmaven.repo.local` for this folder/workspace (`None` → default).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub java_maven_repo: Option<PathBuf>,
 }
 
 /// A named Maven / Gradle invocation, e.g. `dev` → `spring-boot:run -Dspring-boot.run.profiles=dev`.
@@ -340,6 +346,8 @@ impl Default for WorkspaceSession {
             java_home: None,
             java_runs: Vec::new(),
             java_multi_services: Vec::new(),
+            java_maven_settings: None,
+            java_maven_repo: None,
         }
     }
 }

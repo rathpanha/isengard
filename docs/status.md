@@ -192,6 +192,16 @@ What works today:
   (`<cache dir>/isengard/jdtls-data/<hash>`, off the UI thread) and restarts —
   nothing in the project changes; the next import is a full one. Still manual:
   if jdtls keeps dying on a big project, raise `java.jdtls_xmx`.
+  **Maven settings…** (button in the Maven menu): a dialog with the two options
+  IntelliJ has, **User settings file** (`mvn -s`) and **Local repository**
+  (`-Dmaven.repo.local`), per workspace in `sessions.*.java_maven_settings` /
+  `java_maven_repo` (blank = Maven's default; `~/` expands; a settings file that
+  does not exist is refused). Every Maven task and run configuration gets them
+  on its command line (also with the wrapper); Gradle ignores them. jdtls gets
+  the settings file as `java.configuration.maven.userSettings` and the repo as
+  `-Dmaven.repo.local` via `JAVA_TOOL_OPTIONS`; a change restarts the language
+  servers when a Java tab is open. Unit + UI tested; **not yet checked against
+  a real jdtls** that it resolves dependencies from the custom repo.
   **Run menu (Maven / Gradle):** a root with `pom.xml` or `build.gradle*` /
   `settings.gradle*` (Maven wins if both) adds its own status-bar button with the Material Maven /
   Gradle icon (one button per tool present) — its menu lists, per build folder, Maven: clean, compile, test, package, clean install (+

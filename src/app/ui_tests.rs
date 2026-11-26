@@ -4133,6 +4133,46 @@ fn new_run_configuration_dialog_opens_from_the_menu(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn maven_settings_dialog_saves_and_persists_the_two_options(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    let proj = h.folder("proj");
+    std::fs::write(proj.join("pom.xml"), "<project/>").unwrap();
+    let settings = proj.join("settings.xml");
+    std::fs::write(&settings, "<settings/>").unwrap();
+    h.open_folder(&proj, cx);
+    h.click("status-maven", cx);
+    h.click("java-maven-options", cx);
+    assert!(h.has("java-maven-save", cx));
+    assert!(h.has("java-maven-cancel", cx));
+    let repo = proj.join("repo");
+    h.with_app(cx, |app, window, cx| {
+        app.save_maven_options(
+            &settings.to_string_lossy(),
+            &repo.to_string_lossy(),
+            window,
+            cx,
+        );
+    });
+    let (saved, session) = h.with_app(cx, |app, _, _| {
+        let key = app.workspace.session_key().unwrap();
+        (
+            app.java_maven.clone(),
+            app.config.session(&key).cloned().unwrap_or_default(),
+        )
+    });
+    assert_eq!(saved.settings.as_deref(), Some(settings.as_path()));
+    assert_eq!(saved.repo.as_deref(), Some(repo.as_path()));
+    assert_eq!(session.java_maven_repo.as_deref(), Some(repo.as_path()));
+    // A missing settings file is refused, nothing changes.
+    h.with_app(cx, |app, window, cx| {
+        app.save_maven_options("/no/such/settings.xml", "", window, cx);
+    });
+    h.with_app(cx, |app, _, _| {
+        assert_eq!(app.java_maven.repo.as_deref(), Some(repo.as_path()))
+    });
+}
+
+#[gpui_kit::test]
 fn tree_shows_a_java_package_chain_on_one_row(cx: &mut TestAppContext) {
     let h = Harness::new(cx);
     let proj = h.folder("proj");

@@ -28,6 +28,10 @@ pub struct JavaLaunch {
     pub xmx: String,
     /// Lombok jar to load as a `-javaagent` (the project uses Lombok).
     pub lombok: Option<PathBuf>,
+    /// Maven user settings file (`java.configuration.maven.userSettings`).
+    pub maven_settings: Option<PathBuf>,
+    /// Maven local repository, passed to jdtls' JVM as `maven.repo.local`.
+    pub maven_repo: Option<PathBuf>,
 }
 
 impl JavaLaunch {
@@ -47,11 +51,19 @@ impl JavaLaunch {
                 .unwrap_or(DEFAULT_XMX)
                 .to_string(),
             lombok: None,
+            maven_settings: None,
+            maven_repo: None,
         })
     }
 
     pub fn with_lombok(mut self, lombok: Option<PathBuf>) -> Self {
         self.lombok = lombok;
+        self
+    }
+
+    pub fn with_maven(mut self, settings: Option<PathBuf>, repo: Option<PathBuf>) -> Self {
+        self.maven_settings = settings;
+        self.maven_repo = repo;
         self
     }
 
@@ -62,6 +74,13 @@ impl JavaLaunch {
         let data = data_dir(folder);
         let _ = std::fs::create_dir_all(&data);
         let java = java_exe(&self.server_home);
+        if let Some(repo) = &self.maven_repo {
+            // Read by any JVM, so it works for our launcher and a `PATH` one.
+            spec.env.push((
+                "JAVA_TOOL_OPTIONS".into(),
+                format!("\"-Dmaven.repo.local={}\"", repo.display()),
+            ));
+        }
         if app_local {
             // An older launcher script lacks newer switches (e.g. Lombok).
             let _ = super::install::refresh_jdtls_launcher();
@@ -107,18 +126,22 @@ impl JavaLaunch {
                 entry
             })
             .collect();
+        let mut configuration = json!({
+            "runtimes": runtimes,
+            // Default is "interactive": jdtls asks (an actionable
+            // notification we do not show) before re-importing after a
+            // pom change — so nothing would happen. We want it to reload.
+            "updateBuildConfiguration": "automatic",
+        });
+        if let Some(file) = &self.maven_settings {
+            configuration["maven"] = json!({ "userSettings": file });
+        }
         json!({
             // Without `classFileContentsSupport` jdtls answers Go to Definition
             // on a JDK / library type with nothing: it has no way to hand us the
             // class (we fetch its source with `java/classFileContents`).
             "extendedClientCapabilities": { "classFileContentsSupport": true },
-            "settings": { "java": { "configuration": {
-                "runtimes": runtimes,
-                // Default is "interactive": jdtls asks (an actionable
-                // notification we do not show) before re-importing after a
-                // pom change — so nothing would happen. We want it to reload.
-                "updateBuildConfiguration": "automatic",
-            } } }
+            "settings": { "java": { "configuration": configuration } }
         })
     }
 }
@@ -226,6 +249,28 @@ mod tests {
         assert_eq!(runtimes[1]["default"], true);
         assert!(runtimes[0].get("default").is_none());
         assert_eq!(launch.xmx, "512m");
+    }
+
+    #[test]
+    fn maven_options_reach_jdtls_settings_and_jvm() {
+        let launch = JavaLaunch::from_jdks(&[jdk(21, "/j21")], None, None)
+            .unwrap()
+            .with_maven(Some("/m/settings.xml".into()), Some("/m/repo".into()));
+        let opts = launch.init_options();
+        assert_eq!(
+            opts["settings"]["java"]["configuration"]["maven"]["userSettings"],
+            "/m/settings.xml"
+        );
+        let mut spec = spec();
+        launch.apply(&mut spec, Path::new("/proj"), true);
+        assert!(
+            spec.env.iter().any(|(k, v)| {
+                k == "JAVA_TOOL_OPTIONS" && v == "\"-Dmaven.repo.local=/m/repo\""
+            })
+        );
+        // Unset → nothing is passed.
+        let plain = JavaLaunch::from_jdks(&[jdk(21, "/j21")], None, None).unwrap();
+        assert!(plain.init_options()["settings"]["java"]["configuration"]["maven"].is_null());
     }
 
     #[test]
