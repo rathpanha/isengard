@@ -192,6 +192,13 @@ What works today:
   (`<cache dir>/isengard/jdtls-data/<hash>`, off the UI thread) and restarts —
   nothing in the project changes; the next import is a full one. Still manual:
   if jdtls keeps dying on a big project, raise `java.jdtls_xmx`.
+  **Service run options:** a gear button on each Services row opens VM options (a wrapping text area) /
+  Program arguments / Active profiles (per service, `sessions.*.java_service_options`,
+  applied on the next start). Spring Boot on Maven: `-Dspring-boot.run.jvmArguments`,
+  `…arguments`, `…profiles`; Gradle `bootRun`: `--args` (profiles as
+  `--spring.profiles.active`, **no VM options** — `bootRun` has no switch); plain
+  mains: program args only (`-Dexec.args`). No env vars / working dir yet. The `+`
+  next to a build name is different: a saved raw Maven/Gradle command for the folder.
   **Maven settings…** (button in the Maven menu): a dialog with the two options
   IntelliJ has, **User settings file** (`mvn -s`) and **Local repository**
   (`-Dmaven.repo.local`), per workspace in `sessions.*.java_maven_settings` /

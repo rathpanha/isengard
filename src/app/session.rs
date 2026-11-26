@@ -119,6 +119,7 @@ impl IsengardApp {
             git_repos: self.git.read(cx).snapshot_session_ui(cx),
             java_home: self.java_home.clone(),
             java_runs: self.java_runs.clone(),
+            java_service_options: self.java_service_options.clone(),
             java_maven_settings: self.java_maven.settings.clone(),
             java_maven_repo: self.java_maven.repo.clone(),
             java_multi_services: {
@@ -165,6 +166,7 @@ impl IsengardApp {
         self.java_home = None;
         self.java_runs.clear();
         self.java_maven = Default::default();
+        self.java_service_options.clear();
         self.java_multi_services.clear();
         self.java_expanded.clear();
     }
@@ -183,6 +185,7 @@ impl IsengardApp {
         self.restoring_session = true;
         self.java_home = session.java_home.clone();
         self.java_runs = session.java_runs.clone();
+        self.java_service_options = session.java_service_options.clone();
         self.java_maven = crate::java_tasks::MavenOptions {
             settings: session.java_maven_settings.clone(),
             repo: session.java_maven_repo.clone(),

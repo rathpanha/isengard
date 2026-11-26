@@ -3,6 +3,7 @@
 Newest first. Append **one** bullet per change here only — never duplicate in
 status, architecture, or design. See [README.md](README.md).
 
+- **2026-11-26** — Services menu: per-service run options (VM options in a wrapping text area, program arguments, active profiles) behind a gear button, applied to Spring Boot Maven / Gradle runs.
 - **2026-11-26** — Maven settings…: per-workspace user settings file (`-s`) and local repository (`-Dmaven.repo.local`) applied to Maven runs and to jdtls.
 - **2026-11-14** — Docs: Java (IntelliJ-lite) roadmap with phases 0b–4 and the Java limitations added to Known issues / TODO.
 - **2026-11-14** — Fix Go to Definition on JDK / Spring / Lombok types (jdtls needs `classFileContentsSupport`): their source now opens read-only from a cache; ignored real-window UI test `go_to_definition_with_real_jdtls`; LSP event pump polls under test.

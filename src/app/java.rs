@@ -588,7 +588,12 @@ impl IsengardApp {
             .as_deref()
             .and_then(crate::java_tasks::detect)
         {
-            let task = service.task(&build, extra);
+            let opts = self
+                .java_service_options
+                .get(&group)
+                .cloned()
+                .unwrap_or_default();
+            let task = service.task_with(&build, extra, &opts);
             let launch = Launch {
                 title: Some(title),
                 group,
@@ -663,6 +668,120 @@ impl IsengardApp {
         if !self.java_expanded.remove(group) {
             self.java_expanded.insert(group.to_string());
         }
+        cx.notify();
+    }
+
+    /// Services menu → gear: VM options, program arguments and profiles.
+    pub(super) fn edit_service_options(
+        &mut self,
+        group: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(service) = self.java_services.iter().find(|s| s.group_key() == group) else {
+            return;
+        };
+        let (name, spring) = (service.name().to_string(), service.spring);
+        let current = self
+            .java_service_options
+            .get(group)
+            .cloned()
+            .unwrap_or_default();
+        let field = |placeholder: &'static str,
+                     text: String,
+                     window: &mut Window,
+                     cx: &mut Context<Self>| {
+            cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(placeholder)
+                    .default_value(text)
+            })
+        };
+        let vm = cx.new(|cx| {
+            gpui_kit::component::input::TextareaState::new(window, cx)
+                .placeholder("e.g. -Xmx512m --add-opens=java.base/java.lang=ALL-UNNAMED")
+                .default_value(current.vm_options)
+                .auto_grow(3, 8)
+        });
+        let args = field("e.g. --debug", current.program_args, window, cx);
+        let profiles = field("e.g. dev,local", current.profiles, window, cx);
+        let (app, group) = (cx.entity().downgrade(), group.to_string());
+        window.open_dialog(cx, move |dialog, window, _| {
+            let app_ok = app.clone();
+            let group = group.clone();
+            let (vm_ok, args_ok, profiles_ok) = (vm.clone(), args.clone(), profiles.clone());
+            center_dialog(
+                dialog
+                    .title(format!("Run options: {name}"))
+                    .width(px(520.))
+                    .child(
+                        v_flex()
+                            .gap_2()
+                            .w_full()
+                            .child("VM options")
+                            .child(gpui_kit::component::input::Textarea::new(&vm).w_full())
+                            .child("Program arguments")
+                            .child(Input::new(&args).w_full())
+                            .child("Active profiles (comma separated)")
+                            .child(Input::new(&profiles).w_full())
+                            .when(!spring, |col| {
+                                col.child("VM options and profiles apply to Spring Boot services.")
+                            }),
+                    )
+                    .footer(
+                        DialogFooter::new()
+                            .gap_2()
+                            .child(
+                                Button::new("java-options-cancel")
+                                    .cursor_pointer()
+                                    .outline()
+                                    .label("Cancel")
+                                    .on_click(|_, window, cx| window.close_dialog(cx)),
+                            )
+                            .child(
+                                Button::new("java-options-save")
+                                    .cursor_pointer()
+                                    .primary()
+                                    .label("Save")
+                                    .on_click(move |_, window, cx| {
+                                        let opts = crate::config::RunOptions {
+                                            vm_options: vm_ok.read(cx).value().trim().to_string(),
+                                            program_args: args_ok
+                                                .read(cx)
+                                                .value()
+                                                .trim()
+                                                .to_string(),
+                                            profiles: profiles_ok
+                                                .read(cx)
+                                                .value()
+                                                .trim()
+                                                .to_string(),
+                                        };
+                                        window.close_dialog(cx);
+                                        _ = app_ok.update(cx, |this, cx| {
+                                            this.save_service_options(&group, opts, cx);
+                                        });
+                                    }),
+                            ),
+                    ),
+                window,
+            )
+        });
+    }
+
+    /// Takes effect on the next start (a running instance keeps its flags).
+    pub(super) fn save_service_options(
+        &mut self,
+        group: &str,
+        opts: crate::config::RunOptions,
+        cx: &mut Context<Self>,
+    ) {
+        if opts.is_empty() {
+            self.java_service_options.remove(group);
+        } else {
+            self.java_service_options.insert(group.to_string(), opts);
+        }
+        self.persist_session(cx);
         cx.notify();
     }
 

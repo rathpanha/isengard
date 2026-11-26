@@ -4173,6 +4173,42 @@ fn maven_settings_dialog_saves_and_persists_the_two_options(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+fn service_run_options_dialog_opens_and_saves(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    let proj = h.folder("proj");
+    std::fs::write(proj.join("pom.xml"), "<project/>").unwrap();
+    h.open_folder(&proj, cx);
+    h.with_app(cx, |app, _, cx| {
+        app.java_services = vec![crate::java_tasks::Service {
+            main: crate::java_tasks::MainClass {
+                file: proj.join("App.java"),
+                qualified: "App".into(),
+            },
+            spring: true,
+            module: None,
+        }];
+        cx.notify();
+    });
+    h.click("status-java-services", cx);
+    h.click("java-service-0-options", cx);
+    assert!(h.has("java-options-save", cx));
+    let key = h.with_app(cx, |app, _, _| app.java_services[0].group_key());
+    h.with_app(cx, |app, _, cx| {
+        app.save_service_options(
+            &key,
+            crate::config::RunOptions {
+                vm_options: "-Xmx1g".into(),
+                ..Default::default()
+            },
+            cx,
+        );
+    });
+    h.with_app(cx, |app, _, _| {
+        assert_eq!(app.java_service_options[&key].vm_options, "-Xmx1g")
+    });
+}
+
+#[gpui_kit::test]
 fn tree_shows_a_java_package_chain_on_one_row(cx: &mut TestAppContext) {
     let h = Harness::new(cx);
     let proj = h.folder("proj");

@@ -208,12 +208,33 @@ pub struct WorkspaceSession {
     /// Services (group keys) that may run several instances at once.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub java_multi_services: Vec<String>,
+    /// Start-up options per service (key = service group key).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub java_service_options: BTreeMap<String, RunOptions>,
     /// Maven `-s` file for this folder/workspace (`None` → Maven's default).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub java_maven_settings: Option<PathBuf>,
     /// Maven `-Dmaven.repo.local` for this folder/workspace (`None` → default).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub java_maven_repo: Option<PathBuf>,
+}
+
+/// How one service is started (IntelliJ's run configuration fields).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RunOptions {
+    /// JVM flags, e.g. `-Xmx512m --add-opens=java.base/java.lang=ALL-UNNAMED`.
+    pub vm_options: String,
+    /// Arguments for `main`, e.g. `--debug`.
+    pub program_args: String,
+    /// Spring profiles, comma separated.
+    pub profiles: String,
+}
+
+impl RunOptions {
+    pub fn is_empty(&self) -> bool {
+        self == &Self::default()
+    }
 }
 
 /// A named Maven / Gradle invocation, e.g. `dev` → `spring-boot:run -Dspring-boot.run.profiles=dev`.
@@ -346,6 +367,7 @@ impl Default for WorkspaceSession {
             java_home: None,
             java_runs: Vec::new(),
             java_multi_services: Vec::new(),
+            java_service_options: BTreeMap::new(),
             java_maven_settings: None,
             java_maven_repo: None,
         }

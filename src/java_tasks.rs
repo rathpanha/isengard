@@ -6,6 +6,7 @@
 //! system install.
 use std::path::{Path, PathBuf};
 
+use crate::config::RunOptions;
 use crate::terminal::pty::{TerminalCommand, default_shell};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -301,7 +302,10 @@ impl Service {
     /// Spring Boot service then takes a free port (`--server.port=0`) —
     /// otherwise it would die on "port already in use", which defeats running
     /// several copies (replicas, pods). The port it picked shows in the menu.
-    pub fn task(&self, build: &Build, extra_instance: bool) -> Task {
+    /// The task, with the user's VM options / arguments / profiles. VM
+    /// options and profiles need the Spring Boot plugin (a plain `exec:java`
+    /// runs inside Maven's own JVM); Gradle's `bootRun` has no VM-option switch.
+    pub fn task_with(&self, build: &Build, extra_instance: bool, opts: &RunOptions) -> Task {
         let has_boot = build
             .tasks
             .iter()
@@ -312,8 +316,26 @@ impl Service {
                     "spring-boot:run".to_string(),
                     format!("-Dspring-boot.run.main-class={}", self.main.qualified),
                 ];
+                let mut program = opts.program_args.trim().to_string();
                 if extra_instance {
-                    args.push("-Dspring-boot.run.arguments=--server.port=0".into());
+                    program = format!("{program} --server.port=0").trim().to_string();
+                }
+                if !program.is_empty() {
+                    args.push(shell_quote(&format!(
+                        "-Dspring-boot.run.arguments={program}"
+                    )));
+                }
+                if !opts.vm_options.trim().is_empty() {
+                    args.push(shell_quote(&format!(
+                        "-Dspring-boot.run.jvmArguments={}",
+                        opts.vm_options.trim()
+                    )));
+                }
+                if !opts.profiles.trim().is_empty() {
+                    args.push(format!(
+                        "-Dspring-boot.run.profiles={}",
+                        shell_quote(opts.profiles.trim())
+                    ));
                 }
                 Task {
                     label: self.name().to_string(),
@@ -322,8 +344,19 @@ impl Service {
             }
             (true, Tool::Gradle) => {
                 let mut args = vec!["bootRun".to_string()];
+                let mut program = opts.program_args.trim().to_string();
+                if !opts.profiles.trim().is_empty() {
+                    program = format!(
+                        "{program} --spring.profiles.active={}",
+                        opts.profiles.trim()
+                    );
+                }
                 if extra_instance {
-                    args.push("--args=--server.port=0".into());
+                    program = format!("{program} --server.port=0");
+                }
+                let program = program.trim();
+                if !program.is_empty() {
+                    args.push(shell_quote(&format!("--args={program}")));
                 }
                 Task {
                     label: self.name().to_string(),
@@ -332,6 +365,12 @@ impl Service {
             }
             (false, _) => {
                 let mut t = build.main_task(&self.main);
+                if build.tool == Tool::Maven && !opts.program_args.trim().is_empty() {
+                    t.args.push(shell_quote(&format!(
+                        "-Dexec.args={}",
+                        opts.program_args.trim()
+                    )));
+                }
                 t.label = self.name().to_string();
                 t
             }
@@ -552,6 +591,15 @@ pub fn tool_on_path(program: &str) -> bool {
     true
 }
 
+/// Quote one argument for the shell the task runs in.
+fn shell_quote(s: &str) -> String {
+    if cfg!(windows) {
+        format!("\"{s}\"")
+    } else {
+        sh_quote(s)
+    }
+}
+
 fn sh_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
@@ -740,7 +788,7 @@ mod tests {
         assert_eq!(services[1].module.as_deref(), Some(tmp.path()));
 
         let build = detect(services[0].module.as_ref().unwrap()).unwrap();
-        let t = services[0].task(&build, false);
+        let t = services[0].task_with(&build, false, &RunOptions::default());
         assert_eq!(
             t.args,
             [
@@ -749,16 +797,61 @@ mod tests {
             ]
         );
         let root_build = detect(tmp.path()).unwrap();
-        assert_eq!(services[1].task(&root_build, false).args[1], "exec:java");
+        assert_eq!(
+            services[1]
+                .task_with(&root_build, false, &RunOptions::default())
+                .args[1],
+            "exec:java"
+        );
 
         // A further instance of a Spring Boot service takes a free port.
-        let more = services[0].task(&build, true);
+        let more = services[0].task_with(&build, true, &RunOptions::default());
         assert_eq!(
             more.args.last().unwrap(),
-            "-Dspring-boot.run.arguments=--server.port=0"
+            "'-Dspring-boot.run.arguments=--server.port=0'"
         );
         // Plain mains have no server port to move.
-        assert_eq!(services[1].task(&root_build, true).args.len(), 3);
+        assert_eq!(
+            services[1]
+                .task_with(&root_build, true, &RunOptions::default())
+                .args
+                .len(),
+            3
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn service_run_options_become_spring_boot_properties() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(
+            tmp.path().join("pom.xml"),
+            "<artifactId>spring-boot-maven-plugin</artifactId>",
+        )
+        .unwrap();
+        let build = detect(tmp.path()).unwrap();
+        let service = Service {
+            main: MainClass {
+                file: tmp.path().join("A.java"),
+                qualified: "co.A".into(),
+            },
+            spring: true,
+            module: None,
+        };
+        let opts = RunOptions {
+            vm_options: "-Xmx512m --add-opens=java.base/java.lang=ALL-UNNAMED".into(),
+            program_args: "--debug".into(),
+            profiles: "dev,local".into(),
+        };
+        let args = service.task_with(&build, true, &opts).args;
+        assert_eq!(
+            &args[2..],
+            [
+                "'-Dspring-boot.run.arguments=--debug --server.port=0'",
+                "'-Dspring-boot.run.jvmArguments=-Xmx512m --add-opens=java.base/java.lang=ALL-UNNAMED'",
+                "-Dspring-boot.run.profiles='dev,local'",
+            ]
+        );
     }
 
     #[cfg(unix)]

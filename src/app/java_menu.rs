@@ -314,6 +314,10 @@ fn group_header(
     let restart_key = key.to_string();
     let multi_key = key.to_string();
     let multi_app = actions.app.clone();
+    let options_key = key.to_string();
+    let on_options = actions.keep_open(Box::new(move |this, window, cx| {
+        this.edit_service_options(&options_key, window, cx)
+    }));
     let on_toggle = actions.keep_open(Box::new(move |this, _, cx| {
         this.toggle_java_group(&toggle_key, cx)
     }));
@@ -345,6 +349,17 @@ fn group_header(
         .child(div().flex_1().min_w_0().truncate().child(name))
         .when(running, |row| {
             row.child(div().text_color(muted).flex_shrink_0().child(summary))
+        })
+        .when(multi.is_some(), |row| {
+            row.child(
+                Button::new(SharedString::from(format!("{id}-options")))
+                    .ghost()
+                    .cursor_pointer()
+                    .xsmall()
+                    .icon(LucideIcon::Settings)
+                    .tooltip("VM options, arguments, profiles")
+                    .on_click(move |e, window, cx| on_options(e, window, cx)),
+            )
         })
         .when_some(multi, |row, on| {
             row.child(
