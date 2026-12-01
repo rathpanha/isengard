@@ -3592,6 +3592,270 @@ fn tree_rename_remaps_open_tab(cx: &mut TestAppContext) {
     );
 }
 
+fn java_tree_fixture(root: &std::path::Path) -> std::path::PathBuf {
+    let src = root.join("src/main/java/com/acme");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(
+        root.join("pom.xml"),
+        "<project>\n    <groupId>com.acme</groupId>\n    <artifactId>shop</artifactId>\n    <version>1.0</version>\n</project>\n",
+    )
+    .unwrap();
+    src
+}
+
+#[gpui_kit::test]
+fn java_new_type_through_the_inline_name_row(cx: &mut TestAppContext) {
+    use crate::java_project::JavaKind;
+    let h = Harness::new(cx);
+    let root = h.dir.path().to_path_buf();
+    let pkg = java_tree_fixture(&root);
+    h.open_folder(&root, cx);
+
+    h.with_app(cx, |app, w, cx| {
+        app.on_new_java_in(
+            &crate::ui::file_tree::NewJavaIn {
+                dir: pkg.clone(),
+                kind: JavaKind::Record,
+            },
+            w,
+            cx,
+        );
+        let edit = app.tree_edit.as_ref().expect("inline name row opens");
+        edit.input
+            .update(cx, |input, cx| input.set_value("Point", w, cx));
+        app.commit_tree_edit(w, cx);
+    });
+    let file = pkg.join("Point.java");
+    let text = std::fs::read_to_string(&file).expect("file created");
+    assert!(text.starts_with("package com.acme;"), "{text}");
+    assert!(text.contains("public record Point()"), "{text}");
+    assert!(h.tab(&file, cx).is_some(), "new type opens as a tab");
+    h.with_app(cx, |app, _, _| assert!(app.tree_edit.is_none()));
+
+    // A bad name keeps the row open and creates nothing.
+    h.with_app(cx, |app, w, cx| {
+        app.on_new_java_in(
+            &crate::ui::file_tree::NewJavaIn {
+                dir: pkg.clone(),
+                kind: JavaKind::Class,
+            },
+            w,
+            cx,
+        );
+        let edit = app.tree_edit.as_ref().unwrap();
+        edit.input
+            .update(cx, |input, cx| input.set_value("class", w, cx));
+        app.commit_tree_edit(w, cx);
+        assert!(app.tree_edit.is_some(), "invalid name keeps the edit open");
+    });
+    assert!(!pkg.join("class.java").exists());
+}
+
+#[gpui_kit::test]
+fn java_new_package_and_module(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    let root = h.dir.path().to_path_buf();
+    let pkg = java_tree_fixture(&root);
+    h.open_folder(&root, cx);
+
+    let r = h.with_app(cx, |app, _, cx| {
+        app.create_java_package_in(&pkg, "core.util", cx)
+    });
+    assert!(r.is_ok(), "{r:?}");
+    assert!(pkg.join("core/util").is_dir());
+
+    let r = h.with_app(cx, |app, w, cx| {
+        app.create_java_module_in(&root, "orders", false, w, cx)
+    });
+    assert!(r.is_ok(), "{r:?}");
+    assert!(root.join("orders/pom.xml").is_file());
+    assert!(root.join("orders/src/main/java").is_dir());
+    let pom = std::fs::read_to_string(root.join("pom.xml")).unwrap();
+    assert!(pom.contains("<module>orders</module>"), "{pom}");
+
+    let r = h.with_app(cx, |app, w, cx| {
+        app.create_java_module_in(&pkg, "nope", false, w, cx)
+    });
+    assert!(r.is_err(), "no build file there");
+}
+
+#[gpui_kit::test]
+fn java_tree_move_and_rename_fix_the_sources(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    let root = h.dir.path().to_path_buf();
+    let pkg = java_tree_fixture(&root);
+    let src = root.join("src/main/java");
+    std::fs::write(
+        pkg.join("Util.java"),
+        "package com.acme;\n\npublic class Util {}\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(src.join("com/other")).unwrap();
+    let user = src.join("com/other/User.java");
+    std::fs::write(
+        &user,
+        "package com.other;\n\nimport com.acme.Util;\n\nclass User {\n    Util u;\n}\n",
+    )
+    .unwrap();
+    h.open_folder(&root, cx);
+
+    // Move Util.java into com/other, then rename it.
+    let r = h.with_app(cx, |app, w, cx| {
+        app.move_path(&pkg.join("Util.java"), &src.join("com/other"), w, cx)
+    });
+    assert!(r.is_ok(), "{r:?}");
+    cx.run_until_parked();
+    let moved = src.join("com/other/Util.java");
+    assert!(
+        std::fs::read_to_string(&moved)
+            .unwrap()
+            .starts_with("package com.other;")
+    );
+    assert!(
+        std::fs::read_to_string(&user)
+            .unwrap()
+            .contains("import com.other.Util;")
+    );
+
+    let r = h.with_app(cx, |app, w, cx| {
+        app.rename_path(&moved, "Tool.java", w, cx)
+    });
+    assert!(r.is_ok(), "{r:?}");
+    cx.run_until_parked();
+    let user_text = std::fs::read_to_string(&user).unwrap();
+    assert!(user_text.contains("Tool u;"), "{user_text}");
+    assert!(
+        std::fs::read_to_string(src.join("com/other/Tool.java"))
+            .unwrap()
+            .contains("public class Tool")
+    );
+}
+
+/// What the real folder / file context menus offer, built by the same
+/// functions the tree's right-click uses.
+fn tree_menu_labels(
+    h: &Harness,
+    path: &Path,
+    cx: &mut TestAppContext,
+) -> Vec<String> {
+    let path = path.to_path_buf();
+    h.with_app(cx, |_, window, cx| {
+        let menu = gpui_kit::component::menu::PopupMenu::build(window, cx, move |m, window, cx| {
+            if path.is_dir() {
+                crate::ui::file_tree::new_menu(m, &path, window, cx)
+            } else {
+                crate::ui::file_tree::java_file_items(m, &path)
+            }
+        });
+        menu.read(cx).item_labels(cx)
+    })
+}
+
+#[gpui_kit::test]
+fn java_tree_menus_offer_the_right_items(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    let root = h.dir.path().to_path_buf();
+    let pkg = java_tree_fixture(&root);
+    std::fs::create_dir_all(root.join("src/test/java/com/acme")).unwrap();
+    std::fs::create_dir_all(root.join("docs")).unwrap();
+    std::fs::write(
+        pkg.join("App.java"),
+        "package com.acme;\n\npublic class App {\n    public static void main(String[] a) {}\n}\n",
+    )
+    .unwrap();
+    std::fs::write(pkg.join("Plain.java"), "package com.acme;\n\nclass Plain {}\n").unwrap();
+    h.open_folder(&root, cx);
+
+    let has = |labels: &[String], l: &str| labels.iter().any(|x| x == l);
+
+    // A package folder in main sources.
+    let labels = tree_menu_labels(&h, &pkg, cx);
+    for want in [
+        "New/File",
+        "New/Folder",
+        "New/Java Class",
+        "New/Interface",
+        "New/Enum",
+        "New/Record",
+        "New/Annotation",
+        "New/Abstract Class",
+        "New/Exception",
+        "New/Package",
+    ] {
+        assert!(has(&labels, want), "{want} missing in {labels:?}");
+    }
+    assert!(!has(&labels, "New/JUnit Test"), "tests only in test roots");
+    assert!(!has(&labels, "New/Spring Service"), "no Spring here");
+
+    // A test package gets JUnit Test.
+    let labels = tree_menu_labels(&h, &root.join("src/test/java/com/acme"), cx);
+    assert!(has(&labels, "New/JUnit Test"), "{labels:?}");
+
+    // The module folder offers modules, not Java types.
+    let labels = tree_menu_labels(&h, &root, cx);
+    assert!(has(&labels, "New/Maven Module…"), "{labels:?}");
+    assert!(!has(&labels, "New/Java Class"), "{labels:?}");
+    assert!(!has(&labels, "New/Spring Boot Module…"), "not a Spring Boot parent");
+
+    // A plain folder keeps the flat New File / New Folder.
+    let labels = tree_menu_labels(&h, &root.join("docs"), cx);
+    assert_eq!(labels, ["New File", "New Folder"]);
+
+    // Java files.
+    let labels = tree_menu_labels(&h, &pkg.join("App.java"), cx);
+    assert_eq!(labels, ["Run", "Copy Qualified Name", "Copy Path from Source Root"]);
+    let labels = tree_menu_labels(&h, &pkg.join("Plain.java"), cx);
+    assert!(!has(&labels, "Run"), "{labels:?}");
+    let labels = tree_menu_labels(&h, &root.join("pom.xml"), cx);
+    assert!(has(&labels, "Reload Project"), "{labels:?}");
+
+    // Spring Boot appears once the build mentions it.
+    std::fs::write(
+        root.join("pom.xml"),
+        "<project><artifactId>shop</artifactId><parent><artifactId>spring-boot-starter-parent</artifactId></parent></project>",
+    )
+    .unwrap();
+    let labels = tree_menu_labels(&h, &pkg, cx);
+    for want in ["New/Spring REST Controller", "New/Spring Service", "New/JPA Entity"] {
+        assert!(has(&labels, want), "{want} missing in {labels:?}");
+    }
+    let labels = tree_menu_labels(&h, &root, cx);
+    assert!(has(&labels, "New/Spring Boot Module…"), "{labels:?}");
+}
+
+#[gpui_kit::test]
+fn java_tree_rows_use_role_icons_and_copy_names(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    let root = h.dir.path().to_path_buf();
+    let pkg = java_tree_fixture(&root);
+    std::fs::write(pkg.join("App.java"), "package com.acme;\n\nclass App {}\n").unwrap();
+    h.open_folder(&root, cx);
+    let r = |p: &Path| crate::java_project::dir_role(p);
+    use crate::java_project::DirRole::*;
+    assert_eq!(r(&root), Some(Module));
+    assert_eq!(r(&root.join("src/main/java")), Some(Source));
+    assert_eq!(r(&pkg), Some(Package));
+    // Copy actions write the system clipboard.
+    h.with_app(cx, |app, w, cx| {
+        app.on_copy_qualified_name(
+            &crate::ui::file_tree::CopyQualifiedName(pkg.join("App.java")),
+            w,
+            cx,
+        );
+    });
+    let copied = cx.read(|cx| cx.read_from_clipboard().and_then(|c| c.text()));
+    assert_eq!(copied.as_deref(), Some("com.acme.App"));
+    h.with_app(cx, |app, w, cx| {
+        app.on_copy_source_path(
+            &crate::ui::file_tree::CopySourcePath(pkg.join("App.java")),
+            w,
+            cx,
+        );
+    });
+    let copied = cx.read(|cx| cx.read_from_clipboard().and_then(|c| c.text()));
+    assert_eq!(copied.as_deref(), Some("com/acme/App.java"));
+}
+
 impl Harness {
     fn terminal_visible(&self, cx: &mut TestAppContext) -> bool {
         cx.read(|cx| self.app.read(cx).terminal.read(cx).is_visible())

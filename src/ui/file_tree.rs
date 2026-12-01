@@ -1,4 +1,4 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -10,14 +10,15 @@ use gpui_kit::component::{
     h_flex,
     input::{Input, InputState},
     list::ListItem,
-    menu::ContextMenuExt as _,
+    menu::{ContextMenuExt as _, PopupMenu},
     tree::{TreeEvent, TreeItem, TreeState, tree},
     v_flex,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use serde::Deserialize;
 
-use crate::file_tree::{FsNode, GitIgnoreIndex, compute_guide_masks, tree_icon};
+use crate::file_tree::{FsNode, GitIgnoreIndex, compute_guide_masks, material_icon, tree_icon};
+use crate::java_project::{self, DirRole, JavaKind, ModuleTool};
 
 /// Removes one root folder from the workspace (tree context menu on a root).
 #[derive(Action, Clone, PartialEq, Deserialize)]
@@ -73,6 +74,52 @@ pub struct NewFileIn(pub PathBuf);
 #[derive(Action, Clone, PartialEq, Deserialize)]
 #[action(namespace = isengard, no_json)]
 pub struct NewFolderIn(pub PathBuf);
+
+/// Creates a Java type of `kind` in this directory (tree New ▸ menu).
+#[derive(Action, Clone, PartialEq, Deserialize)]
+#[action(namespace = isengard, no_json)]
+pub struct NewJavaIn {
+    pub dir: PathBuf,
+    pub kind: JavaKind,
+}
+
+/// Creates a Java package (`a.b.c` nests) in this directory.
+#[derive(Action, Clone, PartialEq, Deserialize)]
+#[action(namespace = isengard, no_json)]
+pub struct NewPackageIn(pub PathBuf);
+
+/// Creates a Maven / Gradle module in this folder (`spring`: Spring Boot starter).
+#[derive(Action, Clone, PartialEq, Deserialize)]
+#[action(namespace = isengard, no_json)]
+pub struct NewModuleIn {
+    pub dir: PathBuf,
+    pub spring: bool,
+}
+
+/// Lists an existing folder with a `pom.xml` in its parent pom's `<modules>`.
+#[derive(Action, Clone, PartialEq, Deserialize)]
+#[action(namespace = isengard, no_json)]
+pub struct AddAsModule(pub PathBuf);
+
+/// Copies `pkg.Name` of a `.java` file to the system clipboard.
+#[derive(Action, Clone, PartialEq, Deserialize)]
+#[action(namespace = isengard, no_json)]
+pub struct CopyQualifiedName(pub PathBuf);
+
+/// Copies a `.java` file's path below its source root to the system clipboard.
+#[derive(Action, Clone, PartialEq, Deserialize)]
+#[action(namespace = isengard, no_json)]
+pub struct CopySourcePath(pub PathBuf);
+
+/// Runs the `main` class of this `.java` file (a Services entry).
+#[derive(Action, Clone, PartialEq, Deserialize)]
+#[action(namespace = isengard, no_json)]
+pub struct RunJavaFile(pub PathBuf);
+
+/// Re-imports the Maven / Gradle projects in the language server.
+#[derive(Action, Clone, PartialEq, Deserialize)]
+#[action(namespace = isengard, no_json)]
+pub struct ReloadJavaProject;
 
 /// Expands or collapses a folder row. Dispatched on click (not mouse-down) so
 /// starting a drag on a folder does not toggle it.
@@ -204,20 +251,44 @@ pub enum TreeEditTarget {
     Rename(PathBuf),
     NewFile { parent: PathBuf },
     NewFolder { parent: PathBuf },
+    NewJava { parent: PathBuf, kind: JavaKind },
+    NewPackage { parent: PathBuf },
+    NewModule { parent: PathBuf, spring: bool },
 }
 
 impl TreeEditTarget {
     pub fn row_id(&self) -> SharedString {
         match self {
             Self::Rename(path) => SharedString::from(path.to_string_lossy().into_owned()),
-            Self::NewFile { parent } | Self::NewFolder { parent } => {
+            Self::NewFile { parent }
+            | Self::NewFolder { parent }
+            | Self::NewJava { parent, .. }
+            | Self::NewPackage { parent }
+            | Self::NewModule { parent, .. } => {
                 SharedString::from(format!("{}{CREATING_SUFFIX}", parent.to_string_lossy()))
             }
         }
     }
 
     pub fn is_folder_icon(&self) -> bool {
-        matches!(self, Self::NewFolder { .. })
+        matches!(
+            self,
+            Self::NewFolder { .. } | Self::NewPackage { .. } | Self::NewModule { .. }
+        )
+    }
+
+    /// Parent directory and whether the temporary row is a folder, for the
+    /// create variants.
+    pub fn creating(&self) -> Option<(PathBuf, bool)> {
+        match self {
+            Self::Rename(_) => None,
+            Self::NewFile { parent } | Self::NewJava { parent, .. } => {
+                Some((parent.clone(), false))
+            }
+            Self::NewFolder { parent }
+            | Self::NewPackage { parent }
+            | Self::NewModule { parent, .. } => Some((parent.clone(), true)),
+        }
     }
 }
 
@@ -242,6 +313,43 @@ pub struct FileTreePanel {
     /// Ctrl/Cmd-click multi-selection (never workspace roots). Empty = just the
     /// Kit single selection.
     marked: Vec<PathBuf>,
+    /// Java role of each folder row, filled on first paint and cleared by every
+    /// [`Self::sync`] (a build file appearing goes through one).
+    roles: Rc<RefCell<HashMap<PathBuf, DirInfo>>>,
+}
+
+/// What the Java tree shows for a folder: its role icon and whether it is a
+/// build output (`target/`, `build/` of a module) to dim.
+#[derive(Clone, Copy, Default)]
+struct DirInfo {
+    role: Option<DirRole>,
+    build_output: bool,
+}
+
+fn dir_info(path: &Path) -> DirInfo {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    DirInfo {
+        role: java_project::dir_role(path),
+        build_output: matches!(name, "target" | "build")
+            && path.parent().is_some_and(java_project::is_module),
+    }
+}
+
+/// Material folder glyph for a Java role.
+fn role_icon(role: DirRole, expanded: bool) -> AnyElement {
+    let base = match role {
+        DirRole::Module => "folder-packages",
+        DirRole::Source => "folder-src",
+        DirRole::TestSource => "folder-test",
+        DirRole::Resources | DirRole::TestResources => "folder-resource",
+        DirRole::Package => "folder-java",
+    };
+    let name = if expanded {
+        format!("{base}-open")
+    } else {
+        base.to_string()
+    };
+    material_icon(&name, 16.)
 }
 
 impl FileTreePanel {
@@ -255,6 +363,7 @@ impl FileTreePanel {
             git_folder_status: HashMap::new(),
             clipboard: None,
             marked: Vec::new(),
+            roles: Rc::new(RefCell::new(HashMap::new())),
         }
     }
 
@@ -520,6 +629,7 @@ impl FileTreePanel {
     }
 
     fn sync(&self, cx: &mut App) {
+        self.roles.borrow_mut().clear();
         let creating = self
             .creating
             .as_ref()
@@ -601,6 +711,7 @@ impl FileTreePanel {
         let root_paths: Rc<Vec<PathBuf>> =
             Rc::new(self.roots.iter().map(|r| r.path().to_path_buf()).collect());
         let blank_roots = root_paths.clone();
+        let roles = self.roles.clone();
         let git_files = Rc::new(self.git_file_status.clone());
         let git_folders = Rc::new(self.git_folder_status.clone());
 
@@ -613,7 +724,17 @@ impl FileTreePanel {
             let is_missing_root = entry.depth() == 0 && entry.is_disabled();
             let is_editing = edit_id.as_ref().is_some_and(|id| id == &item.id);
             let is_dir = entry.is_folder() || is_missing_root || (is_creating && edit_folder_icon);
-            let git_ignored = !is_placeholder && !is_creating && ignored_paths.contains(&path);
+            let info = if is_dir && !is_placeholder && !is_creating && !is_missing_root {
+                *roles
+                    .borrow_mut()
+                    .entry(path.clone())
+                    .or_insert_with(|| dir_info(&path))
+            } else {
+                DirInfo::default()
+            };
+            let git_ignored = !is_placeholder
+                && !is_creating
+                && (info.build_output || ignored_paths.contains(&path));
             let git_letter = (!is_placeholder && !is_creating)
                 .then(|| {
                     if is_dir {
@@ -624,6 +745,12 @@ impl FileTreePanel {
                 })
                 .flatten();
             let icon = (!is_placeholder).then(|| {
+                if let Some(role) = info
+                    .role
+                    .filter(|_| !is_creating && !(multi_root && entry.depth() == 0))
+                {
+                    return role_icon(role, entry.is_expanded());
+                }
                 let icon_path = if is_creating {
                     PathBuf::from(if edit_folder_icon {
                         "New Folder"
@@ -910,7 +1037,7 @@ impl FileTreePanel {
                     })
                 })
         })
-        .context_menu(move |_, entry, menu, _, _| {
+        .context_menu(move |_, entry, menu, window, cx| {
             let id = entry.item().id.as_ref();
             if id.contains(PLACEHOLDER_SUFFIX) || id.contains(CREATING_SUFFIX) {
                 return menu;
@@ -920,10 +1047,9 @@ impl FileTreePanel {
             let is_workspace_root = multi_root && entry.depth() == 0;
             let mut menu = menu;
             if is_dir {
-                menu = menu
-                    .menu("New File", Box::new(NewFileIn(path.clone())))
-                    .menu("New Folder", Box::new(NewFolderIn(path.clone())))
-                    .separator();
+                menu = new_menu(menu, &path, window, cx);
+            } else {
+                menu = java_file_items(menu, &path);
             }
             menu = menu
                 .menu_with_disabled("Cut", Box::new(CutPath(path.clone())), is_workspace_root)
@@ -1078,6 +1204,129 @@ impl FileTreePanel {
             .child(tree_panel)
             .into_any_element()
     }
+}
+
+/// The folder menu's creation entries. In a Java source root or a module they
+/// become a **New ▸** submenu with the Java items; elsewhere just New File /
+/// New Folder.
+pub(crate) fn new_menu(
+    menu: PopupMenu,
+    dir: &Path,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let source = java_project::source_root_of(dir);
+    let tool = java_project::module_tool(dir);
+    if source.is_none() && tool.is_none() {
+        return menu
+            .menu("New File", Box::new(NewFileIn(dir.to_path_buf())))
+            .menu("New Folder", Box::new(NewFolderIn(dir.to_path_buf())))
+            .separator();
+    }
+    let dir = dir.to_path_buf();
+    let in_source = source.is_some();
+    let in_tests = matches!(source, Some((_, DirRole::TestSource)));
+    let spring = in_source && java_project::spring_context(&dir);
+    let spring_module = tool == Some(ModuleTool::Maven) && java_project::can_add_spring_module(&dir);
+    menu.submenu("New", window, cx, move |m, _, _| {
+        let mut m = m
+            .menu("File", Box::new(NewFileIn(dir.clone())))
+            .menu("Folder", Box::new(NewFolderIn(dir.clone())));
+        if in_source {
+            m = m.separator();
+            for kind in JavaKind::PLAIN {
+                m = m.menu(
+                    kind.label(),
+                    Box::new(NewJavaIn {
+                        dir: dir.clone(),
+                        kind,
+                    }),
+                );
+            }
+            if in_tests {
+                m = m.menu(
+                    JavaKind::JunitTest.label(),
+                    Box::new(NewJavaIn {
+                        dir: dir.clone(),
+                        kind: JavaKind::JunitTest,
+                    }),
+                );
+            }
+            m = m.menu("Package", Box::new(NewPackageIn(dir.clone())));
+        }
+        if spring && !in_tests {
+            m = m.separator();
+            for kind in JavaKind::SPRING {
+                m = m.menu(
+                    kind.label(),
+                    Box::new(NewJavaIn {
+                        dir: dir.clone(),
+                        kind,
+                    }),
+                );
+            }
+        }
+        if let Some(tool) = tool {
+            m = m.separator().menu(
+                match tool {
+                    ModuleTool::Maven => "Maven Module…",
+                    ModuleTool::Gradle => "Gradle Module…",
+                },
+                Box::new(NewModuleIn {
+                    dir: dir.clone(),
+                    spring: false,
+                }),
+            );
+            if spring_module {
+                m = m.menu(
+                    "Spring Boot Module…",
+                    Box::new(NewModuleIn {
+                        dir: dir.clone(),
+                        spring: true,
+                    }),
+                );
+            }
+        }
+        m
+    })
+    .separator()
+}
+
+/// Java items on a file row: copy names, run `main`, pom actions.
+pub(crate) fn java_file_items(menu: PopupMenu, path: &Path) -> PopupMenu {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let mut menu = menu;
+    if path.extension().is_some_and(|e| e == "java") {
+        let mut any = false;
+        if std::fs::read_to_string(path).is_ok_and(|t| t.contains("void main(")) {
+            menu = menu.menu("Run", Box::new(RunJavaFile(path.to_path_buf())));
+            any = true;
+        }
+        if java_project::qualified_name(path).is_some() {
+            menu = menu
+                .menu(
+                    "Copy Qualified Name",
+                    Box::new(CopyQualifiedName(path.to_path_buf())),
+                )
+                .menu(
+                    "Copy Path from Source Root",
+                    Box::new(CopySourcePath(path.to_path_buf())),
+                );
+            any = true;
+        }
+        if any {
+            menu = menu.separator();
+        }
+    } else if matches!(name, "pom.xml" | "build.gradle" | "build.gradle.kts") {
+        menu = menu.menu("Reload Project", Box::new(ReloadJavaProject));
+        if let Some(dir) = path.parent()
+            && java_project::unlisted_maven_parent(dir).is_some()
+        {
+            menu = menu.menu("Add as Maven Module", Box::new(AddAsModule(dir.to_path_buf())));
+        }
+        menu = menu.separator();
+    }
+    menu
 }
 
 /// Parent dir for toolbar create: selected folder, parent of selected file,

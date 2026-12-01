@@ -36,3 +36,11 @@ shadow; host box sized/positioned to the CSD content frame.
 **Change:** `Input` / `Editor::context_menu` receives the default Cut/Copy/…
 menu so callers can append (editor adds Add Selection to Agent) without
 rebuilding it.
+
+### Tree context menu
+
+**Change:** `src/tree.rs` — `Tree::context_menu`'s builder gets the menu's own
+`&mut Context<PopupMenu>` (the entry is read from the `TreeState` first), so a
+row menu can add submenus (`PopupMenu::submenu` needs that context). Used for
+the file tree's **New ▸** menu. `PopupMenu::item_labels` lists a built menu's
+items (submenus as `Parent/Child`) so UI tests can assert what a menu offers.

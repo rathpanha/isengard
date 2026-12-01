@@ -76,16 +76,9 @@ impl IsengardApp {
         self.tree_edit = None;
         self.file_tree.set_creating(None, cx);
 
-        match &target {
-            TreeEditTarget::Rename(path) => self.file_tree.select_path(path, cx),
-            TreeEditTarget::NewFile { parent } => {
-                self.file_tree
-                    .set_creating(Some((parent.clone(), false)), cx);
-            }
-            TreeEditTarget::NewFolder { parent } => {
-                self.file_tree
-                    .set_creating(Some((parent.clone(), true)), cx);
-            }
+        match (&target, target.creating()) {
+            (TreeEditTarget::Rename(path), _) => self.file_tree.select_path(path, cx),
+            (_, creating) => self.file_tree.set_creating(creating, cx),
         }
 
         let input = cx.new(|cx| InputState::new(window, cx).default_value(suggested));
@@ -133,43 +126,44 @@ impl IsengardApp {
             return;
         };
         let name = edit.input.read(cx).value().to_string();
-        let opened_new_file = matches!(edit.target, TreeEditTarget::NewFile { .. });
+        let opened_new_file = matches!(
+            edit.target,
+            TreeEditTarget::NewFile { .. } | TreeEditTarget::NewJava { .. }
+        );
         let result = match &edit.target {
             TreeEditTarget::Rename(path) => self.rename_path(path, &name, window, cx),
-            TreeEditTarget::NewFile { parent } => {
+            target => {
                 if name.trim().is_empty() {
                     self.file_tree.set_creating(None, cx);
                     self.focus_file_tree(window, cx);
                     cx.notify();
                     return;
                 }
-                self.create_file_in(parent, &name, window, cx)
-            }
-            TreeEditTarget::NewFolder { parent } => {
-                if name.trim().is_empty() {
-                    self.file_tree.set_creating(None, cx);
-                    self.focus_file_tree(window, cx);
-                    cx.notify();
-                    return;
+                match target {
+                    TreeEditTarget::NewFile { parent } => {
+                        self.create_file_in(parent, &name, window, cx)
+                    }
+                    TreeEditTarget::NewFolder { parent } => {
+                        self.create_folder_in(parent, &name, window, cx)
+                    }
+                    TreeEditTarget::NewJava { parent, kind } => {
+                        self.create_java_type_in(parent, *kind, &name, window, cx)
+                    }
+                    TreeEditTarget::NewPackage { parent } => {
+                        self.create_java_package_in(parent, &name, cx)
+                    }
+                    TreeEditTarget::NewModule { parent, spring } => {
+                        self.create_java_module_in(parent, &name, *spring, window, cx)
+                    }
+                    TreeEditTarget::Rename(_) => unreachable!(),
                 }
-                self.create_folder_in(parent, &name, window, cx)
             }
         };
         if let Err(err) = result {
             notify_error(err, window, cx);
             // Keep the same field so Escape-intercept / Enter still work.
-            if matches!(
-                edit.target,
-                TreeEditTarget::NewFile { .. } | TreeEditTarget::NewFolder { .. }
-            ) {
-                let is_folder = matches!(edit.target, TreeEditTarget::NewFolder { .. });
-                let parent = match &edit.target {
-                    TreeEditTarget::NewFile { parent } | TreeEditTarget::NewFolder { parent } => {
-                        parent.clone()
-                    }
-                    TreeEditTarget::Rename(_) => unreachable!(),
-                };
-                self.file_tree.set_creating(Some((parent, is_folder)), cx);
+            if let Some(creating) = edit.target.creating() {
+                self.file_tree.set_creating(Some(creating), cx);
             }
             edit.input.update(cx, |state, cx| {
                 state.focus(window, cx);
@@ -269,6 +263,7 @@ impl IsengardApp {
         }
         std::fs::rename(path, &new_path).map_err(|err| format!("Rename failed: {err}"))?;
         self.remap_open_paths(path, &new_path, window, cx);
+        self.refactor_java_move(path, &new_path, window, cx);
         if self.workspace.replace_folder(path, &new_path) {
             self.persist_workspace(window, cx);
             self.workspace_changed(window, cx);
@@ -314,6 +309,7 @@ impl IsengardApp {
         }
         std::fs::rename(from, &new_path).map_err(|err| format!("Move failed: {err}"))?;
         self.remap_open_paths(from, &new_path, window, cx);
+        self.refactor_java_move(from, &new_path, window, cx);
         if let Some(parent) = from.parent() {
             self.file_tree.refresh_dir(parent, cx);
         }

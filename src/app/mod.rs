@@ -30,6 +30,7 @@ mod files;
 mod git;
 mod java;
 mod java_menu;
+mod java_project;
 mod lsp;
 mod render;
 mod search;

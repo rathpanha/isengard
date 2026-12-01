@@ -34,6 +34,33 @@ What works today:
   parent folders roll up); indent guides (design owns the pixel rules).
   **Compact folders:** single-folder chains share one row (`src/main`,
   `co.istad.rathpanha.ecommerce.gateway` under a `java` source root) — see design.
+  **Java project structure:** folders get Material icons by role — module
+  (a `pom.xml` / `build.gradle*` folder), `src/main/java` (source), `src/test/java`
+  (test), `resources`, and package folders below a source root; a module's
+  `target/` / `build/` is dimmed. In a source root or a module, a folder's menu
+  has **New ▸** (File, Folder, Java Class, Interface, Enum, Record, Annotation,
+  Abstract Class, Exception, Package, in a test root JUnit Test, in a Spring
+  Boot project Spring REST Controller / Service / Repository / Configuration /
+  JPA Entity, on a build folder Maven / Gradle Module… and, for a Spring Boot
+  Maven parent, Spring Boot Module…). Names are typed inline; `sub.Name` creates
+  the sub-package; the `package` line comes from the folder, invalid Java names
+  are refused. **Package** takes `a.b.c`. A new **Maven module** writes the child
+  `pom.xml`, adds `<module>` (and `<packaging>pom`) to the parent pom and creates
+  `src/main/java` / `resources` / `src/test/java`; **Gradle** adds `include` to
+  `settings.gradle(.kts)` plus a `build.gradle(.kts)`; both then reload the
+  project. `.java` rows: **Run** (when it has `main`, same as the Services play),
+  **Copy Qualified Name**, **Copy Path from Source Root**; `pom.xml` /
+  `build.gradle` rows: **Reload Project**, **Add as Maven Module** (folder not
+  listed in its parent pom). **Move / rename refactor:** after a tree rename,
+  move or drag of a `.java` file or package folder, the moved files' `package`
+  line, the renamed type's own name, `import`s and fully qualified / same-package
+  uses elsewhere in the workspace are rewritten on disk (text-based, whole words;
+  imports added for old-package siblings the moved file used; a toast says how
+  many files changed). It is not semantic: wildcard imports, same-name types in
+  other packages and string / reflection uses are not handled — use the language
+  server's rename for in-editor symbol renames. Not done: Spring Boot Gradle
+  module, module-info.java, marking arbitrary folders as source roots, Kotlin
+  templates.
   Context menu: files Cut / Copy / Paste / Reveal in File Manager (Finder / File Explorer) / Rename /
   Delete; folders New File / New Folder / Cut / Copy / Paste / Reveal / Rename / Delete (multi-root roots also Remove Folder from Workspace; roots can't be cut).
   **Multi-select:** Ctrl/Cmd+click toggles rows (the previously selected row
@@ -671,6 +698,7 @@ Goal: use Isengard instead of IntelliJ for day-to-day Spring / Maven work
 | --- | --- | --- |
 | **0** | jdtls trustworthy on a real project: baseline (import, RSS, no repo pollution), Lombok agent, import progress, reload on pom / Java changes + Reload project, crash detection + Restart + Clean index, 15 editor-job checks, library sources (`jdt://`) | **done** (see the Java block above; ignored tests `jdtls_baseline`, `jdtls_features`, `go_to_definition_with_real_jdtls`) |
 | **0b** | Finish verifying Phase 0 by hand and in tests: hover card, completion popup, rename dialog and **cross-file rename** through the real UI; format-on-save's first-save diff noise; start jdtls when the Java folder opens (prewarm); JDK-21-only machine; Windows / macOS launchers; Gradle; Kotlin / Groovy; multi-root Java; annotation processors beyond MapStruct; OOM guidance (`java.jdtls_xmx`) | **todo** |
+| **0c** | Project structure in the tree: module / source-root / package icons, New ▸ Java types, package, Maven / Gradle / Spring module, Run / Copy Qualified Name on `.java`, move / rename keeps `package` + imports consistent | **done** (unit + UI tested; text-based refactor, not jdtls `willRenameFiles`; not yet clicked through by hand on a real multi-module project) |
 | **1** | Daily-driver gaps: **Problems panel**; **find-usages panel** (references); **go to class / symbol** box (`workspace/symbol`); **outline** view (`documentSymbol`); generate-code actions (getters, constructors, `toString`, `equals`) and Organize Imports reachable from a shortcut / menu; run-configuration depth (env vars, VM options, program args, working dir, Spring profile, Maven profiles, skip-tests toggle); clickable `:port` (open browser / Swagger); disambiguate same-named services (tooltip with module); Restart for non-service tasks; persist the accordion's open state; auto-restart jdtls after a crash (with back-off) and restart only the failed server | **todo** (language-server side already answers most of these) |
 | **2** | **Test runner**: run a test class / method (gutter or menu), JUnit results tree with output, re-run failed | **todo** |
 | **3** | **Debugger**: DAP client, `java-debug` plugin in jdtls (`java.debug.startDebugSession`), breakpoints in the editor gutter (needs a patch to the vendored Kit `Editor`: no gutter-click / breakpoint hook today), debug panel (call stack, variables, watches, step controls), Run/Debug icons next to `main` | **todo** (large; own project) |

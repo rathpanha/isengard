@@ -286,6 +286,7 @@ src/
 │   ├── watch.rs         watcher pump: reload clean tabs, refresh tree + Git
 │   ├── terminal.rs      bottom PTY panel show/create/cwd
 │   ├── java.rs          JDK picker, Run tasks / services / run configs, start·stop·restart
+│   ├── java_project.rs  tree New ▸ Java type / package / module, copy names, move refactor
 │   ├── java_menu.rs     Maven / Gradle / Services status-bar popovers (accordion rows)
 │   ├── terminal_cwd.rs  multi-root “Open Terminal in…” picker
 │   ├── chrome.rs        sidebar toggle, About, config, quit
@@ -328,6 +329,8 @@ src/
 │   ├── indent.rs        `detect_indent`: per-file tabs / 2 / 4 / 8 (footer, LSP format)
 │   ├── selection_matches.rs  soft-highlight other occurrences of the selection
 │   └── tabs.rs          TabList<T>: order/activate/reorder (unit-tested)
+├── java_project.rs      source roots / packages / module detection, new-type + module
+│                        templates, text refactor after a move (pure, unit-tested)
 ├── java_tasks.rs        Maven/Gradle detection, task list, terminal command line
 ├── jdk.rs               JDK discovery (`release` files), choice, Java-project detect
 ├── lsp/                 Language Server Protocol (IntelliSense)
@@ -451,7 +454,14 @@ src/
   only gates the menu item; keys `secondary-x/c/v` in the `Tree` context). These are defined in `ui/file_tree.rs`
   (the dispatcher) and handled in `app/` — `ui/` never imports `app`. Blank-space New File/Folder uses a panel
   `ContextMenuExt` around the tree (row menus suppress it). A thin
-  toolbar above the tree dispatches the same actions (parent from
+  toolbar above the tree dispatches the same actions. Java rows: `FileTreePanel`
+  caches a `DirInfo` (role icon + build-output dim) per folder, cleared on every
+  `sync`; the folder menu builds a **New ▸** submenu (needs the vendored
+  `Tree::context_menu` to pass `Context<PopupMenu>`) when the folder is in a
+  source root or holds a build file; `NewJavaIn` / `NewPackageIn` / `NewModuleIn`
+  reuse the inline `tree_edit` row (`TreeEditTarget::creating`); `rename_path` /
+  `move_path` call `refactor_java_move` (background `java_project::refactor_moved`).
+  A toolbar above the tree dispatches the same actions (parent from
   selection, else first root). Selection shortcuts bind only in the Kit
   `Tree` key context: `f2` rename; `delete` / `backspace` → OS Trash
   (`trash` crate).

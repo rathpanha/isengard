@@ -690,6 +690,24 @@ impl PopupMenu {
         self
     }
 
+    /// Labels of the actionable items, submenus flattened as `Parent/Child`
+    /// (for tests that check what a built menu offers).
+    pub fn item_labels(&self, cx: &App) -> Vec<String> {
+        let mut out = Vec::new();
+        for item in &self.menu_items {
+            match item {
+                PopupMenuItem::Item { label, .. } => out.push(label.to_string()),
+                PopupMenuItem::Submenu { label, menu, .. } => {
+                    for inner in menu.read(cx).item_labels(cx) {
+                        out.push(format!("{label}/{inner}"));
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
     /// Add a Submenu
     pub fn submenu(
         self,
