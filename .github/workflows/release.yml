@@ -87,9 +87,12 @@ jobs:
           case "$(uname -m)" in
             aarch64|arm64) NFPM_ARCH=arm64 ;;
           esac
-          curl -fsSL \
-            "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VER}/nfpm_${NFPM_VER}_Linux_${NFPM_ARCH}.tar.gz" \
-            | sudo tar -xz -C /usr/local/bin nfpm
+          # Download to a file with retries (a CDN hiccup returned HTTP 618 and
+          # the piped, truncated body broke `tar`), then extract.
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors \
+            -o "$RUNNER_TEMP/nfpm.tar.gz" \
+            "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VER}/nfpm_${NFPM_VER}_Linux_${NFPM_ARCH}.tar.gz"
+          sudo tar -xz -C /usr/local/bin -f "$RUNNER_TEMP/nfpm.tar.gz" nfpm
           nfpm --version
 
       - name: Package
