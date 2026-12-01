@@ -857,17 +857,24 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn probe_shells_get_their_own_session() {
-        let mut cmd = std::process::Command::new("sh");
-        cmd.args(["-c", "ps -o sid= -p $$"]);
-        detach_from_terminal(&mut cmd);
-        let out = cmd.output().unwrap();
-        let child_sid: i32 = String::from_utf8_lossy(&out.stdout).trim().parse().unwrap();
-        // SAFETY: getsid(0) only reads our own session id.
-        let our_sid = unsafe { libc::getsid(0) };
-        assert_ne!(
-            child_sid, our_sid,
-            "must not share our controlling terminal"
-        );
+        // A process that called `setsid` leads its own process group, so its
+        // pgid equals its pid (`ps -o sid=` does not exist on macOS). Without
+        // `detach_from_terminal` the child stays in our group.
+        let probe = |detach: bool| -> (i32, i32) {
+            let mut cmd = std::process::Command::new("sh");
+            cmd.args(["-c", "echo $$ $(ps -o pgid= -p $$)"]);
+            if detach {
+                detach_from_terminal(&mut cmd);
+            }
+            let out = cmd.output().unwrap();
+            let text = String::from_utf8_lossy(&out.stdout).to_string();
+            let mut nums = text.split_whitespace().map(|n| n.parse::<i32>().unwrap());
+            (nums.next().unwrap(), nums.next().unwrap())
+        };
+        let (pid, pgid) = probe(true);
+        assert_eq!(pid, pgid, "must lead its own session, not share our terminal");
+        let (pid, pgid) = probe(false);
+        assert_ne!(pid, pgid, "control: an undetached child shares our group");
     }
 
     #[test]
