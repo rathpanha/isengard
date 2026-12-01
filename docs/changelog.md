@@ -8,8 +8,50 @@ status, architecture, or design. See [README.md](README.md).
 - **2026-12-01** — Java project structure in the file tree: module / source-root / package folder icons, **New ▸** Java Class / Interface / Enum / Record / Annotation / Abstract Class / Exception / JUnit Test / Package / Maven·Gradle·Spring Boot Module and Spring templates, Run / Copy Qualified Name / Reload Project / Add as Maven Module on files, `package` + import fixing when `.java` files or package folders are moved or renamed, `target`/`build` dimmed.
 - **2026-11-26** — Services menu: per-service run options (VM options in a wrapping text area, program arguments, active profiles) behind a gear button, applied to Spring Boot Maven / Gradle runs.
 - **2026-11-26** — Maven settings…: per-workspace user settings file (`-s`) and local repository (`-Dmaven.repo.local`) applied to Maven runs and to jdtls.
+- **2026-11-20** — Release prep v0.2.18 (Windows updater fix): version bump,
+  `docs/releases/v0.2.18.md`, status release lines.
+- **2026-11-20** — Windows updater: `Update failed: create …vcruntime140.dll …
+  being used by another process (os error 32)`. The running app has the CRT
+  DLLs loaded, so `install_windows_exe` now stages every zip file, renames each
+  existing file to `<name>.old`, swaps, and rolls back on failure;
+  `cleanup_old_exe` removes `*.exe.old` / `*.dll.old` at launch. An install
+  already running the old updater must be reinstalled once by hand.
+- **2026-11-20** — Release prep v0.2.17 (startup-path toast fix, Windows
+  notifications): version bump, `docs/releases/v0.2.17.md`, status release lines.
+- **2026-11-20** — Startup with a path argument: `open_folder` /
+  `open_workspace_file` / `open_file` now run via `window.defer` (a bad path
+  toasts, and toasts need the window Root that does not exist yet inside `new`).
+- **2026-11-20** — Windows: agent-done notification (PowerShell toast + chime
+  via `SoundPlayer`, `src/notify.rs`); untested on a real PC.
+- **2026-11-19** — Release prep v0.2.16 (Windows startup panic fix): version
+  bump, `docs/releases/v0.2.16.md`, status release lines.
+- **2026-11-19** — Fix startup panic on PCs without Bun ("component window state
+  is missing"): `check_bun_on_start` opened a dialog inside `IsengardApp::new`,
+  before the window Root existed; now deferred with `window.defer`. This was the
+  Windows "crashes on open, no error" bug (found via the v0.2.15 log).
+- **2026-11-19** — Release prep v0.2.15 (Windows crash log; v0.2.14 never
+  published — its Windows build failed to compile): version bump,
+  `docs/releases/v0.2.15.md`, status release lines.
+- **2026-11-19** — Windows: release builds log to
+  `%LOCALAPPDATA%\isengard\isengard.log` and record panics with a backtrace
+  (`init_logging` in `src/main.rs`), since the GUI-subsystem exe has no console
+  and v0.2.13 crashed on open with no trace.
 - **2026-11-14** — Docs: Java (IntelliJ-lite) roadmap with phases 0b–4 and the Java limitations added to Known issues / TODO.
 - **2026-11-14** — Fix Go to Definition on JDK / Spring / Lombok types (jdtls needs `classFileContentsSupport`): their source now opens read-only from a cache; ignored real-window UI test `go_to_definition_with_real_jdtls`; LSP event pump polls under test.
+- **2026-11-13** — Release prep v0.2.13 (Windows CRT DLLs beside exe): version
+  bump, `docs/releases/v0.2.13.md`, status release lines.
+- **2026-11-13** — Windows: revert `+crt-static` (v0.2.12 silent crash on open);
+  ship `vcruntime140.dll` / `vcruntime140_1.dll` / `msvcp140.dll` in the zip and
+  extract them on update (`package-windows.ps1`, `install_windows_exe`).
+- **2026-11-13** — Release prep v0.2.12 (Windows static MSVC CRT): version bump,
+  `docs/releases/v0.2.12.md`, status release lines.
+- **2026-11-13** — Windows: link the MSVC CRT statically (`+crt-static`) so
+  zip / `install-windows.ps1` / in-app updates work on clean PCs without
+  `vcruntime140.dll` (`.cargo/config.toml`, `scripts/package-windows.ps1`).
+  **Superseded by v0.2.13** — static CRT crashed on open with GPUI/D3D.
+- **2026-11-13** — Release prep v0.2.11 (Publish Branch, LSP bracket-path fix, wrapped terminal URLs): version bump, `docs/releases/v0.2.11.md`, status release lines.
+- **2026-11-13** — LSP: files under paths with `[ ] ^ |` (e.g. Next.js `[locale]`) now get a language server; their `file://` URI was rejected, leaving Go to Definition / Code Actions disabled.
+- **2026-11-13** — Git panel: Push button reads "Publish Branch" for local branches with no upstream and publishes with `git push -u`.
 - **2026-11-13** — Java step 0.6: ignored `jdtls_features` test checks 13 everyday editor jobs on the real project (definition across modules, hover, references, symbols, outline, completion, rename ×3, diagnostics, format, organize imports) — all pass; verified / untested list recorded in status. Regression test for jdtls's single spanning rename edit.
 - **2026-11-13** — Java step 0.5: a server that exits on its own is detected and marked failed; status-bar Restart button for jdtls, Restart per row in the LSP popover; Clean index… (wipe jdtls's per-workspace index and restart) in the Maven / Gradle menus.
 - **2026-11-13** — Java step 0.4: file changes (pom / Gradle / `.java`) are forwarded to jdtls (`didChangeWatchedFiles`), jdtls re-imports automatically (`updateBuildConfiguration: automatic`), and the Maven / Gradle menus get Reload project (`java.project.import`). Verified on the real project via classpath checks.
