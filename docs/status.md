@@ -137,7 +137,7 @@ What works today:
   LSP until saved. Command-only code actions run via
   `workspace/executeCommand` (and `workspace/applyEdit` when the server
   pushes edits).
-- **Java / JDK:** Isengard never installs a JDK. It scans `JAVA_HOME`, the
+- **Java / JDK:** **verified on Linux only — macOS and Windows are untested** (JDK scan paths, `mvn` / `gradle` launch, stopping services, jdtls launcher). Isengard never installs a JDK. It scans `JAVA_HOME`, the
   first `java` on `PATH`, and the usual install folders
   (`/usr/lib/jvm`, `~/.sdkman`, `~/.jdks`, macOS `JavaVirtualMachines`,
   Windows `Program Files\Java` / Adoptium / Microsoft / Zulu / Corretto) by
@@ -698,7 +698,7 @@ Goal: use Isengard instead of IntelliJ for day-to-day Spring / Maven work
 | --- | --- | --- |
 | **0** | jdtls trustworthy on a real project: baseline (import, RSS, no repo pollution), Lombok agent, import progress, reload on pom / Java changes + Reload project, crash detection + Restart + Clean index, 15 editor-job checks, library sources (`jdt://`) | **done** (see the Java block above; ignored tests `jdtls_baseline`, `jdtls_features`, `go_to_definition_with_real_jdtls`) |
 | **0b** | Finish verifying Phase 0 by hand and in tests: hover card, completion popup, rename dialog and **cross-file rename** through the real UI; format-on-save's first-save diff noise; start jdtls when the Java folder opens (prewarm); JDK-21-only machine; Windows / macOS launchers; Gradle; Kotlin / Groovy; multi-root Java; annotation processors beyond MapStruct; OOM guidance (`java.jdtls_xmx`) | **todo** |
-| **0c** | Project structure in the tree: module / source-root / package icons, New ▸ Java types, package, Maven / Gradle / Spring module, Run / Copy Qualified Name on `.java`, move / rename keeps `package` + imports consistent | **done** (unit + UI tested; text-based refactor, not jdtls `willRenameFiles`; not yet clicked through by hand on a real multi-module project) |
+| **0c** | Project structure in the tree: module / source-root / package icons, New ▸ Java types, package, Maven / Gradle / Spring module, Run / Copy Qualified Name on `.java`, move / rename keeps `package` + imports consistent | **done** (unit + UI tested and clicked through by hand on a real multi-module Spring project; text-based refactor, not jdtls `willRenameFiles`) |
 | **1** | Daily-driver gaps: **Problems panel**; **find-usages panel** (references); **go to class / symbol** box (`workspace/symbol`); **outline** view (`documentSymbol`); generate-code actions (getters, constructors, `toString`, `equals`) and Organize Imports reachable from a shortcut / menu; run-configuration depth (env vars, VM options, program args, working dir, Spring profile, Maven profiles, skip-tests toggle); clickable `:port` (open browser / Swagger); disambiguate same-named services (tooltip with module); Restart for non-service tasks; persist the accordion's open state; auto-restart jdtls after a crash (with back-off) and restart only the failed server | **todo** (language-server side already answers most of these) |
 | **2** | **Test runner**: run a test class / method (gutter or menu), JUnit results tree with output, re-run failed | **todo** |
 | **3** | **Debugger**: DAP client, `java-debug` plugin in jdtls (`java.debug.startDebugSession`), breakpoints in the editor gutter (needs a patch to the vendored Kit `Editor`: no gutter-click / breakpoint hook today), debug panel (call stack, variables, watches, step controls), Run/Debug icons next to `main` | **todo** (large; own project) |

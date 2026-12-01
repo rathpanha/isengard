@@ -894,6 +894,23 @@ mod tests {
     }
 
     #[test]
+    fn config_without_java_session_fields_still_loads() {
+        // A 0.2.10-era session has none of the Java keys: they must default.
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.json");
+        std::fs::write(
+            &path,
+            r#"{"font_size":15.0,"sessions":{"/p":{"tabs":[],"sidebar_width":240.0}}}"#,
+        )
+        .unwrap();
+        let loaded = AppConfig::load_from(&path);
+        assert_eq!(loaded.font_size, 15.0);
+        let s = &loaded.sessions["/p"];
+        assert!(s.java_home.is_none() && s.java_maven_settings.is_none());
+        assert!(s.java_service_options.is_empty() && s.java_multi_services.is_empty());
+    }
+
+    #[test]
     fn agent_prefs_roundtrip_global_and_per_session() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("config.json");

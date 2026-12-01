@@ -3,6 +3,8 @@
 Newest first. Append **one** bullet per change here only — never duplicate in
 status, architecture, or design. See [README.md](README.md).
 
+- **2026-12-01** — Docs: Java support marked verified on Linux only (macOS / Windows untested).
+- **2026-12-01** — Release prep: real-jdtls tests (`jdtls_baseline`, `jdtls_features`, `go_to_definition_with_real_jdtls`, recipe install) re-run green on Linux; test that a 0.2.10-era config without the Java session keys still loads.
 - **2026-12-01** — Java project structure in the file tree: module / source-root / package folder icons, **New ▸** Java Class / Interface / Enum / Record / Annotation / Abstract Class / Exception / JUnit Test / Package / Maven·Gradle·Spring Boot Module and Spring templates, Run / Copy Qualified Name / Reload Project / Add as Maven Module on files, `package` + import fixing when `.java` files or package folders are moved or renamed, `target`/`build` dimmed.
 - **2026-11-26** — Services menu: per-service run options (VM options in a wrapping text area, program arguments, active profiles) behind a gear button, applied to Spring Boot Maven / Gradle runs.
 - **2026-11-26** — Maven settings…: per-workspace user settings file (`-s`) and local repository (`-Dmaven.repo.local`) applied to Maven runs and to jdtls.
