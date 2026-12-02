@@ -224,7 +224,7 @@ Add a row here whenever a new shared component is created.
   "Restart the Java language server"); clicking restarts. In the LSP popover a
   running / failed server row gets a ghost `RotateCw` before Remove.
 - **Server start-up status:** a language server that reports its own progress
-  (jdtls `language/status`) shows it in the status bar, left of the JDK item:
+  (jdtls `language/status`) shows it on the **left** side of the status bar, after the file path (the right side is crowded with Java buttons, and a changing label there pushes them around):
   Kit `Spinner` + `Java · 24% Importing project …` (status mark, no button —
   nothing started it), danger `CircleAlert` + message on error, absent when
   ready. Text is cut at 44 characters.

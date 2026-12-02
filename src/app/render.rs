@@ -666,6 +666,7 @@ impl IsengardApp {
         let term_visible = self.terminal.read(cx).is_visible();
         let has_folders = self.file_tree.is_open();
         let sidebar_visible = self.sidebar_visible;
+        let java_status = self.java_server_status(cx);
 
         let left = h_flex()
             .gap_2()
@@ -701,7 +702,8 @@ impl IsengardApp {
                 } else {
                     self.workspace.relative_label(&tab.path)
                 })
-            });
+            })
+            .when_some(java_status, |this, status| this.child(status));
 
         let focus_lang = self.tabs.active().and_then(|t| t.language());
         let lsp_catalog = self.lsp.catalog_servers(focus_lang);
@@ -714,8 +716,6 @@ impl IsengardApp {
             .map(|tool| self.java_build_menu(tool, cx))
             .collect();
         let services_menu = self.java_services_menu(cx);
-        let java_status = self.java_server_status(cx);
-
         let right = h_flex()
             .gap_4()
             .items_center()
@@ -742,7 +742,6 @@ impl IsengardApp {
             .when(has_folders, |this| {
                 this.children(java_menus).child(services_menu)
             })
-            .when_some(java_status, |this, status| this.child(status))
             .when(has_folders && self.java_context(), |this| {
                 let active = self.active_jdk().cloned();
                 let jdks = self.jdks.clone();
