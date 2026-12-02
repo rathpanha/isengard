@@ -492,17 +492,64 @@ impl IsengardApp {
         .detach();
     }
 
+    /// Start jdtls for the open Java project without needing a `.java` tab.
+    /// `announce`: toast what happens (a user asked) instead of staying quiet
+    /// (opening the project).
+    pub(super) fn start_java_server(
+        &mut self,
+        announce: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.java_context() {
+            return;
+        }
+        self.lsp.set_settings(self.effective_config().lsp.clone());
+        self.lsp.set_folders(self.workspace.folders().to_vec());
+        self.check_jdk(window, cx);
+        self.refresh_java_launch(window, cx);
+        match self.lsp.start_server(Language::Java) {
+            crate::lsp::AttachOutcome::NeedsStart {
+                spec,
+                init,
+                path,
+                language,
+            } => {
+                if announce {
+                    notify_success("Starting the Java language server…", window, cx);
+                }
+                cx.notify();
+                self.spawn_lsp_start(spec, init, path, language, window, cx);
+            }
+            // Already starting, or no JDK 21+ (already explained).
+            crate::lsp::AttachOutcome::Done if !announce => {}
+            crate::lsp::AttachOutcome::Done => {
+                if matches!(
+                    self.lsp.status_for("jdtls"),
+                    crate::lsp::ServerDisplayStatus::Starting
+                ) {
+                    notify_success("The Java language server is starting…", window, cx);
+                } else {
+                    notify_warning(
+                        "The Java language server cannot start — check the JDK in the status bar",
+                        window,
+                        cx,
+                    );
+                }
+            }
+        }
+    }
+
     /// Maven / Gradle menu → Reload project: re-read the build files and make
     /// jdtls import the projects again (`java.project.import`). Progress shows
     /// in the status bar like the first import.
     pub(super) fn reload_java_projects(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.refresh_java_build_info(true, window, cx);
         let Some(client) = self.lsp.client_for_key("jdtls") else {
-            return notify_warning(
-                "The Java language server is not running — open a Java file first",
-                window,
-                cx,
-            );
+            // No `.java` file open yet: start the server ourselves. A fresh
+            // start imports the whole workspace, which is the reload.
+            self.start_java_server(true, window, cx);
+            return;
         };
         notify_success("Reloading Java projects…", window, cx);
         // Show it at once; jdtls does not always report a reload itself.

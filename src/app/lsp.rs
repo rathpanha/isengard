@@ -214,92 +214,104 @@ impl IsengardApp {
                 init,
                 path,
                 language,
-            } => {
-                cx.notify(); // yellow "starting" chip
-                let process_key = spec.process_key().to_string();
-                cx.spawn_in(window, async move |this, window| {
-                    let start = window
-                        .background_spawn({
-                            let spec = spec.clone();
-                            async move { LspClient::start(&spec, init) }
-                        })
-                        .await;
-                    this.update_in(window, |this, window, cx| {
-                        match start {
-                            Ok((client, incoming)) => {
-                                if let Err(err) = this.lsp.finish_start(&spec, client, incoming) {
-                                    this.lsp.mark_start_failed(&process_key, &err);
-                                    notify_error(
-                                        format!("Language server failed: {err:#}"),
-                                        window,
-                                        cx,
-                                    );
-                                    cx.notify();
-                                    return;
-                                }
-                                this.config.lsp = this.lsp.settings().clone();
-                                this.config.save();
-                                // Wire every open tab that shares this server
-                                // (others may have attached while we were Starting).
-                                let _ = language;
-                                let _ = path;
-                                let pending: Vec<_> = this
-                                    .tabs
-                                    .iter()
-                                    .filter_map(|t| {
-                                        let lang = t.language()?;
-                                        let state = t.editor_state()?.clone();
-                                        Some((t.path.clone(), lang, state))
-                                    })
-                                    .collect();
-                                for (tab_path, lang, state) in pending {
-                                    let text = state.read(cx).value().to_string();
-                                    let app = cx.entity().downgrade();
-                                    this.lsp.attach_open_document(
-                                        &tab_path,
-                                        lang,
-                                        &text,
-                                        &state,
-                                        app,
-                                        |this, path, range, window, cx| {
-                                            this.lsp_open_location(path, range, window, cx);
-                                        },
-                                        cx,
-                                    );
-                                }
-                                cx.notify();
-                            }
-                            Err(err) => {
-                                this.lsp.mark_start_failed(&process_key, &err);
-                                cx.notify();
-                                if LspHost::looks_like_missing(&err) {
-                                    if this.lsp.missing_prompt_once(&process_key) {
-                                        this.offer_lsp_install(
-                                            MissingServerOffer {
-                                                recipe: recipe_for_command(&spec.command),
-                                                spec,
-                                                path,
-                                                language,
-                                            },
-                                            window,
-                                            cx,
-                                        );
-                                    }
-                                } else {
-                                    notify_error(
-                                        format!("Language server failed: {err:#}"),
-                                        window,
-                                        cx,
-                                    );
-                                }
-                            }
-                        }
-                    })
-                    .ok()
-                })
-                .detach();
-            }
+            } => self.spawn_lsp_start(spec, init, path, language, window, cx),
         }
+    }
+
+    /// Spawn a language server off the UI thread and wire every open tab that
+    /// shares it once it is up.
+    pub(super) fn spawn_lsp_start(
+        &mut self,
+        spec: crate::lsp::ResolvedServerSpec,
+        init: lsp_types::InitializeParams,
+        path: PathBuf,
+        language: Language,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.notify(); // yellow "starting" chip
+        let process_key = spec.process_key().to_string();
+        cx.spawn_in(window, async move |this, window| {
+            let start = window
+                .background_spawn({
+                    let spec = spec.clone();
+                    async move { LspClient::start(&spec, init) }
+                })
+                .await;
+            this.update_in(window, |this, window, cx| {
+                match start {
+                    Ok((client, incoming)) => {
+                        if let Err(err) = this.lsp.finish_start(&spec, client, incoming) {
+                            this.lsp.mark_start_failed(&process_key, &err);
+                            notify_error(
+                                format!("Language server failed: {err:#}"),
+                                window,
+                                cx,
+                            );
+                            cx.notify();
+                            return;
+                        }
+                        this.config.lsp = this.lsp.settings().clone();
+                        this.config.save();
+                        // Wire every open tab that shares this server
+                        // (others may have attached while we were Starting).
+                        let _ = language;
+                        let _ = path;
+                        let pending: Vec<_> = this
+                            .tabs
+                            .iter()
+                            .filter_map(|t| {
+                                let lang = t.language()?;
+                                let state = t.editor_state()?.clone();
+                                Some((t.path.clone(), lang, state))
+                            })
+                            .collect();
+                        for (tab_path, lang, state) in pending {
+                            let text = state.read(cx).value().to_string();
+                            let app = cx.entity().downgrade();
+                            this.lsp.attach_open_document(
+                                &tab_path,
+                                lang,
+                                &text,
+                                &state,
+                                app,
+                                |this, path, range, window, cx| {
+                                    this.lsp_open_location(path, range, window, cx);
+                                },
+                                cx,
+                            );
+                        }
+                        cx.notify();
+                    }
+                    Err(err) => {
+                        this.lsp.mark_start_failed(&process_key, &err);
+                        cx.notify();
+                        if LspHost::looks_like_missing(&err) {
+                            if this.lsp.missing_prompt_once(&process_key) {
+                                this.offer_lsp_install(
+                                    MissingServerOffer {
+                                        recipe: recipe_for_command(&spec.command),
+                                        spec,
+                                        path,
+                                        language,
+                                    },
+                                    window,
+                                    cx,
+                                );
+                            }
+                        } else {
+                            notify_error(
+                                format!("Language server failed: {err:#}"),
+                                window,
+                                cx,
+                            );
+                        }
+                    }
+                }
+            })
+            .ok()
+        })
+        .detach();
     }
 
     /// Missing language server: offer one-click install when we know a recipe.

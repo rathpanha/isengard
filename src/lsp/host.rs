@@ -69,6 +69,20 @@ pub enum LspEvent {
     },
 }
 
+/// What [`LspHost::prepare_server`] found for a language.
+enum Prepared {
+    Skip,
+    Running {
+        process_key: String,
+        language_id: String,
+        client: Arc<LspClient>,
+    },
+    Start {
+        spec: ResolvedServerSpec,
+        init: InitializeParams,
+    },
+}
+
 /// First-time "server missing" signal for the host UI (install dialog / toast).
 #[derive(Debug, Clone)]
 pub struct MissingServerOffer {
@@ -362,7 +376,7 @@ impl LspHost {
         out
     }
 
-    fn status_for(&self, process_key: &str) -> ServerDisplayStatus {
+    pub fn status_for(&self, process_key: &str) -> ServerDisplayStatus {
         if let Some(s) = self.lifecycle.get(process_key) {
             match s {
                 ServerDisplayStatus::Starting | ServerDisplayStatus::Error(_) => return s.clone(),
@@ -447,20 +461,69 @@ impl LspHost {
         if document::is_untitled(path) {
             return AttachOutcome::Done;
         }
-        let Some(mut spec) = registry::resolve(language, &self.settings) else {
+        let Some(uri) = try_path_uri(path) else {
             return AttachOutcome::Done;
+        };
+        match self.prepare_server(language) {
+            Prepared::Skip => AttachOutcome::Done,
+            Prepared::Running {
+                process_key,
+                language_id,
+                client,
+            } => {
+                self.wire_document(
+                    &process_key,
+                    path,
+                    &language_id,
+                    text,
+                    uri,
+                    &client,
+                    state,
+                    app,
+                    open_location,
+                    cx,
+                );
+                AttachOutcome::Done
+            }
+            Prepared::Start { spec, init } => AttachOutcome::NeedsStart {
+                spec,
+                init,
+                path: path.to_path_buf(),
+                language,
+            },
+        }
+    }
+
+    /// Start `language`'s server without any open document (Java: Reload
+    /// project with no `.java` file open). `Done` when it already runs, is
+    /// starting, or cannot run.
+    pub fn start_server(&mut self, language: Language) -> AttachOutcome {
+        let hint = self.folders.first().cloned().unwrap_or_default();
+        match self.prepare_server(language) {
+            Prepared::Start { spec, init } => AttachOutcome::NeedsStart {
+                spec,
+                init,
+                path: hint,
+                language,
+            },
+            _ => AttachOutcome::Done,
+        }
+    }
+
+    /// Resolve the server for `language` and say what a document (or nothing)
+    /// needs: nothing, the running client, or a fresh start (marked Starting).
+    fn prepare_server(&mut self, language: Language) -> Prepared {
+        let Some(mut spec) = registry::resolve(language, &self.settings) else {
+            return Prepared::Skip;
         };
         let is_jdtls = spec.command == "jdtls";
         if is_jdtls {
             // No JDK 21+ → jdtls cannot run; the app already told the user.
             let (Some(java), Some(folder)) = (&self.java, self.folders.first()) else {
-                return AttachOutcome::Done;
+                return Prepared::Skip;
             };
             java.apply(&mut spec, folder, super::install::is_app_local("jdtls"));
         }
-        let Some(uri) = try_path_uri(path) else {
-            return AttachOutcome::Done;
-        };
 
         let process_key = spec.process_key().to_string();
         let language_id = spec.language_id.clone();
@@ -469,8 +532,8 @@ impl LspHost {
             self.lifecycle.get(&process_key),
             Some(ServerDisplayStatus::Starting)
         ) {
-            // Spawn already in flight; document wires when [`finish_start`] runs.
-            return AttachOutcome::Done;
+            // Spawn already in flight; documents wire when [`finish_start`] runs.
+            return Prepared::Skip;
         }
 
         // Prior start failed (often "not found"). Re-probe once per attach —
@@ -481,7 +544,7 @@ impl LspHost {
         ) {
             self.ready_cache.borrow_mut().remove(&process_key);
             if !self.cached_ready(&process_key) {
-                return AttachOutcome::Done;
+                return Prepared::Skip;
             }
             self.lifecycle.remove(&process_key);
         }
@@ -489,20 +552,11 @@ impl LspHost {
         if let Some(server) = self.servers.get(&process_key)
             && server.client.is_alive()
         {
-            let client = server.client.clone();
-            self.wire_document(
-                &process_key,
-                path,
-                &language_id,
-                text,
-                uri,
-                &client,
-                state,
-                app,
-                open_location,
-                cx,
-            );
-            return AttachOutcome::Done;
+            return Prepared::Running {
+                client: server.client.clone(),
+                process_key,
+                language_id,
+            };
         }
 
         let init = match self.build_init(&spec.command) {
@@ -518,18 +572,12 @@ impl LspHost {
                     process_key.clone(),
                     ServerDisplayStatus::Error(err.to_string()),
                 );
-                return AttachOutcome::Done;
+                return Prepared::Skip;
             }
         };
-
         self.lifecycle
             .insert(process_key, ServerDisplayStatus::Starting);
-        AttachOutcome::NeedsStart {
-            spec,
-            init,
-            path: path.to_path_buf(),
-            language,
-        }
+        Prepared::Start { spec, init }
     }
 
     /// Register a client started off-thread; returns the shared handle.

@@ -3,6 +3,9 @@
 Newest first. Append **one** bullet per change here only — never duplicate in
 status, architecture, or design. See [README.md](README.md).
 
+- **2026-12-02** — Release prep v0.3.2: jdtls starts on opening a Java project, Reload project starts it when stopped; notes `docs/releases/v0.3.2.md`.
+- **2026-12-02** — Opening a Java project starts jdtls right away (quiet, no toast) instead of waiting for a `.java` file; skipped under `cfg!(test)`. `start_java_server(announce, …)`.
+- **2026-12-02** — Reload project starts jdtls when no `.java` file is open (was a "not running — open a Java file first" warning): `LspHost::start_server`, shared `prepare_server` / `spawn_lsp_start`.
 - **2026-12-02** — Release prep v0.3.1: status-bar loading on the left (any server's `$/progress`, Java import), Maven / Gradle sync result mark, Reload project progress; file path removed from the footer; notes `docs/releases/v0.3.1.md`.
 - **2026-12-01** — Release workflow: nfpm download retries and extracts from a file (a transient HTTP 618 truncated the piped download and failed the Linux job).
 - **2026-12-01** — Fix `probe_shells_get_their_own_session` on macOS (no `ps -o sid=`): checks pgid == pid instead, with an undetached control.

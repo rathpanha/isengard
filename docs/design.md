@@ -232,6 +232,7 @@ Add a row here whenever a new shared component is created.
   (`theme.success`) for 8 s, or danger `CircleX` (jdtls `ProjectStatus` ≠ OK)
   that stays until the next import starts; the button tooltip spells it out.
   This is what tells you a dependency change took. **Reload project** starts
+  the language server itself when it is not running (a fresh start imports the workspace), and starts
   the same spinner at once and ends in the same mark (the request's result).
 - **Background work (any language server):** standard LSP `$/progress`
   (the client advertises `window.workDoneProgress`) shows on the same left

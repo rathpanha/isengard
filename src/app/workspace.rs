@@ -89,6 +89,11 @@ impl IsengardApp {
         self.check_jdk(window, cx);
         self.sync_terminal_java_env(cx);
         self.refresh_java_services(cx);
+        // A Java project gets its language server (and import) right away, not
+        // only once a `.java` file opens.
+        if self.java_project && !cfg!(test) {
+            self.start_java_server(false, window, cx);
+        }
         cx.notify();
     }
 
