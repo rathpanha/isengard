@@ -49,6 +49,24 @@ impl ServerProgress {
     }
 }
 
+/// How long a successful import stays on screen. A warning stays until the
+/// next import starts.
+pub const OUTCOME_SHOWN: Duration = Duration::from_secs(8);
+
+/// How the last project import of a server ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyncOutcome {
+    /// `None` = imported cleanly; `Some(why)` = finished with problems.
+    pub problem: Option<String>,
+    pub at: Instant,
+}
+
+impl SyncOutcome {
+    pub fn is_visible(&self, now: Instant) -> bool {
+        self.problem.is_some() || now.saturating_duration_since(self.at) < OUTCOME_SHOWN
+    }
+}
+
 /// One `$/progress` work-done task of a server (`Indexing 40%`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkItem {
@@ -107,14 +125,62 @@ pub struct ProgressBoard {
     map: HashMap<String, ServerProgress>,
     /// `$/progress` tasks by (server, token).
     work: HashMap<(String, String), WorkItem>,
+    /// How each server's last import ended.
+    outcome: HashMap<String, SyncOutcome>,
+    /// A problem `ProjectStatus` reported during the running import.
+    problem: HashMap<String, String>,
 }
 
 impl ProgressBoard {
     /// Apply a `language/status` report. Returns whether the display changed.
     pub fn apply(&mut self, server: &str, kind: &str, message: &str, now: Instant) -> bool {
+        if kind == "ProjectStatus" {
+            // jdtls: `OK`, or a warning when the build has errors (broken
+            // dependency, bad pom).
+            let ok = message.trim().eq_ignore_ascii_case("ok");
+            if ok {
+                self.problem.remove(server);
+                return false;
+            }
+            let why = message.trim().to_string();
+            self.problem.insert(server.to_string(), why.clone());
+            self.outcome.insert(
+                server.to_string(),
+                SyncOutcome {
+                    problem: Some(why),
+                    at: now,
+                },
+            );
+            return true;
+        }
         let Some((phase, percent, text)) = parse_language_status(kind, message) else {
             return false;
         };
+        let was_starting = self
+            .map
+            .get(server)
+            .is_some_and(|p| p.phase == ProgressPhase::Starting);
+        match phase {
+            ProgressPhase::Starting => {
+                if !was_starting {
+                    self.problem.remove(server);
+                }
+                self.outcome.remove(server);
+            }
+            ProgressPhase::Ready if was_starting => {
+                self.outcome.insert(
+                    server.to_string(),
+                    SyncOutcome {
+                        problem: self.problem.get(server).cloned(),
+                        at: now,
+                    },
+                );
+            }
+            ProgressPhase::Error => {
+                self.outcome.remove(server);
+            }
+            ProgressPhase::Ready => {}
+        }
         let keep = self.map.get(server).and_then(|p| p.percent);
         self.map.insert(
             server.to_string(),
@@ -189,7 +255,14 @@ impl ProgressBoard {
         items
     }
 
+    /// How `server`'s last import ended, while it is worth showing.
+    pub fn outcome(&self, server: &str, now: Instant) -> Option<&SyncOutcome> {
+        self.outcome.get(server).filter(|o| o.is_visible(now))
+    }
+
     pub fn remove(&mut self, server: &str) {
+        self.outcome.remove(server);
+        self.problem.remove(server);
         self.map.remove(server);
         self.work.retain(|(s, _), _| s != server);
     }
@@ -197,11 +270,13 @@ impl ProgressBoard {
     pub fn clear(&mut self) {
         self.map.clear();
         self.work.clear();
+        self.outcome.clear();
+        self.problem.clear();
     }
 }
 
 /// Interpret a `language/status` report. `None` for kinds that say nothing
-/// about progress (`ProjectStatus`, `Message`, …).
+/// about progress (`Message`, …; `ProjectStatus` is handled by the board).
 pub fn parse_language_status(
     kind: &str,
     message: &str,
@@ -290,7 +365,7 @@ mod tests {
         assert!(!host.get("jdtls").unwrap().is_busy(t0));
         assert!(
             !host.apply("jdtls", "ProjectStatus", "OK", t0),
-            "ignored kind"
+            "OK changes nothing by itself"
         );
     }
 
@@ -334,5 +409,32 @@ mod tests {
         board.apply_work("tsserver", "a", &json!({"kind": "begin", "title": "x"}), t0);
         board.remove("tsserver");
         assert!(board.busy_work(t0).is_empty(), "stopping a server clears it");
+    }
+
+    #[test]
+    fn an_import_ends_in_success_or_a_lasting_problem() {
+        let mut board = ProgressBoard::default();
+        let t0 = Instant::now();
+        let later = t0 + Duration::from_secs(1);
+        // Clean import: visible for a while, then gone.
+        board.apply("jdtls", "Starting", "10% Starting Java Language Server", t0);
+        assert!(board.outcome("jdtls", t0).is_none(), "still running");
+        board.apply("jdtls", "ServiceReady", "ServiceReady", later);
+        let ok = board.outcome("jdtls", later).unwrap();
+        assert_eq!(ok.problem, None);
+        assert!(board.outcome("jdtls", later + OUTCOME_SHOWN * 2).is_none());
+
+        // A new import clears it; a ProjectStatus warning sticks.
+        board.apply("jdtls", "Starting", "5% Starting Java Language Server", later);
+        assert!(board.outcome("jdtls", later).is_none());
+        board.apply("jdtls", "ProjectStatus", "WARNING", later);
+        board.apply("jdtls", "ServiceReady", "ServiceReady", later);
+        let bad = board.outcome("jdtls", later + OUTCOME_SHOWN * 10).unwrap();
+        assert_eq!(bad.problem.as_deref(), Some("WARNING"));
+
+        // The next clean import replaces the warning.
+        board.apply("jdtls", "Starting", "5% Starting Java Language Server", later);
+        board.apply("jdtls", "ServiceReady", "ServiceReady", later);
+        assert_eq!(board.outcome("jdtls", later).unwrap().problem, None);
     }
 }

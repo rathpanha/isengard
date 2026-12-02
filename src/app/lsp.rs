@@ -61,6 +61,20 @@ impl IsengardApp {
         .detach();
     }
 
+    /// A quiet "starting" report, a stale task and a finished-import mark all
+    /// expire by themselves: repaint when they do.
+    pub(super) fn repaint_lsp_status_later(&self, cx: &mut Context<Self>) {
+        for after in [crate::lsp::PROGRESS_STALE, crate::lsp::OUTCOME_SHOWN] {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(after + std::time::Duration::from_secs(1))
+                    .await;
+                _ = this.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
+        }
+    }
+
     pub(super) fn handle_lsp_event(&mut self, event: LspEvent, cx: &mut Context<Self>) {
         match event {
             LspEvent::Diagnostics(params) => {
@@ -87,14 +101,7 @@ impl IsengardApp {
                     .lsp
                     .apply_status(&server, &kind, &message, std::time::Instant::now())
                 {
-                    // A quiet "starting" report expires by itself: repaint then.
-                    cx.spawn(async move |this, cx| {
-                        cx.background_executor()
-                            .timer(crate::lsp::PROGRESS_STALE + std::time::Duration::from_secs(1))
-                            .await;
-                        _ = this.update(cx, |_, cx| cx.notify());
-                    })
-                    .detach();
+                    self.repaint_lsp_status_later(cx);
                     cx.notify();
                 }
             }
@@ -107,14 +114,7 @@ impl IsengardApp {
                     .lsp
                     .apply_work(&server, &token, &value, std::time::Instant::now())
                 {
-                    // A task that goes quiet expires by itself: repaint then.
-                    cx.spawn(async move |this, cx| {
-                        cx.background_executor()
-                            .timer(crate::lsp::PROGRESS_STALE + std::time::Duration::from_secs(1))
-                            .await;
-                        _ = this.update(cx, |_, cx| cx.notify());
-                    })
-                    .detach();
+                    self.repaint_lsp_status_later(cx);
                     cx.notify();
                 }
             }

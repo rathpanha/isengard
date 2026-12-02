@@ -144,13 +144,21 @@ impl IsengardApp {
 
     /// Background work any language server reports through `$/progress`
     /// (indexing, type-checking, …): a spinner with the newest task, `+N` when
-    /// more run. jdtls is left to [`Self::java_server_status`].
+    /// more run. jdtls' import is left to [`Self::java_server_status`] while that spins.
     pub(super) fn lsp_work_status(&self) -> Option<AnyElement> {
         if !self.file_tree.is_open() {
             return None;
         }
         let busy = self.lsp.busy_work(std::time::Instant::now());
-        let busy: Vec<_> = busy.into_iter().filter(|(s, _)| *s != "jdtls").collect();
+        // While jdtls' own start-up item spins it already says the same.
+        let java_spins = self
+            .lsp
+            .progress("jdtls")
+            .is_some_and(|p| p.is_busy(std::time::Instant::now()));
+        let busy: Vec<_> = busy
+            .into_iter()
+            .filter(|(s, _)| !(java_spins && *s == "jdtls"))
+            .collect();
         let (server, item) = busy.first()?;
         let mut text = format!("{} · {}", crate::lsp::server_label(server), item.short());
         if busy.len() > 1 {
@@ -199,14 +207,38 @@ impl IsengardApp {
             Tool::Maven => ("java-maven", "status-maven", "maven", "Maven"),
             Tool::Gradle => ("java-gradle", "status-gradle", "gradle", "Gradle"),
         };
+        // How the last import ended, as a mark on the tool's icon.
+        let outcome = self.lsp.sync_outcome("jdtls", std::time::Instant::now());
+        let (mark, tip) = match outcome.map(|o| o.problem.is_some()) {
+            Some(false) => (
+                Some(Icon::new(LucideIcon::Check).xsmall().text_color(cx.theme().success)),
+                format!("{name} — synced"),
+            ),
+            Some(true) => (
+                Some(Icon::new(LucideIcon::CircleX).xsmall().text_color(cx.theme().danger)),
+                format!("{name} — sync failed, check the build file"),
+            ),
+            None => (None, name.to_string()),
+        };
         self.java_popover(JavaMenu::Build(tool), id, cx)
             .trigger(
                 Button::new(trigger_id)
                     .ghost()
                     .cursor_pointer()
                     .small()
-                    .tooltip(name)
-                    .child(material_icon(icon, 16.)),
+                    .tooltip(tip)
+                    .child(
+                        // Fixed box so the mark sits inside the button's clip.
+                        div()
+                            .id(SharedString::from(format!("{trigger_id}-icon")))
+                            .relative()
+                            .w(px(20.))
+                            .h(px(18.))
+                            .child(material_icon(icon, 16.))
+                            .when_some(mark, |this, mark| {
+                                this.child(div().absolute().right_0().bottom_0().child(mark))
+                            }),
+                    ),
             )
             .content(move |_state: &mut PopoverState, _, cx| {
                 let actions = MenuActions {

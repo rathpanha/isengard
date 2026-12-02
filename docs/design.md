@@ -224,14 +224,19 @@ Add a row here whenever a new shared component is created.
   "Restart the Java language server"); clicking restarts. In the LSP popover a
   running / failed server row gets a ghost `RotateCw` before Remove.
 - **Server start-up status:** a language server that reports its own progress
-  (jdtls `language/status`) shows it on the **left** side of the status bar, after the file path (the right side is crowded with Java buttons, and a changing label there pushes them around):
+  (jdtls `language/status`) shows it on the **left** side of the status bar, after the sidebar toggle (the right side is crowded with Java buttons, and a changing label there pushes them around):
   Kit `Spinner` + `Java · 24% Importing project …` (status mark, no button —
   nothing started it), danger `CircleAlert` + message on error, absent when
-  ready. Text is cut at 44 characters.
+  ready. Text is cut at 44 characters. When an import ends it says how as a mark
+  on the Maven / Gradle status-bar icon, not as text: success `Check`
+  (`theme.success`) for 8 s, or danger `CircleX` (jdtls `ProjectStatus` ≠ OK)
+  that stays until the next import starts; the button tooltip spells it out.
+  This is what tells you a dependency change took. **Reload project** starts
+  the same spinner at once and ends in the same mark (the request's result).
 - **Background work (any language server):** standard LSP `$/progress`
   (the client advertises `window.workDoneProgress`) shows on the same left
   side, after the Java item: Kit `Spinner` + `<Server> · 40% Indexing · …`
-  (newest task, `+N` when more run; jdtls is covered by its own item above).
+  (newest task, `+N` when more run; jdtls' own import item above takes over its tasks while it spins).
   Absent when nothing runs; a task that goes quiet for 60 s stops showing.
   Any new background job should surface here or as a left-side status mark —
   never as a changing label on the right-hand buttons.
@@ -281,7 +286,7 @@ Add a row here whenever a new shared component is created.
   only while a folder is open and the sidebar is not minimized; the welcome
   screen replaces the workspace when nothing is open; the terminal panel is
   omitted entirely when minimized (no empty strip). Status bar only while a
-  folder/workspace is open (panel toggles; path / Ln·Col / language when a
+  folder/workspace is open (panel toggles; Ln·Col / language when a
   file tab is active) — not on welcome. Language servers: one status-bar
   `BrainCircuit` icon (badge from live servers). Popover lists only installed /
   remembered servers plus the active tab’s default (not every language). Row:

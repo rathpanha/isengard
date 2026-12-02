@@ -588,7 +588,7 @@ What works today:
 - **Chrome:** native macOS menu bar; in-window `AppMenuBar` on Windows/Linux
   (Isengard = About + Check for Updates only; File only with a folder/workspace open; no Edit / View menus — other actions are
   shortcut-only) — see design. Status bar while a workspace is
-  open (panel toggles; path / Ln·Col when a file tab is active).
+  open (panel toggles; Ln·Col when a file tab is active).
   Notifications bottom-right. Logo on welcome + platform app icon (see
   architecture Development setup / icon matrix). Main window size/position
   (+ maximized) restored from `config.json` on launch.

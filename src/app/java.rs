@@ -505,6 +505,10 @@ impl IsengardApp {
             );
         };
         notify_success("Reloading Java projects…", window, cx);
+        // Show it at once; jdtls does not always report a reload itself.
+        self.lsp
+            .apply_status("jdtls", "Starting", "Reloading project", std::time::Instant::now());
+        cx.notify();
         cx.spawn_in(window, async move |this, window| {
             let result = window
                 .background_spawn(async move {
@@ -514,14 +518,25 @@ impl IsengardApp {
                     )
                 })
                 .await;
-            this.update_in(window, |_, window, cx| {
-                // A big workspace can outlast the request timeout while the
-                // import carries on: only real failures are worth a toast.
-                if let Err(err) = result
-                    && !err.to_string().contains("timed out")
-                {
-                    notify_error(format!("Reload failed: {err:#}"), window, cx);
+            this.update_in(window, |this, window, cx| {
+                let now = std::time::Instant::now();
+                match result {
+                    Ok(_) => {
+                        this.lsp.apply_status("jdtls", "ServiceReady", "", now);
+                    }
+                    // A big workspace can outlast the request timeout while the
+                    // import carries on (jdtls keeps reporting): only real
+                    // failures are worth a toast.
+                    Err(err) if err.to_string().contains("timed out") => {}
+                    Err(err) => {
+                        this.lsp
+                            .apply_status("jdtls", "ProjectStatus", "Reload failed", now);
+                        this.lsp.apply_status("jdtls", "ServiceReady", "", now);
+                        notify_error(format!("Reload failed: {err:#}"), window, cx);
+                    }
                 }
+                this.repaint_lsp_status_later(cx);
+                cx.notify();
             })
             .ok();
         })

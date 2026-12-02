@@ -697,13 +697,6 @@ impl IsengardApp {
                         })),
                 )
             })
-            .when_some(self.tabs.active(), |this, tab| {
-                this.child(if document::is_untitled(&tab.path) {
-                    tab.label()
-                } else {
-                    self.workspace.relative_label(&tab.path)
-                })
-            })
             .when_some(java_status, |this, status| this.child(status))
             .when_some(lsp_work, |this, status| this.child(status));
 
