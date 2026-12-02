@@ -37,5 +37,5 @@ pub use install::{
 };
 pub use java::{JDTLS_MIN_JAVA, JavaLaunch, data_dir as java_data_dir, find_lombok};
 pub use library::is_library_source;
-pub use progress::{PROGRESS_STALE, ProgressPhase};
+pub use progress::{PROGRESS_STALE, ProgressPhase, server_label};
 pub use watched::{FILE_CHANGED, FILE_CREATED, FILE_DELETED};

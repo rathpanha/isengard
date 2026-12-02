@@ -142,6 +142,33 @@ impl IsengardApp {
         }
     }
 
+    /// Background work any language server reports through `$/progress`
+    /// (indexing, type-checking, …): a spinner with the newest task, `+N` when
+    /// more run. jdtls is left to [`Self::java_server_status`].
+    pub(super) fn lsp_work_status(&self) -> Option<AnyElement> {
+        if !self.file_tree.is_open() {
+            return None;
+        }
+        let busy = self.lsp.busy_work(std::time::Instant::now());
+        let busy: Vec<_> = busy.into_iter().filter(|(s, _)| *s != "jdtls").collect();
+        let (server, item) = busy.first()?;
+        let mut text = format!("{} · {}", crate::lsp::server_label(server), item.short());
+        if busy.len() > 1 {
+            text.push_str(&format!(" +{}", busy.len() - 1));
+        }
+        Some(
+            h_flex()
+                .id("status-lsp-work")
+                .gap_1p5()
+                .items_center()
+                .flex_shrink_0()
+                .child(Spinner::new().small())
+                .child(text)
+                .test_support()
+                .into_any_element(),
+        )
+    }
+
     fn java_popover(&self, menu: JavaMenu, id: &'static str, cx: &mut Context<Self>) -> Popover {
         Popover::new(id)
             .anchor(Anchor::BottomRight)

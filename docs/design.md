@@ -228,6 +228,13 @@ Add a row here whenever a new shared component is created.
   Kit `Spinner` + `Java · 24% Importing project …` (status mark, no button —
   nothing started it), danger `CircleAlert` + message on error, absent when
   ready. Text is cut at 44 characters.
+- **Background work (any language server):** standard LSP `$/progress`
+  (the client advertises `window.workDoneProgress`) shows on the same left
+  side, after the Java item: Kit `Spinner` + `<Server> · 40% Indexing · …`
+  (newest task, `+N` when more run; jdtls is covered by its own item above).
+  Absent when nothing runs; a task that goes quiet for 60 s stops showing.
+  Any new background job should surface here or as a left-side status mark —
+  never as a changing label on the right-hand buttons.
 - **Reload project / Clean index…:** first row of the Maven / Gradle popovers —
   ghost `RotateCw` and `Trash` buttons with labels (Clean index asks first via a
   choice dialog: Cancel · **Clean & Restart** (danger outline) · Keep). Reload is a ghost

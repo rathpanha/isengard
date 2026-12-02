@@ -98,6 +98,26 @@ impl IsengardApp {
                     cx.notify();
                 }
             }
+            LspEvent::Work {
+                server,
+                token,
+                value,
+            } => {
+                if self
+                    .lsp
+                    .apply_work(&server, &token, &value, std::time::Instant::now())
+                {
+                    // A task that goes quiet expires by itself: repaint then.
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor()
+                            .timer(crate::lsp::PROGRESS_STALE + std::time::Duration::from_secs(1))
+                            .await;
+                        _ = this.update(cx, |_, cx| cx.notify());
+                    })
+                    .detach();
+                    cx.notify();
+                }
+            }
             LspEvent::Exited { server, id } => {
                 if self.lsp.server_exited(&server, id) {
                     cx.notify();

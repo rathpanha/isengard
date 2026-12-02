@@ -54,6 +54,12 @@ pub enum LspEvent {
         kind: String,
         message: String,
     },
+    /// Standard `$/progress` work-done report (`value` is begin / report / end).
+    Work {
+        server: String,
+        token: String,
+        value: Value,
+    },
     /// The server's output ended: it exited (or crashed). `id` identifies the
     /// client, so a late report about an old process is not blamed on its
     /// replacement.
@@ -181,6 +187,17 @@ impl LspHost {
     /// Apply a `language/status` report. Returns whether the display changed.
     pub fn apply_status(&mut self, server: &str, kind: &str, message: &str, now: Instant) -> bool {
         self.progress.apply(server, kind, message, now)
+    }
+
+    /// Apply a `$/progress` report. Returns whether the display changed.
+    pub fn apply_work(&mut self, server: &str, token: &str, value: &Value, now: Instant) -> bool {
+        self.progress.apply_work(server, token, value, now)
+    }
+
+    /// Background tasks the servers report right now (server key, task),
+    /// newest first.
+    pub fn busy_work(&self, now: Instant) -> Vec<(&str, &super::progress::WorkItem)> {
+        self.progress.busy_work(now)
     }
 
     /// A server's process ended on its own (not through [`Self::stop_server`] /
@@ -937,6 +954,20 @@ impl LspHost {
                                     message: text("message"),
                                 });
                             }
+                            "$/progress" => {
+                                let token = match params.get("token") {
+                                    Some(Value::String(t)) => t.clone(),
+                                    Some(other) => other.to_string(),
+                                    None => continue,
+                                };
+                                if let Some(value) = params.get("value") {
+                                    let _ = events_tx.send(LspEvent::Work {
+                                        server: server.clone(),
+                                        token,
+                                        value: value.clone(),
+                                    });
+                                }
+                            }
                             _ => {}
                         },
                         Incoming::ServerRequest { id, method, params } => {
@@ -1146,6 +1177,10 @@ fn client_capabilities() -> ClientCapabilities {
             }),
             formatting: Some(Default::default()),
             range_formatting: Some(Default::default()),
+            ..Default::default()
+        }),
+        window: Some(lsp_types::WindowClientCapabilities {
+            work_done_progress: Some(true),
             ..Default::default()
         }),
         general: Some(GeneralClientCapabilities {

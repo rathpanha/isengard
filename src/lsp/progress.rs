@@ -1,7 +1,10 @@
-//! A language server's own start-up report (jdtls `language/status`): shown in
-//! the status bar while a project imports.
+//! A language server's own progress reports: jdtls `language/status` (project
+//! import) and the standard `$/progress` work-done notifications (indexing,
+//! type-checking, …). Shown in the status bar while they run.
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
+
+use serde_json::Value;
 
 /// How long a "starting" report stays believable without a newer one.
 pub const PROGRESS_STALE: Duration = Duration::from_secs(60);
@@ -46,10 +49,64 @@ impl ServerProgress {
     }
 }
 
+/// One `$/progress` work-done task of a server (`Indexing 40%`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkItem {
+    pub title: String,
+    pub message: String,
+    pub percent: Option<u8>,
+    pub updated: Instant,
+}
+
+impl WorkItem {
+    /// Still reporting recently (a server that never sends `end` must not spin
+    /// forever).
+    pub fn is_busy(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.updated) < PROGRESS_STALE
+    }
+
+    /// Short status-bar text: `40% Indexing · src/main.rs`.
+    pub fn short(&self) -> String {
+        let mut text = String::new();
+        if let Some(p) = self.percent {
+            text.push_str(&format!("{p}% "));
+        }
+        text.push_str(&self.title);
+        if !self.message.is_empty() {
+            if !self.title.is_empty() {
+                text.push_str(" · ");
+            }
+            text.push_str(&self.message);
+        }
+        cut_text(text.trim().to_string())
+    }
+}
+
+const MAX_SHORT: usize = 44;
+
+fn cut_text(text: String) -> String {
+    if text.chars().count() <= MAX_SHORT {
+        return text;
+    }
+    let cut: String = text.chars().take(MAX_SHORT - 1).collect();
+    format!("{cut}…")
+}
+
+/// Status-bar name of a server (by process key).
+pub fn server_label(key: &str) -> String {
+    match key {
+        "typescript-language-server" | "tsserver" | "vtsls" => "TypeScript".into(),
+        "jdtls" => "Java".into(),
+        other => other.to_string(),
+    }
+}
+
 /// The latest start-up report of each server (by process key).
 #[derive(Debug, Default)]
 pub struct ProgressBoard {
     map: HashMap<String, ServerProgress>,
+    /// `$/progress` tasks by (server, token).
+    work: HashMap<(String, String), WorkItem>,
 }
 
 impl ProgressBoard {
@@ -80,12 +137,66 @@ impl ProgressBoard {
         self.map.get(server)
     }
 
+    /// Apply a `$/progress` notification's `value` (`begin` / `report` /
+    /// `end`). Returns whether the display changed.
+    pub fn apply_work(&mut self, server: &str, token: &str, value: &Value, now: Instant) -> bool {
+        let key = (server.to_string(), token.to_string());
+        let text = |k: &str| value.get(k).and_then(Value::as_str).unwrap_or_default();
+        let percent = value
+            .get("percentage")
+            .and_then(Value::as_u64)
+            .map(|p| p.min(100) as u8);
+        match value.get("kind").and_then(Value::as_str) {
+            Some("begin") => {
+                self.work.insert(
+                    key,
+                    WorkItem {
+                        title: text("title").to_string(),
+                        message: text("message").to_string(),
+                        percent,
+                        updated: now,
+                    },
+                );
+                true
+            }
+            Some("report") => {
+                let Some(item) = self.work.get_mut(&key) else {
+                    return false;
+                };
+                if value.get("message").is_some() {
+                    item.message = text("message").to_string();
+                }
+                if percent.is_some() {
+                    item.percent = percent;
+                }
+                item.updated = now;
+                true
+            }
+            Some("end") => self.work.remove(&key).is_some(),
+            _ => false,
+        }
+    }
+
+    /// Running `$/progress` tasks, newest report first.
+    pub fn busy_work(&self, now: Instant) -> Vec<(&str, &WorkItem)> {
+        let mut items: Vec<(&str, &WorkItem)> = self
+            .work
+            .iter()
+            .filter(|(_, item)| item.is_busy(now))
+            .map(|((server, _), item)| (server.as_str(), item))
+            .collect();
+        items.sort_by(|a, b| b.1.updated.cmp(&a.1.updated).then(a.0.cmp(b.0)));
+        items
+    }
+
     pub fn remove(&mut self, server: &str) {
         self.map.remove(server);
+        self.work.retain(|(s, _), _| s != server);
     }
 
     pub fn clear(&mut self) {
         self.map.clear();
+        self.work.clear();
     }
 }
 
@@ -193,5 +304,35 @@ mod tests {
         };
         assert!(p.short().chars().count() <= 44);
         assert!(p.short().ends_with('…'));
+    }
+
+    #[test]
+    fn work_done_progress_begins_reports_and_ends() {
+        use serde_json::json;
+        let mut board = ProgressBoard::default();
+        let t0 = Instant::now();
+        assert!(board.apply_work(
+            "rust-analyzer",
+            "t1",
+            &json!({"kind": "begin", "title": "Indexing", "percentage": 0}),
+            t0
+        ));
+        assert!(board.apply_work(
+            "rust-analyzer",
+            "t1",
+            &json!({"kind": "report", "message": "3/10", "percentage": 30}),
+            t0
+        ));
+        let busy = board.busy_work(t0);
+        assert_eq!(busy.len(), 1);
+        assert_eq!(busy[0].1.short(), "30% Indexing · 3/10");
+        assert!(board.busy_work(t0 + PROGRESS_STALE * 2).is_empty(), "stale");
+        assert!(!board.apply_work("rust-analyzer", "nope", &json!({"kind": "report"}), t0));
+        assert!(board.apply_work("rust-analyzer", "t1", &json!({"kind": "end"}), t0));
+        assert!(board.busy_work(t0).is_empty());
+
+        board.apply_work("tsserver", "a", &json!({"kind": "begin", "title": "x"}), t0);
+        board.remove("tsserver");
+        assert!(board.busy_work(t0).is_empty(), "stopping a server clears it");
     }
 }

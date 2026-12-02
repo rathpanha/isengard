@@ -667,6 +667,7 @@ impl IsengardApp {
         let has_folders = self.file_tree.is_open();
         let sidebar_visible = self.sidebar_visible;
         let java_status = self.java_server_status(cx);
+        let lsp_work = self.lsp_work_status();
 
         let left = h_flex()
             .gap_2()
@@ -703,7 +704,8 @@ impl IsengardApp {
                     self.workspace.relative_label(&tab.path)
                 })
             })
-            .when_some(java_status, |this, status| this.child(status));
+            .when_some(java_status, |this, status| this.child(status))
+            .when_some(lsp_work, |this, status| this.child(status));
 
         let focus_lang = self.tabs.active().and_then(|t| t.language());
         let lsp_catalog = self.lsp.catalog_servers(focus_lang);
