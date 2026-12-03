@@ -1,6 +1,6 @@
 # Current status
 
-Shipping editor (v0.3.3): welcome, multi-root workspaces, file tree, tabs,
+Shipping editor (v0.3.4): welcome, multi-root workspaces, file tree, tabs,
 tree-sitter editor, LSP Install, Bun + `bun fmt`, terminal, search, Source
 Control, Claude + Cursor Agent panel (ACP), and in-app updates on Linux /
 macOS / Windows. Early phased plan (egui → Kit → Agent v1) is finished — do
@@ -224,8 +224,33 @@ What works today:
   applied on the next start). Spring Boot on Maven: `-Dspring-boot.run.jvmArguments`,
   `…arguments`, `…profiles`; Gradle `bootRun`: `--args` (profiles as
   `--spring.profiles.active`, **no VM options** — `bootRun` has no switch); plain
-  mains: program args only (`-Dexec.args`). No env vars / working dir yet. The `+`
+  mains: program args only (`-Dexec.args`). No working dir yet. The `+`
   next to a build name is different: a saved raw Maven/Gradle command for the folder.
+  **Environment variables:** the same dialog has an editable table (enable
+  checkbox, name, value, lock = secret, delete; Add, Import file…, Paste…,
+  Load Nacos template = four `NACOS_*` placeholder values (`your-…`, `*.example.invalid`) that replace the list in the dialog until Save; they are not working configuration) plus the **Effective environment**, shown live under the table
+  (merged preview, secrets masked, each row tagged `global` / `service` / `inherited from Isengard's environment`; names the service's `bootstrap*.yml` needs that only the process environment has are listed dimmed, names nothing has as `not set`) and **Global variables…** (also a button in the Services menu).
+  Order: inherited env → global (`config.json` `java.env`) → per-service
+  (`sessions.*.java_service_options.*.env`), later wins; names are case-
+  insensitive on Windows only. Names `^[A-Za-z_][A-Za-z0-9_]*$`, no repeats in a
+  list (Save refused, error shown live); `.env` import skips blanks / `#`,
+  accepts `export `, `'…'` / `"…"` values (`\n \" \\`), ` #` trailing comments.
+  A launch passes the pairs through the spawn's env, never in the command
+  line; because the task runs in a login shell whose rc files often export
+  the same names, the line starts with `export NAME="$ISENGARD_ENV_NAME"`
+  (names only). A **disabled** entry is simply not provided — a name your
+  shell profile exports still reaches the service. Before a start, `src/main/
+  resources/bootstrap*.yml|yaml` of the module is scanned (regex, no YAML) for
+  `${NAME}` without `:default` that is neither in the effective env nor in
+  Isengard's own environment → a warning toast naming variable and file (a second one when a name comes only from Isengard's own environment, not the service config); the
+  start goes ahead (a shell profile may still provide it). A running service
+  whose effective env changed since it started gets a warning button
+  (restart required) in the Services menu. Secrets are stored **in plain
+  text** in `config.json` (written 0600 on Linux / macOS; Windows relies on the
+  profile ACL), masked in the UI (Kit mask toggle reveals), and masked in
+  `Debug` output. Not done: Windows / macOS untested; Phase 2 "local
+  overrides" panel (Nacos failover files) — `EnvEditor` / `EnvVar` are
+  list-generic so a second list can reuse them.
   **Maven settings…** (button in the Maven menu): a dialog with the two options
   IntelliJ has, **User settings file** (`mvn -s`) and **Local repository**
   (`-Dmaven.repo.local`), per workspace in `sessions.*.java_maven_settings` /
@@ -640,7 +665,7 @@ not a product TODO. License is **GPL-3.0-only** — see
 
 ## Release
 
-- **v0.3.3 — Linux + macOS + Windows** (Linux `.deb` / `.rpm` / tarball via
+- **v0.3.4 — Linux + macOS + Windows** (Linux `.deb` / `.rpm` / tarball via
   `scripts/package-linux.sh`; macOS universal `.dmg` / tarball via
   `scripts/package-macos.sh`; Windows x86_64 `.zip` via
   `scripts/package-windows.ps1`; all from
@@ -657,7 +682,7 @@ not a product TODO. License is **GPL-3.0-only** — see
   secrets `MACOS_CERT_P12` / `MACOS_CERT_PASSWORD`. The CI keychain-trust step
   and the x86_64 cross-build ran in the v0.1.10 release (arm64 verified on a
   real Mac; the Intel half has not been run on an Intel Mac).
-- Notes: [docs/releases/v0.3.3.md](releases/v0.3.3.md). Human install:
+- Notes: [docs/releases/v0.3.4.md](releases/v0.3.4.md). Human install:
   root [README.md](../README.md).
 
 ## Roadmap

@@ -7,6 +7,7 @@ mod app;
 mod branding;
 mod config;
 mod editor;
+mod env_vars;
 mod file_tree;
 mod git;
 mod instance;
@@ -93,9 +94,12 @@ gpui_kit::assets::icon_assets!(
         Zap,
         Users,
         SlidersHorizontal,
-        Bug,      // Mode Debug (when an agent advertises it)
-        Layers,   // Mode Multitask (when an agent advertises it)
-        Scissors, // File tree: row marked as cut (Copy is in the default set)
+        Bug,           // Mode Debug (when an agent advertises it)
+        Layers,        // Mode Multitask (when an agent advertises it)
+        Scissors,      // File tree: row marked as cut (Copy is in the default set)
+        Lock,          // Env variables: secret row
+        LockOpen,      // Env variables: not a secret
+        TriangleAlert, // Services menu: restart required
     ]
 );
 

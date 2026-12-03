@@ -136,6 +136,28 @@ fn default_sidebar_visible() -> bool {
     true
 }
 
+/// Write `bytes` readable by the owner only (0600 on Unix): the file may hold
+/// environment variable values, some of them secrets. Windows keeps the
+/// per-user ACL of the profile directory.
+fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::io::Write as _;
+        use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)?;
+        // `mode` only applies to a new file; fix a leftover temp file too.
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        file.write_all(bytes)
+    }
+    #[cfg(not(unix))]
+    std::fs::write(path, bytes)
+}
+
 fn is_default<T: Default + PartialEq>(value: &T) -> bool {
     *value == T::default()
 }
@@ -229,6 +251,9 @@ pub struct RunOptions {
     pub program_args: String,
     /// Spring profiles, comma separated.
     pub profiles: String,
+    /// Environment variables for this service; they override the global ones.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub env: Vec<crate::env_vars::EnvVar>,
 }
 
 impl RunOptions {
@@ -257,6 +282,9 @@ pub struct JavaSettings {
     /// jdtls heap cap (`-Xmx`), e.g. `512m` / `2g`. Absent → `1g`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub jdtls_xmx: Option<String>,
+    /// Environment variables every service starts with (per-service ones win).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub env: Vec<crate::env_vars::EnvVar>,
 }
 
 /// Agent composer choices re-applied to every chat the panel opens (new,
@@ -647,7 +675,7 @@ impl AppConfig {
         }
         // Temp + rename so a forced quit mid-write cannot truncate the file.
         let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
+        write_private(&tmp, &serde_json::to_vec_pretty(self)?)?;
         std::fs::rename(&tmp, path)?;
         Ok(())
     }
@@ -1169,6 +1197,40 @@ mod tests {
         let s = back.session("/p").unwrap();
         assert_eq!(s.java_service_options["service:/p/A.java"].profiles, "dev");
         assert_eq!(s.java_maven_repo.as_deref(), Some(Path::new("/m/repo")));
+    }
+
+    #[test]
+    fn env_vars_round_trip_and_the_file_is_owner_only() {
+        use crate::env_vars::EnvVar;
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.json");
+        let mut config = AppConfig::default();
+        config.java.env = vec![EnvVar::new("NACOS_PASSWORD", "s3cret")];
+        let mut session = WorkspaceSession::default();
+        session.java_service_options.insert(
+            "service:/p/A.java".into(),
+            RunOptions {
+                env: vec![EnvVar::new("NACOS_ADDR", "http://h:1")],
+                ..Default::default()
+            },
+        );
+        config.put_session("/p".into(), session);
+        // Loose permissions from an older file are tightened by the next save.
+        std::fs::write(&path, "{}").unwrap();
+        config.save_to(&path).unwrap();
+        let back = AppConfig::load_from(&path);
+        assert_eq!(back.java.env, config.java.env);
+        let opts = &back.session("/p").unwrap().java_service_options["service:/p/A.java"];
+        assert_eq!(opts.env[0].value, "http://h:1");
+        assert!(!opts.is_empty());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        // Debug output (what a log line would print) hides the secret.
+        assert!(!format!("{config:?}").contains("s3cret"));
     }
 
     #[test]

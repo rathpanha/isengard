@@ -211,11 +211,19 @@ impl IsengardApp {
         let outcome = self.lsp.sync_outcome("jdtls", std::time::Instant::now());
         let (mark, tip) = match outcome.map(|o| o.problem.is_some()) {
             Some(false) => (
-                Some(Icon::new(LucideIcon::Check).xsmall().text_color(cx.theme().success)),
+                Some(
+                    Icon::new(LucideIcon::Check)
+                        .xsmall()
+                        .text_color(cx.theme().success),
+                ),
                 format!("{name} — synced"),
             ),
             Some(true) => (
-                Some(Icon::new(LucideIcon::CircleX).xsmall().text_color(cx.theme().danger)),
+                Some(
+                    Icon::new(LucideIcon::CircleX)
+                        .xsmall()
+                        .text_color(cx.theme().danger),
+                ),
                 format!("{name} — sync failed, check the build file"),
             ),
             None => (None, name.to_string()),
@@ -257,6 +265,11 @@ impl IsengardApp {
         let multi = self.java_multi_services.clone();
         let expanded = self.java_expanded.clone();
         let launching: HashSet<String> = self.java_launching.keys().cloned().collect();
+        let stale: HashSet<String> = running
+            .iter()
+            .map(|t| t.group.clone())
+            .filter(|g| self.env_restart_required(g))
+            .collect();
         let app = cx.entity().downgrade();
         let busy = !running.is_empty();
         let visible = busy || !services.is_empty();
@@ -282,7 +295,8 @@ impl IsengardApp {
                                 popover: cx.weak_entity(),
                             };
                             services_menu_body(
-                                &actions, &running, &services, &multi, &expanded, &launching, cx,
+                                &actions, &running, &services, &multi, &expanded, &launching,
+                                &stale, cx,
                             )
                         }),
                 )
@@ -365,6 +379,7 @@ fn group_header(
     open: bool,
     start: Option<AppAction>,
     multi: Option<bool>,
+    restart_required: bool,
     cx: &mut App,
 ) -> impl IntoElement + use<> {
     let muted = cx.theme().muted_foreground;
@@ -374,7 +389,8 @@ fn group_header(
     let multi_key = key.to_string();
     let multi_app = actions.app.clone();
     let options_key = key.to_string();
-    let on_options = actions.keep_open(Box::new(move |this, window, cx| {
+    // A modal dialog follows: close the menu instead of leaving it open behind.
+    let on_options = actions.act(Box::new(move |this, window, cx| {
         this.edit_service_options(&options_key, window, cx)
     }));
     let on_toggle = actions.keep_open(Box::new(move |this, _, cx| {
@@ -431,6 +447,23 @@ fn group_header(
                         let on = *checked;
                         _ = multi_app
                             .update(cx, |this, cx| this.set_java_multi(&multi_key, on, cx));
+                    }),
+            )
+        })
+        .when(running && can_restart && restart_required, |row| {
+            row.child(
+                Button::new(SharedString::from(format!("{id}-restart-required")))
+                    .ghost()
+                    .cursor_pointer()
+                    .xsmall()
+                    .icon(LucideIcon::TriangleAlert)
+                    .tooltip("Restart required: the environment changed since it started")
+                    .on_click({
+                        let restart_key = key.to_string();
+                        let on = actions.keep_open(Box::new(move |this, _, cx| {
+                            this.restart_java_group(&restart_key, cx)
+                        }));
+                        move |e, window, cx| on(e, window, cx)
                     }),
             )
         })
@@ -538,6 +571,7 @@ fn instance_row(
         .test_support()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn services_menu_body(
     actions: &MenuActions,
     running: &[RunningTask],
@@ -545,6 +579,7 @@ fn services_menu_body(
     multi: &HashSet<String>,
     expanded: &HashSet<String>,
     launching: &HashSet<String>,
+    stale: &HashSet<String>,
     cx: &mut App,
 ) -> impl IntoElement + use<> {
     let groups = group_running(running);
@@ -577,6 +612,21 @@ fn services_menu_body(
                             .on_click({
                                 let on = actions.keep_open(Box::new(|this, window, cx| {
                                     this.start_all_java_services(window, cx)
+                                }));
+                                move |e, window, cx| on(e, window, cx)
+                            }),
+                    )
+                    .child(
+                        Button::new("java-global-env")
+                            .ghost()
+                            .cursor_pointer()
+                            .small()
+                            .icon(LucideIcon::Settings)
+                            .label("Global variables")
+                            .tooltip("Environment variables passed to every service")
+                            .on_click({
+                                let on = actions.act(Box::new(|this, window, cx| {
+                                    this.edit_global_env(window, cx)
                                 }));
                                 move |e, window, cx| on(e, window, cx)
                             }),
@@ -622,6 +672,7 @@ fn services_menu_body(
                         this.run_java_service(i, window, cx)
                     })),
                     Some(multi.contains(&key)),
+                    stale.contains(&key),
                     cx,
                 );
                 v_flex().child(header).when(open, |col| {
@@ -648,6 +699,7 @@ fn services_menu_body(
                         open,
                         None,
                         None,
+                        false,
                         cx,
                     );
                     v_flex().child(header).when(open, |col| {

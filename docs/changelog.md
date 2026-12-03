@@ -3,6 +3,10 @@
 Newest first. Append **one** bullet per change here only — never duplicate in
 status, architecture, or design. See [README.md](README.md).
 
+- **2026-12-03** — Release prep v0.3.4: service environment variables; notes `docs/releases/v0.3.4.md`.
+- **2026-12-03** — Effective environment is shown inline under the service's variable table (live, no button); the popup is gone.
+- **2026-12-03** — Env variables: the preset is a placeholder template (`nacos_template`, no real values in source/tests); preview tags inherited / not-set needs; pre-launch warning for inherited-only names.
+- **2026-12-03** — Service environment variables: global + per-service lists (`EnvVar`, `env_vars.rs`), editor in Run options / Global variables dialogs, `.env` import, effective preview, missing `${NAME}` warning, restart-required mark; passed via the spawn env (+ `ISENGARD_ENV_*` re-export past rc files); `config.json` saved 0600. Verified by `service_env_reaches_the_process_and_flags_restart` against a real login shell.
 - **2026-12-03** — Release prep v0.3.3: no Eclipse metadata in the project tree; notes `docs/releases/v0.3.3.md`.
 - **2026-12-03** — jdtls no longer writes `.project` / `.classpath` / `.factorypath` / `.settings/` into each module: `-Djava.import.generatesMetadataFilesAtProjectRoot=false` (a JVM property, not an LSP setting) via `JAVA_TOOL_OPTIONS`; they stay in its `-data` workspace. Verified with `jdtls_baseline` on a 2-module temp project (8 files → 0). Existing files must be deleted by hand.
 - **2026-12-02** — Release prep v0.3.2: jdtls starts on opening a Java project, Reload project starts it when stopped; notes `docs/releases/v0.3.2.md`.

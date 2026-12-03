@@ -225,6 +225,35 @@ fn shell_command(line: &str, jdk: Option<&Path>) -> TerminalCommand {
     }
 }
 
+/// Prefix of the copies of the user's variables that survive the shell's rc
+/// files (see [`apply_env`]).
+const ENV_COPY: &str = "ISENGARD_ENV_";
+
+/// Give `command` the process environment `env`. The pairs go in the spawn's
+/// env (never into the command line, so values need no quoting and stay out of
+/// process listings and logs). A login shell then runs the user's rc files,
+/// which often `export` the same names (`NACOS_ADDR` set in `~/.bashrc`), and
+/// would silently win; so on Unix a second copy of each value is passed as
+/// `ISENGARD_ENV_<NAME>` and the command line starts with
+/// `export NAME="$ISENGARD_ENV_NAME"` — only names (already validated as
+/// identifiers), never values.
+pub fn apply_env(command: &mut TerminalCommand, env: Vec<(String, String)>) {
+    if !cfg!(windows)
+        && let Some(line) = command.args.last_mut()
+    {
+        let reexport: String = env
+            .iter()
+            .map(|(k, _)| format!("export {k}=\"${ENV_COPY}{k}\"; "))
+            .collect();
+        *line = format!("{reexport}{line}");
+        command.env.extend(
+            env.iter()
+                .map(|(k, v)| (format!("{ENV_COPY}{k}"), v.clone())),
+        );
+    }
+    command.env.extend(env);
+}
+
 /// A runnable class found in a `.java` file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MainClass {
@@ -839,6 +868,7 @@ mod tests {
             module: None,
         };
         let opts = RunOptions {
+            env: Vec::new(),
             vm_options: "-Xmx512m --add-opens=java.base/java.lang=ALL-UNNAMED".into(),
             program_args: "--debug".into(),
             profiles: "dev,local".into(),
@@ -872,7 +902,10 @@ mod tests {
             (nums.next().unwrap(), nums.next().unwrap())
         };
         let (pid, pgid) = probe(true);
-        assert_eq!(pid, pgid, "must lead its own session, not share our terminal");
+        assert_eq!(
+            pid, pgid,
+            "must lead its own session, not share our terminal"
+        );
         let (pid, pgid) = probe(false);
         assert_ne!(pid, pgid, "control: an undetached child shares our group");
     }
@@ -915,5 +948,29 @@ mod tests {
         assert!(is_jdtls_watched(Path::new("/p/src/Main.java")));
         assert!(is_jdtls_watched(Path::new("/p/lombok.config")));
         assert!(!is_jdtls_watched(Path::new("/p/README.md")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn env_goes_in_the_spawn_env_and_the_command_line_holds_only_names() {
+        let mut command = shell_command("mvn spring-boot:run", None);
+        apply_env(
+            &mut command,
+            vec![
+                ("NACOS_PASSWORD".to_string(), "p'a\"ss $x".to_string()),
+                ("NACOS_ADDR".to_string(), "http://h:1".to_string()),
+            ],
+        );
+        let line = command.args.last().unwrap();
+        assert!(line.starts_with(
+            "export NACOS_PASSWORD=\"$ISENGARD_ENV_NACOS_PASSWORD\"; \
+             export NACOS_ADDR=\"$ISENGARD_ENV_NACOS_ADDR\"; "
+        ));
+        assert!(line.ends_with("mvn spring-boot:run"));
+        assert!(!line.contains("p'a") && !line.contains("http://h:1"));
+        let has = |k: &str, v: &str| command.env.iter().any(|(a, b)| a == k && b == v);
+        assert!(has("NACOS_PASSWORD", "p'a\"ss $x"));
+        assert!(has("ISENGARD_ENV_NACOS_PASSWORD", "p'a\"ss $x"));
+        assert!(has("NACOS_ADDR", "http://h:1"));
     }
 }

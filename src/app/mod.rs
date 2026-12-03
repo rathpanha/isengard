@@ -26,6 +26,7 @@ mod actions;
 mod agent;
 mod bun;
 mod chrome;
+mod env_editor;
 mod files;
 mod git;
 mod java;
@@ -275,6 +276,8 @@ pub struct IsengardApp {
     java_expanded: std::collections::HashSet<String>,
     /// Launches that have no tab yet (tool probe running), per group key.
     java_launching: HashMap<String, usize>,
+    /// Fingerprint of the environment each service was last started with.
+    java_started_env: HashMap<String, u64>,
     /// JDK home chosen for this workspace (`None` → newest / `JAVA_HOME`).
     java_home: Option<PathBuf>,
     jdk_picker_open: bool,
@@ -534,6 +537,7 @@ impl IsengardApp {
             java_service_options: Default::default(),
             java_expanded: std::collections::HashSet::new(),
             java_launching: HashMap::new(),
+            java_started_env: HashMap::new(),
             java_home: None,
             jdk_picker_open: false,
             jdk_missing_shown: false,

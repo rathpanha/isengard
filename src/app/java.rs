@@ -10,6 +10,8 @@ struct Launch {
     group: String,
     extra: bool,
     instance: Option<u32>,
+    /// Handed to the process as its environment (never put on the command line).
+    env: Vec<(String, String)>,
 }
 
 /// A restart keeps the kind and number of the instance it replaces.
@@ -302,6 +304,7 @@ impl IsengardApp {
             group,
             extra: false,
             instance: None,
+            env: Vec::new(),
         };
         self.launch_task(build, task, launch, window, cx);
     }
@@ -341,6 +344,7 @@ impl IsengardApp {
             group,
             extra: false,
             instance: None,
+            env: Vec::new(),
         };
         self.launch_task(build, task, launch, window, cx);
     }
@@ -553,8 +557,12 @@ impl IsengardApp {
         };
         notify_success("Reloading Java projects…", window, cx);
         // Show it at once; jdtls does not always report a reload itself.
-        self.lsp
-            .apply_status("jdtls", "Starting", "Reloading project", std::time::Instant::now());
+        self.lsp.apply_status(
+            "jdtls",
+            "Starting",
+            "Reloading project",
+            std::time::Instant::now(),
+        );
         cx.notify();
         cx.spawn_in(window, async move |this, window| {
             let result = window
@@ -656,11 +664,14 @@ impl IsengardApp {
                 .cloned()
                 .unwrap_or_default();
             let task = service.task_with(&build, extra, &opts);
+            let env =
+                self.prepare_service_env(&group, &title, service.module.as_deref(), window, cx);
             let launch = Launch {
                 title: Some(title),
                 group,
                 extra,
                 instance: restart.map(|r| r.instance),
+                env,
             };
             return self.launch_task(build, task, launch, window, cx);
         }
@@ -668,7 +679,9 @@ impl IsengardApp {
         let Some(jdk) = self.active_jdk().map(|j| j.home.clone()) else {
             return self.show_jdk_missing(window, cx);
         };
-        let command = crate::java_tasks::single_file_command(&service.main, Some(&jdk));
+        let mut command = crate::java_tasks::single_file_command(&service.main, Some(&jdk));
+        let env = self.prepare_service_env(&group, &title, None, window, cx);
+        crate::java_tasks::apply_env(&mut command, env);
         let cwd = service
             .main
             .file
@@ -744,6 +757,7 @@ impl IsengardApp {
             return;
         };
         let (name, spring) = (service.name().to_string(), service.spring);
+        let module = service.module.clone();
         let current = self
             .java_service_options
             .get(group)
@@ -767,15 +781,21 @@ impl IsengardApp {
         });
         let args = field("e.g. --debug", current.program_args, window, cx);
         let profiles = field("e.g. dev,local", current.profiles, window, cx);
+        let (app_weak, module) = (cx.entity().downgrade(), module);
+        let env = cx.new(|cx| {
+            super::env_editor::EnvEditor::new("service-env", &current.env, window, cx)
+                .with_preview(app_weak, module)
+        });
         let (app, group) = (cx.entity().downgrade(), group.to_string());
-        window.open_dialog(cx, move |dialog, window, _| {
+        window.open_dialog(cx, move |dialog, window, cx| {
             let app_ok = app.clone();
             let group = group.clone();
             let (vm_ok, args_ok, profiles_ok) = (vm.clone(), args.clone(), profiles.clone());
+            let (env_ok, env_global) = (env.clone(), app.clone());
             center_dialog(
                 dialog
                     .title(format!("Run options: {name}"))
-                    .width(px(520.))
+                    .width(px(760.))
                     .child(
                         v_flex()
                             .gap_2()
@@ -788,7 +808,30 @@ impl IsengardApp {
                             .child(Input::new(&profiles).w_full())
                             .when(!spring, |col| {
                                 col.child("VM options and profiles apply to Spring Boot services.")
-                            }),
+                            })
+                            .child(
+                                h_flex()
+                                    .gap_2()
+                                    .items_center()
+                                    .pt_2()
+                                    .child(div().flex_1().child("Environment variables"))
+                                    .child(
+                                        Button::new("service-env-global")
+                                            .cursor_pointer()
+                                            .outline()
+                                            .small()
+                                            .label("Global variables…")
+                                            .on_click(move |_, window, cx| {
+                                                _ = env_global.update(cx, |this, cx| {
+                                                    this.edit_global_env(window, cx)
+                                                });
+                                            }),
+                                    )
+                            )
+                            .child(env.clone())
+                            .child(div().text_color(cx.theme().muted_foreground).child(
+                                "Applied on the next start; overrides global variables.",
+                            )),
                     )
                     .footer(
                         DialogFooter::new()
@@ -806,7 +849,11 @@ impl IsengardApp {
                                     .primary()
                                     .label("Save")
                                     .on_click(move |_, window, cx| {
+                                        if let Some(error) = env_ok.read(cx).error(cx) {
+                                            return notify_error(error, window, cx);
+                                        }
                                         let opts = crate::config::RunOptions {
+                                            env: env_ok.read(cx).vars(cx),
                                             vm_options: vm_ok.read(cx).value().trim().to_string(),
                                             program_args: args_ok
                                                 .read(cx)
@@ -929,7 +976,8 @@ impl IsengardApp {
         let Some(jdk) = self.active_jdk().map(|j| j.home.clone()) else {
             return self.show_jdk_missing(window, cx);
         };
-        let command = build.command(&task, Some(&jdk), &self.java_maven);
+        let mut command = build.command(&task, Some(&jdk), &self.java_maven);
+        crate::java_tasks::apply_env(&mut command, launch.env);
         let spec = TaskSpec {
             title: launch.title.unwrap_or_else(|| build.title(&task)),
             group: launch.group,

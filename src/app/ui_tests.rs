@@ -3717,9 +3717,7 @@ fn java_tree_move_and_rename_fix_the_sources(cx: &mut TestAppContext) {
             .contains("import com.other.Util;")
     );
 
-    let r = h.with_app(cx, |app, w, cx| {
-        app.rename_path(&moved, "Tool.java", w, cx)
-    });
+    let r = h.with_app(cx, |app, w, cx| app.rename_path(&moved, "Tool.java", w, cx));
     assert!(r.is_ok(), "{r:?}");
     cx.run_until_parked();
     let user_text = std::fs::read_to_string(&user).unwrap();
@@ -3733,11 +3731,7 @@ fn java_tree_move_and_rename_fix_the_sources(cx: &mut TestAppContext) {
 
 /// What the real folder / file context menus offer, built by the same
 /// functions the tree's right-click uses.
-fn tree_menu_labels(
-    h: &Harness,
-    path: &Path,
-    cx: &mut TestAppContext,
-) -> Vec<String> {
+fn tree_menu_labels(h: &Harness, path: &Path, cx: &mut TestAppContext) -> Vec<String> {
     let path = path.to_path_buf();
     h.with_app(cx, |_, window, cx| {
         let menu = gpui_kit::component::menu::PopupMenu::build(window, cx, move |m, window, cx| {
@@ -3763,7 +3757,11 @@ fn java_tree_menus_offer_the_right_items(cx: &mut TestAppContext) {
         "package com.acme;\n\npublic class App {\n    public static void main(String[] a) {}\n}\n",
     )
     .unwrap();
-    std::fs::write(pkg.join("Plain.java"), "package com.acme;\n\nclass Plain {}\n").unwrap();
+    std::fs::write(
+        pkg.join("Plain.java"),
+        "package com.acme;\n\nclass Plain {}\n",
+    )
+    .unwrap();
     h.open_folder(&root, cx);
 
     let has = |labels: &[String], l: &str| labels.iter().any(|x| x == l);
@@ -3795,7 +3793,10 @@ fn java_tree_menus_offer_the_right_items(cx: &mut TestAppContext) {
     let labels = tree_menu_labels(&h, &root, cx);
     assert!(has(&labels, "New/Maven Module…"), "{labels:?}");
     assert!(!has(&labels, "New/Java Class"), "{labels:?}");
-    assert!(!has(&labels, "New/Spring Boot Module…"), "not a Spring Boot parent");
+    assert!(
+        !has(&labels, "New/Spring Boot Module…"),
+        "not a Spring Boot parent"
+    );
 
     // A plain folder keeps the flat New File / New Folder.
     let labels = tree_menu_labels(&h, &root.join("docs"), cx);
@@ -3803,7 +3804,10 @@ fn java_tree_menus_offer_the_right_items(cx: &mut TestAppContext) {
 
     // Java files.
     let labels = tree_menu_labels(&h, &pkg.join("App.java"), cx);
-    assert_eq!(labels, ["Run", "Copy Qualified Name", "Copy Path from Source Root"]);
+    assert_eq!(
+        labels,
+        ["Run", "Copy Qualified Name", "Copy Path from Source Root"]
+    );
     let labels = tree_menu_labels(&h, &pkg.join("Plain.java"), cx);
     assert!(!has(&labels, "Run"), "{labels:?}");
     let labels = tree_menu_labels(&h, &root.join("pom.xml"), cx);
@@ -3816,7 +3820,11 @@ fn java_tree_menus_offer_the_right_items(cx: &mut TestAppContext) {
     )
     .unwrap();
     let labels = tree_menu_labels(&h, &pkg, cx);
-    for want in ["New/Spring REST Controller", "New/Spring Service", "New/JPA Entity"] {
+    for want in [
+        "New/Spring REST Controller",
+        "New/Spring Service",
+        "New/JPA Entity",
+    ] {
         assert!(has(&labels, want), "{want} missing in {labels:?}");
     }
     let labels = tree_menu_labels(&h, &root, cx);
@@ -4485,6 +4493,111 @@ fn service_run_options_dialog_opens_and_saves(cx: &mut TestAppContext) {
     h.click("java-options-save", cx);
     let stored = h.with_app(cx, |app, _, _| app.java_service_options.get(&key).cloned());
     assert_eq!(stored.map(|o| o.vm_options).as_deref(), Some("-Xmx1g"));
+}
+
+#[gpui_kit::test]
+fn env_editors_reset_to_defaults_and_save_global_and_service_lists(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    let proj = h.folder("proj");
+    std::fs::write(proj.join("pom.xml"), "<project/>").unwrap();
+    h.open_folder(&proj, cx);
+    h.with_app(cx, |app, _, cx| {
+        app.java_services = vec![crate::java_tasks::Service {
+            main: crate::java_tasks::MainClass {
+                file: proj.join("App.java"),
+                qualified: "App".into(),
+            },
+            spring: true,
+            module: None,
+        }];
+        cx.notify();
+    });
+    // Per-service list: Load Nacos template seeds the four placeholder variables.
+    h.click("status-java-services", cx);
+    h.click("java-service-0-options", cx);
+    assert!(h.has("service-env-import-file", cx) && h.has("service-env-import-text", cx));
+    h.click("service-env-reset", cx);
+    h.click("service-env-add", cx); // a blank row is ignored
+    h.click("java-options-save", cx);
+    let key = h.with_app(cx, |app, _, _| app.java_services[0].group_key());
+    let saved = h.with_app(cx, |app, _, _| app.java_service_options[&key].env.clone());
+    assert_eq!(saved, crate::env_vars::nacos_template());
+    // Global list, reached from the Services menu.
+    h.click("status-java-services", cx);
+    h.click("java-global-env", cx);
+    h.click("global-env-reset", cx);
+    h.click("global-env-save", cx);
+    let global = h.with_app(cx, |app, _, _| app.config.java.env.clone());
+    assert_eq!(global, crate::env_vars::nacos_template());
+    // The effective environment is part of the service dialog itself.
+    h.click("status-java-services", cx);
+    h.click("java-service-0-options", cx);
+    // The section is painted with the dialog (no click target, so the harness
+    // cannot look it up by id); the four saved rows must not make it panic.
+    assert!(h.has("service-env-reset", cx), "dialog open");
+}
+
+/// The launched process gets the merged env (service over global, disabled
+/// entries absent) and nothing of it is on the command line; changing it
+/// afterwards flags the running service "restart required".
+#[cfg(unix)]
+#[gpui_kit::test]
+fn service_env_reaches_the_process_and_flags_restart(cx: &mut TestAppContext) {
+    use crate::env_vars::EnvVar;
+    let h = Harness::new(cx);
+    h.folder("ws");
+    let a = spring_service(&h, "alpha", 8081);
+    std::fs::write(
+        a.join("mvnw"),
+        "#!/bin/sh\ntrap 'exit 0' INT TERM\necho \"$*\" > args.txt\n\
+         echo \"$NACOS_ADDR|$NACOS_USER|${ISENGARD_TEST_OFF-unset}|$WITH_EQ\" > env.txt\n\
+         echo 'Tomcat started on port 8081 (http)'\nwhile true; do sleep 0.1; done\n",
+    )
+    .unwrap();
+    open_services(&h, 1, cx);
+    let key = cx.read(|cx| h.app.read(cx).java_services[0].group_key());
+    let off = EnvVar {
+        enabled: false,
+        ..EnvVar::new("ISENGARD_TEST_OFF", "hunter2")
+    };
+    h.with_app(cx, |app, _, cx| {
+        app.save_global_env(
+            vec![
+                EnvVar::new("NACOS_ADDR", "http://global:1"),
+                EnvVar::new("NACOS_USER", "your-nacos-user"),
+                off.clone(),
+            ],
+            cx,
+        );
+        app.save_service_options(
+            &key,
+            crate::config::RunOptions {
+                env: vec![
+                    EnvVar::new("NACOS_ADDR", "http://svc:2"),
+                    EnvVar::new("WITH_EQ", "a=b c:d/e"),
+                ],
+                ..Default::default()
+            },
+            cx,
+        );
+    });
+    h.with_app(cx, |app, window, cx| app.run_java_service(0, window, cx));
+    let env = wait_for(&a.join("env.txt"));
+    assert_eq!(env.trim(), "http://svc:2|your-nacos-user|unset|a=b c:d/e");
+    let args = std::fs::read_to_string(a.join("args.txt")).unwrap();
+    assert!(
+        !args.contains("svc:2") && !args.contains("NACOS") && !args.contains("hunter2"),
+        "env leaked onto the command line: {args}"
+    );
+    wait_for_running(&h, 1, cx);
+    assert!(!h.with_app(cx, |app, _, _| app.env_restart_required(&key)));
+    h.with_app(cx, |app, _, cx| {
+        app.save_global_env(vec![EnvVar::new("NACOS_USER", "other")], cx)
+    });
+    assert!(h.with_app(cx, |app, _, _| app.env_restart_required(&key)));
+    h.click("status-java-services", cx);
+    assert!(h.has("java-service-0-restart-required", cx));
+    stop_everything(&h, cx);
 }
 
 #[gpui_kit::test]
@@ -6519,4 +6632,25 @@ fn go_to_definition_with_real_jdtls(cx: &mut TestAppContext) {
         before,
         "library sources are read-only"
     );
+}
+
+/// A missing icon only logs "could not find asset" at paint time, so check
+/// every icon the env-variable UI uses is bundled.
+#[test]
+fn env_variable_icons_are_bundled() {
+    use gpui_kit::AssetSource as _;
+    for name in [
+        "lock",
+        "lock-open",
+        "triangle-alert",
+        "trash",
+        "plus",
+        "settings",
+    ] {
+        let path = format!("icons/{name}.svg");
+        assert!(
+            crate::AppAssets.load(&path).unwrap().is_some(),
+            "missing asset {path}"
+        );
+    }
 }
