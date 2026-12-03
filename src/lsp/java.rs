@@ -74,13 +74,16 @@ impl JavaLaunch {
         let data = data_dir(folder);
         let _ = std::fs::create_dir_all(&data);
         let java = java_exe(&self.server_home);
+        // Read by any JVM, so it works for our launcher and a `PATH` one.
+        // Keep jdtls's `.project` / `.classpath` / `.factorypath` / `.settings/`
+        // in its own workspace, not beside every `pom.xml` (they would show up
+        // as untracked files in Source Control). A JVM property, not an LSP
+        // setting: jdtls reads it with `System.getProperty`.
+        let mut jvm = vec!["-Djava.import.generatesMetadataFilesAtProjectRoot=false".to_string()];
         if let Some(repo) = &self.maven_repo {
-            // Read by any JVM, so it works for our launcher and a `PATH` one.
-            spec.env.push((
-                "JAVA_TOOL_OPTIONS".into(),
-                format!("\"-Dmaven.repo.local={}\"", repo.display()),
-            ));
+            jvm.push(format!("\"-Dmaven.repo.local={}\"", repo.display()));
         }
+        spec.env.push(("JAVA_TOOL_OPTIONS".into(), jvm.join(" ")));
         if app_local {
             // An older launcher script lacks newer switches (e.g. Lombok).
             let _ = super::install::refresh_jdtls_launcher();
@@ -263,11 +266,9 @@ mod tests {
         );
         let mut spec = spec();
         launch.apply(&mut spec, Path::new("/proj"), true);
-        assert!(
-            spec.env.iter().any(|(k, v)| {
-                k == "JAVA_TOOL_OPTIONS" && v == "\"-Dmaven.repo.local=/m/repo\""
-            })
-        );
+        assert!(spec.env.iter().any(|(k, v)| {
+            k == "JAVA_TOOL_OPTIONS" && v.contains("\"-Dmaven.repo.local=/m/repo\"")
+        }));
         // Unset → nothing is passed.
         let plain = JavaLaunch::from_jdks(&[jdk(21, "/j21")], None, None).unwrap();
         assert!(plain.init_options()["settings"]["java"]["configuration"]["maven"].is_null());
@@ -281,13 +282,23 @@ mod tests {
         let keys: Vec<_> = local.env.iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(
             keys,
-            ["ISENGARD_JAVA", "ISENGARD_JDTLS_XMX", "ISENGARD_JDTLS_DATA"]
+            [
+                "JAVA_TOOL_OPTIONS",
+                "ISENGARD_JAVA",
+                "ISENGARD_JDTLS_XMX",
+                "ISENGARD_JDTLS_DATA"
+            ]
+        );
+        assert!(
+            local.env[0]
+                .1
+                .contains("-Djava.import.generatesMetadataFilesAtProjectRoot=false")
         );
         assert!(local.args.is_empty());
 
         let mut path = spec();
         launch.apply(&mut path, Path::new("/proj"), false);
-        assert_eq!(path.env[0].0, "JAVA_HOME");
+        assert!(path.env.iter().any(|(k, _)| k == "JAVA_HOME"));
         assert_eq!(path.args[0], "-data");
     }
 

@@ -3,6 +3,8 @@
 Newest first. Append **one** bullet per change here only — never duplicate in
 status, architecture, or design. See [README.md](README.md).
 
+- **2026-12-03** — Release prep v0.3.3: no Eclipse metadata in the project tree; notes `docs/releases/v0.3.3.md`.
+- **2026-12-03** — jdtls no longer writes `.project` / `.classpath` / `.factorypath` / `.settings/` into each module: `-Djava.import.generatesMetadataFilesAtProjectRoot=false` (a JVM property, not an LSP setting) via `JAVA_TOOL_OPTIONS`; they stay in its `-data` workspace. Verified with `jdtls_baseline` on a 2-module temp project (8 files → 0). Existing files must be deleted by hand.
 - **2026-12-02** — Release prep v0.3.2: jdtls starts on opening a Java project, Reload project starts it when stopped; notes `docs/releases/v0.3.2.md`.
 - **2026-12-02** — Opening a Java project starts jdtls right away (quiet, no toast) instead of waiting for a `.java` file; skipped under `cfg!(test)`. `start_java_server(announce, …)`.
 - **2026-12-02** — Reload project starts jdtls when no `.java` file is open (was a "not running — open a Java file first" warning): `LspHost::start_server`, shared `prepare_server` / `spawn_lsp_start`.
