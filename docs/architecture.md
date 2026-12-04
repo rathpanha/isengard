@@ -127,9 +127,12 @@ On macOS, `./scripts/package-macos.sh` builds `Isengard.app` (hand-assembled
 from `packaging/macos/Info.plist.in`, `Isengard.icns`, a `lipo` universal binary
 of `aarch64`/`x86_64-apple-darwin`; `TARGETS=…` overrides) and writes
 `isengard-<ver>-macos-universal.{tar.gz,dmg}` + `SHA256SUMS` under
-`dist/macos/`. The same workflow's `macos` job (runner `macos-15`) runs it and
-feeds the shared `publish` job, which runs only when Linux, macOS **and**
-Windows all succeeded (no release with a missing platform; if one job fails or
+`dist/macos/`. In CI the two architectures compile in parallel (`macos-build`
+matrix, uploads binaries); the `macos` job (runner `macos-15`) then runs the
+script with `PREBUILT_DIR` set, so it only does `lipo` + sign + dmg. Tests and
+clippy run once per OS in a separate parallel `check` job (Linux + macOS), not
+inside the packaging jobs. The `macos` job feeds the shared `publish` job, which
+runs only when `check`, Linux, macOS **and** Windows all succeeded (no release with a missing platform; if one job fails or
 is cancelled, "Re-run failed jobs" on the run keeps the others' artifacts).
 There is **no Apple Developer ID / notarization** (costs $99/yr), so:
 - The app must still be code-signed (Apple Silicon refuses unsigned code). A

@@ -9,6 +9,8 @@
 #                       (two targets -> universal binary; one -> single arch)
 #   MACOS_SIGN_IDENTITY codesign identity name or SHA-1 (default "-" = ad-hoc)
 #   MACOS_KEYCHAIN      keychain that holds the identity (default: search list)
+#   PREBUILT_DIR        skip `cargo build`; use <dir>/macos-bin-<target>/isengard
+#                       (what the CI `macos-build` matrix uploads)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -26,8 +28,12 @@ trap 'rm -rf "$TMP"' EXIT
 
 BINS=()
 for target in $TARGETS; do
-  cargo build --release --target "$target"
-  BINS+=("$ROOT/target/$target/release/isengard")
+  if [[ -n "${PREBUILT_DIR:-}" ]]; then
+    BINS+=("$PREBUILT_DIR/macos-bin-$target/isengard")
+  else
+    cargo build --release --target "$target"
+    BINS+=("$ROOT/target/$target/release/isengard")
+  fi
 done
 
 if [[ ${#BINS[@]} -gt 1 ]]; then
