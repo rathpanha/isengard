@@ -137,7 +137,7 @@ What works today:
   LSP until saved. Command-only code actions run via
   `workspace/executeCommand` (and `workspace/applyEdit` when the server
   pushes edits).
-- **Java / JDK:** **verified on Linux only — macOS and Windows are untested** (JDK scan paths, `mvn` / `gradle` launch, stopping services, jdtls launcher). Isengard never installs a JDK. It scans `JAVA_HOME`, the
+- **Java / JDK:** **verified on Linux only — macOS and Windows are untested** (JDK scan paths, `mvn` / `gradle` launch, stopping services, jdtls launcher). **Windows stop:** Stop sends Ctrl+C, which makes `cmd.exe` ask "Terminate batch job (Y/N)?" for each running `.cmd` (our task script, `mvn.cmd`); `TerminalView::interrupt` answers `y` three times, and a service still "stopping" after 10 s has its process tree killed (`taskkill /T /F`, `PtySession::kill_tree`, also used when a tab or the app closes). Written without a Windows machine. Isengard never installs a JDK. It scans `JAVA_HOME`, the
   first `java` on `PATH`, and the usual install folders
   (`/usr/lib/jvm`, `~/.sdkman`, `~/.jdks`, macOS `JavaVirtualMachines`,
   Windows `Program Files\Java` / Adoptium / Microsoft / Zulu / Corretto) by

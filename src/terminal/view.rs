@@ -1060,6 +1060,20 @@ impl TerminalView {
     /// Ctrl+C: the PTY's line discipline turns it into SIGINT for the foreground job.
     pub fn interrupt(&mut self) {
         let _ = self.stdin_writer.lock().write_all(b"\x03");
+        // Windows: cmd.exe asks "Terminate batch job (Y/N)?" for every .cmd / .bat
+        // that is running (our task script, `mvn.cmd`, `gradlew.bat`) and waits
+        // for a key, so a stop would hang on that prompt. Answer it for the user,
+        // a few times as the prompts of nested batch files arrive one by one.
+        #[cfg(windows)]
+        {
+            let writer = self.stdin_writer.clone();
+            std::thread::spawn(move || {
+                for ms in [300u64, 700, 1500] {
+                    std::thread::sleep(std::time::Duration::from_millis(ms));
+                    let _ = writer.lock().write_all(b"y\r");
+                }
+            });
+        }
     }
 
     pub fn type_text(&mut self, text: &str, cx: &mut Context<Self>) {

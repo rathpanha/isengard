@@ -140,6 +140,8 @@ impl PtySession {
                 unsafe { libc::killpg(*group, libc::SIGKILL) };
             }
         }
+        #[cfg(windows)]
+        self.kill_tree();
         let _ = self._child.kill();
     }
 
@@ -170,7 +172,24 @@ impl PtySession {
                 unsafe { libc::kill(shell, libc::SIGHUP) };
             }
         }
+        #[cfg(windows)]
+        self.kill_tree();
         let _ = self._child.kill();
+    }
+
+    /// Windows: end the shell and everything it started (`java`, `mvn.cmd`, …).
+    /// `Child::kill` only ends `cmd.exe` and would leave the server holding its
+    /// port. Runs `taskkill` without waiting; it is also the last resort when a
+    /// service ignores Ctrl+C.
+    #[cfg(windows)]
+    pub fn kill_tree(&self) {
+        use std::os::windows::process::CommandExt as _;
+        if let Some(pid) = self._child.process_id() {
+            let _ = std::process::Command::new("taskkill")
+                .args(["/PID", &pid.to_string(), "/T", "/F"])
+                .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+                .spawn();
+        }
     }
 
     pub fn master_handle(&self) -> Arc<Mutex<Box<dyn MasterPty + Send>>> {

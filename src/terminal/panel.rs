@@ -252,8 +252,28 @@ impl TerminalPanel {
         if !task.stopping {
             task.stopping = true;
             tab.view.update(cx, |view, _| view.interrupt());
+            // Windows has no SIGKILL step: a service that ignores Ctrl+C (or a
+            // batch prompt nobody answered) would hang the Stop button for good.
+            #[cfg(windows)]
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(10))
+                    .await;
+                this.update(cx, |this, _| this.force_stop_task(id)).ok();
+            })
+            .detach();
         }
         cx.notify();
+    }
+
+    /// Kill the whole process tree of a task that is still "stopping".
+    #[cfg(windows)]
+    fn force_stop_task(&mut self, id: usize) {
+        if let Some(tab) = self.tabs.iter().find(|t| t.id == id)
+            && tab.task.as_ref().is_some_and(|t| t.running && t.stopping)
+        {
+            tab._session.kill_tree();
+        }
     }
 
     /// [`Self::stop_task`] for every running instance of `group`; returns how many.
