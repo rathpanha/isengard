@@ -3,6 +3,7 @@
 Newest first. Append **one** bullet per change here only — never duplicate in
 status, architecture, or design. See [README.md](README.md).
 
+- **2026-12-04** — File tree: `.java` files show per-type icons (class / interface / enum / record / annotation / exception) like IntelliJ instead of one Java glyph. Type is read from the file head (`file_tree/java_kind.rs`, cached by mtime); icons in `assets/icons/java/`. Tests `detects_each_kind`, `java_type_icons_are_embedded`.
 - **2026-12-04** — Release prep v0.3.9: Windows Java task command fix; notes `docs/releases/v0.3.9.md`.
 - **2026-12-04** — Windows: Java tasks / services failed with `…\installation\"" was unexpected at this time` because the command line was passed to `cmd /C` as one argument and the PTY layer escapes inner quotes as `\"`, which `cmd` does not read. The line now goes into a temp `.cmd` file (`windows_task_script`, UTF-8 via `chcp 65001`) that `cmd /C` runs. Not run on Windows.
 - **2026-12-04** — Release prep v0.3.8: release workflow builds in parallel (separate `check` job for tests/clippy, per-architecture macOS build matrix, `macos` job only does `lipo` + sign + dmg via `PREBUILT_DIR`); notes `docs/releases/v0.3.8.md`.

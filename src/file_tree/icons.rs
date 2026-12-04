@@ -17,6 +17,12 @@ use serde::Deserialize;
 #[include = "*.svg"]
 struct MaterialSvgs;
 
+/// Our own Java type icons (class / interface / enum / …), not part of the Material set.
+#[derive(Embed)]
+#[folder = "assets/icons/java/"]
+#[include = "*.svg"]
+struct JavaSvgs;
+
 #[derive(Debug, Deserialize)]
 struct ThemeManifest {
     #[serde(rename = "fileExtensions")]
@@ -67,7 +73,15 @@ pub fn tree_icon(
     is_root: bool,
     dark: bool,
 ) -> AnyElement {
-    let name = resolve_icon_name(path, is_dir, expanded, is_root, dark);
+    let mut name = resolve_icon_name(path, is_dir, expanded, is_root, dark);
+    if !is_dir
+        && path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("java"))
+        && let Some(kind) = super::java_kind::java_kind(path)
+    {
+        name = kind.icon_name().to_owned();
+    }
     material_icon(&name, 16.)
 }
 
@@ -168,7 +182,8 @@ fn load_icon(name: &str) -> Arc<Image> {
     }
 
     // The theme ships some icons as `<name>.clone.svg` (e.g. `folder-redis`).
-    let bytes = MaterialSvgs::get(&format!("{name}.svg"))
+    let bytes = JavaSvgs::get(&format!("{name}.svg"))
+        .or_else(|| MaterialSvgs::get(&format!("{name}.svg")))
         .or_else(|| MaterialSvgs::get(&format!("{name}.clone.svg")))
         .map(|f| f.data.into_owned())
         .or_else(|| {
@@ -239,6 +254,23 @@ mod tests {
     fn clone_named_svgs_are_found() {
         assert!(MaterialSvgs::get("folder-redis.clone.svg").is_some());
         assert!(!Arc::ptr_eq(&load_icon("folder-redis"), &load_icon("file")));
+    }
+
+    #[test]
+    fn java_type_icons_are_embedded() {
+        for name in [
+            "java-class",
+            "java-interface",
+            "java-enum",
+            "java-record",
+            "java-annotation",
+            "java-exception",
+        ] {
+            assert!(
+                JavaSvgs::get(&format!("{name}.svg")).is_some(),
+                "missing {name}.svg"
+            );
+        }
     }
 
     #[test]

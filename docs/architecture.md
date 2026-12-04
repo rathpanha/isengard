@@ -381,7 +381,8 @@ src/
 │   ├── node.rs          FsNode (File/Dir), lazy load_one_level, set_expanded, find_mut
 │   ├── ignore.rs        GitIgnoreIndex — dim gitignored paths (show, don't hide)
 │   ├── indent_guides.rs vertical tree lines from flat entry depths
-│   └── icons.rs         Material Icon Theme (full set) → tree_icon(path, …)
+│   ├── icons.rs         Material Icon Theme (full set) → tree_icon(path, …)
+│   └── java_kind.rs     .java head sniff → class/interface/enum/… icon
 ├── search/              project Find & Replace (sidebar Search view)
 │   ├── engine.rs        parallel WalkBuilder + regex/aho-corasick; cancel;
 │   │                    size/ext/dir skips; open-buffer override; replace

@@ -207,7 +207,12 @@ Add a row here whenever a new shared component is created.
   `@` mention rows, and file/folder attachment chips in the composer and user
   bubbles (raster attaches stay as image thumbs). Render with `img()` so
   upstream fills survive — GPUI Kit `Icon`/`svg()` alpha-masks and re-tints.
-  Do not replace Lucide for other UI chrome.
+  Do not replace Lucide for other UI chrome. `.java` files are the exception to
+  the manifest: `file_tree::java_kind` sniffs the head of the file and shows our
+  own IntelliJ-style circle icons (`assets/icons/java/`: class `C` blue,
+  interface `I` green, enum `E` orange, record `R` teal, annotation `@` purple,
+  exception ⚡ red); unreadable / no declaration falls back to the Material
+  `java` glyph.
 - **File tree indent guides:** vertical 1px lines in each ancestor column
   (`sidebar_border`) through every descendant row (including the last child),
   so a folder's rail runs the full height of its contents. Multi-root: col 0

@@ -1,6 +1,7 @@
 mod icons;
 mod ignore;
 mod indent_guides;
+mod java_kind;
 mod node;
 
 pub use icons::{material_icon, tree_icon};

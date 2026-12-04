@@ -699,7 +699,8 @@ mod tests {
 
     #[test]
     fn windows_script_keeps_quotes_and_backslashes_verbatim() {
-        let line = r#"set "JAVA_HOME=C:\jdk" && mvn "-Dmaven.repo.local=C:\New CTM\installation" compile"#;
+        let line =
+            r#"set "JAVA_HOME=C:\jdk" && mvn "-Dmaven.repo.local=C:\New CTM\installation" compile"#;
         let file = windows_task_script(line).unwrap();
         let text = std::fs::read_to_string(&file).unwrap();
         std::fs::remove_file(&file).unwrap();
