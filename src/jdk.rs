@@ -118,13 +118,29 @@ fn container_dirs() -> Vec<PathBuf> {
     dirs
 }
 
+/// `canonicalize` without Windows' `\\?\` prefix: that form ends up in
+/// `JAVA_HOME`, jdtls runtime paths and `cmd.exe` command lines, which do not
+/// all accept it.
+fn real_path(path: &Path) -> Option<PathBuf> {
+    let real = path.canonicalize().ok()?;
+    Some(strip_verbatim(&real))
+}
+
+fn strip_verbatim(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if !rest.starts_with("UNC\\") => PathBuf::from(rest),
+        _ => path.to_path_buf(),
+    }
+}
+
 /// Home implied by the first `java` on `PATH` (symlinks resolved).
 fn path_java_home() -> Option<PathBuf> {
     let paths = std::env::var_os("PATH")?;
     std::env::split_paths(&paths)
         .map(|dir| dir.join(exe("java")))
         .find(|p| p.is_file())
-        .and_then(|p| p.canonicalize().ok())
+        .and_then(|p| real_path(&p))
         .and_then(|p| p.parent()?.parent().map(Path::to_path_buf))
 }
 
@@ -149,7 +165,7 @@ fn collect(homes: Vec<PathBuf>) -> Vec<Jdk> {
         let Some(mut jdk) = inspect(&home) else {
             continue;
         };
-        jdk.home = jdk.home.canonicalize().unwrap_or(jdk.home);
+        jdk.home = real_path(&jdk.home).unwrap_or(jdk.home);
         if !found.iter().any(|j| j.home == jdk.home) {
             found.push(jdk);
         }
@@ -162,7 +178,7 @@ fn collect(homes: Vec<PathBuf>) -> Vec<Jdk> {
 /// `JAVA_HOME` names, else the newest.
 pub fn choose<'a>(jdks: &'a [Jdk], saved: Option<&Path>) -> Option<&'a Jdk> {
     let by_home = |home: &Path| {
-        let real = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
+        let real = real_path(home).unwrap_or_else(|| home.to_path_buf());
         jdks.iter().find(|j| j.home == real)
     };
     saved
@@ -208,6 +224,17 @@ mod tests {
         )
         .unwrap();
         home
+    }
+
+    #[test]
+    fn verbatim_prefix_is_stripped() {
+        assert_eq!(
+            strip_verbatim(Path::new(r"\\?\C:\Program Files\Java\jdk-21")),
+            PathBuf::from(r"C:\Program Files\Java\jdk-21")
+        );
+        let unc = Path::new(r"\\?\UNC\host\share");
+        assert_eq!(strip_verbatim(unc), unc);
+        assert_eq!(strip_verbatim(Path::new("/usr/lib/jvm")), PathBuf::from("/usr/lib/jvm"));
     }
 
     #[test]

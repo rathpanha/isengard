@@ -1,7 +1,8 @@
 //! Minimal JSON-RPC LSP client over stdio (no Tokio).
 
 use std::collections::HashMap;
-use std::io::BufReader;
+use std::collections::VecDeque;
+use std::io::{BufRead as _, BufReader};
 use std::process::{Child, ChildStdin, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -20,6 +21,8 @@ use super::protocol::{read_message, write_message};
 use super::registry::ResolvedServerSpec;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// Lines of server stderr kept to explain an unexpected exit.
+const STDERR_TAIL: usize = 15;
 
 type PendingTx = flume::Sender<Result<Value, String>>;
 type PendingMap = HashMap<i64, PendingTx>;
@@ -70,12 +73,30 @@ impl LspClient {
             .envs(spec.env.iter().map(|(k, v)| (k, v)))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
             .with_context(|| format!("spawn `{command}` (app-local or PATH)"))?;
 
         let stdin = child.stdin.take().context("LSP stdin")?;
         let stdout = child.stdout.take().context("LSP stdout")?;
+        // Keep the server's stderr: a JVM / launcher that fails to start says
+        // why only there. It goes to the log and into the "exited" error.
+        let stderr_tail: Arc<Mutex<VecDeque<String>>> = Arc::default();
+        let stderr_thread = child.stderr.take().map(|stderr| {
+            let tail = stderr_tail.clone();
+            let name = command.clone();
+            thread::spawn(move || {
+                for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                    log::warn!("{name} stderr: {line}");
+                    if let Ok(mut tail) = tail.lock() {
+                        if tail.len() == STDERR_TAIL {
+                            tail.pop_front();
+                        }
+                        tail.push_back(line);
+                    }
+                }
+            })
+        });
 
         let pending: Arc<Mutex<PendingMap>> = Arc::new(Mutex::new(HashMap::new()));
         let alive = Arc::new(AtomicBool::new(true));
@@ -101,10 +122,15 @@ impl LspClient {
                     }
                 }
                 alive_reader.store(false, Ordering::SeqCst);
+                // stderr closes with the process; let it finish so the tail is complete.
+                if let Some(thread) = stderr_thread {
+                    let _ = thread.join();
+                }
+                let reason = exit_reason(&stderr_tail);
                 // Fail any waiters so UI tasks don't hang.
                 if let Ok(mut map) = pending_reader.lock() {
                     for (_, tx) in map.drain() {
-                        let _ = tx.send(Err("language server exited".into()));
+                        let _ = tx.send(Err(reason.clone()));
                     }
                 }
             })
@@ -246,6 +272,19 @@ impl Drop for LspClient {
     }
 }
 
+/// "language server exited", plus the last stderr lines when it printed any.
+fn exit_reason(tail: &Mutex<VecDeque<String>>) -> String {
+    let lines: Vec<String> = tail
+        .lock()
+        .map(|t| t.iter().filter(|l| !l.trim().is_empty()).cloned().collect())
+        .unwrap_or_default();
+    if lines.is_empty() {
+        "language server exited".into()
+    } else {
+        format!("language server exited: {}", lines.join(" | "))
+    }
+}
+
 fn preflight(command: &str) -> anyhow::Result<()> {
     let path = std::path::Path::new(command);
     if !path.is_file() {
@@ -332,4 +371,32 @@ fn dispatch_message(
         let _ = tx.send(Ok(result));
     }
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// A launcher that dies at start-up (bad JVM, missing jar…) explains itself
+    /// only on stderr; that text must reach the error the user sees.
+    #[test]
+    fn exit_error_carries_the_servers_stderr() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("server.sh");
+        std::fs::write(&script, "#!/bin/sh\necho 'Unsupported class file version' >&2\nexit 1\n")
+            .unwrap();
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let spec = ResolvedServerSpec {
+            command: script.to_string_lossy().into_owned(),
+            args: vec![],
+            language_id: "java".into(),
+            env: vec![],
+        };
+        let err = LspClient::start(&spec, InitializeParams::default())
+            .err()
+            .expect("server exits before initialize");
+        let text = format!("{err:#}");
+        assert!(text.contains("Unsupported class file version"), "{text}");
+    }
 }
