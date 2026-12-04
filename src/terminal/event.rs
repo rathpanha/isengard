@@ -25,7 +25,8 @@
 //! | `Event::ChildExit(_)` | `Exit` | Child process exited |
 //! | `Event::ResetTitle` | `Title("")` | Reset to empty title |
 //!
-//! Events like `MouseCursorDirty`, `PtyWrite`, and `CursorBlinkingChange` are
+//! `PtyWrite` (replies to terminal queries) goes straight to the PTY when the
+//! proxy has a writer. `MouseCursorDirty` and `CursorBlinkingChange` are
 //! ignored as they're handled internally or not needed for GPUI integration.
 //!
 //! # Example
@@ -44,6 +45,9 @@
 //! [`EventListener`]: alacritty_terminal::event::EventListener
 
 use alacritty_terminal::event::{Event, EventListener};
+use parking_lot::Mutex;
+use std::io::Write;
+use std::sync::Arc;
 use std::sync::mpsc::Sender;
 
 /// Events emitted by the terminal that the GPUI application cares about.
@@ -78,6 +82,8 @@ pub enum TerminalEvent {
 pub struct GpuiEventProxy {
     /// Channel sender for forwarding events to the GPUI application.
     tx: Sender<TerminalEvent>,
+    /// PTY input, to answer the terminal's own queries (see `PtyWrite`).
+    pty_writer: Option<Arc<Mutex<Box<dyn Write + Send>>>>,
 }
 
 impl GpuiEventProxy {
@@ -101,7 +107,18 @@ impl GpuiEventProxy {
     /// let proxy = GpuiEventProxy::new(tx);
     /// ```
     pub fn new(tx: Sender<TerminalEvent>) -> Self {
-        Self { tx }
+        Self {
+            tx,
+            pty_writer: None,
+        }
+    }
+
+    /// Route the terminal's replies to device queries (`PtyWrite`) to the PTY.
+    /// Without it Windows ConPTY, which asks for the cursor position at start-up
+    /// and waits for the answer, never shows the shell.
+    pub fn with_pty_writer(mut self, writer: Arc<Mutex<Box<dyn Write + Send>>>) -> Self {
+        self.pty_writer = Some(writer);
+        self
     }
 
     /// Sends a terminal event through the channel.
@@ -144,8 +161,14 @@ impl EventListener for GpuiEventProxy {
             }
             // Ignore events we don't care about
             Event::MouseCursorDirty => {}
-            Event::PtyWrite(ref _data) => {
-                // This is handled internally by alacritty
+            Event::PtyWrite(data) => {
+                // alacritty's own event loop would write this to the PTY; we
+                // have none, so a reply to e.g. `ESC[6n` has to go out here.
+                if let Some(writer) = &self.pty_writer {
+                    let mut writer = writer.lock();
+                    let _ = writer.write_all(data.as_bytes());
+                    let _ = writer.flush();
+                }
             }
             Event::ColorRequest(ref _index, ref _format) => {
                 // Color requests are not commonly used
@@ -298,5 +321,30 @@ mod tests {
 
         // Sending should not panic even though the channel is disconnected
         proxy.send_event(Event::Wakeup);
+    }
+
+    /// Shared sink standing in for the PTY's stdin.
+    struct Sink(Arc<Mutex<Vec<u8>>>);
+    impl Write for Sink {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// ConPTY asks for the cursor position at start-up and waits for the answer.
+    #[test]
+    fn cursor_position_query_is_answered_on_the_pty() {
+        let (tx, _rx) = channel();
+        let out = Arc::new(Mutex::new(Vec::new()));
+        let writer: Arc<Mutex<Box<dyn Write + Send>>> =
+            Arc::new(Mutex::new(Box::new(Sink(out.clone()))));
+        let proxy = GpuiEventProxy::new(tx).with_pty_writer(writer);
+        let mut state = crate::terminal::state::TerminalState::new(80, 24, proxy);
+        state.process_bytes(b"\x1b[6n");
+        assert_eq!(out.lock().as_slice(), b"\x1b[1;1R");
     }
 }

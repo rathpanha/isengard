@@ -510,11 +510,7 @@ impl TerminalView {
         // Clone event_tx for the reader task to send Exit event when PTY closes
         let exit_event_tx = event_tx.clone();
 
-        // Create event proxy for alacritty
-        let event_proxy = GpuiEventProxy::new(event_tx);
 
-        // Create terminal state
-        let state = TerminalState::new(config.cols, config.rows, event_proxy);
 
         // Create renderer with font settings and color palette
         let renderer = TerminalRenderer::new(
@@ -531,6 +527,12 @@ impl TerminalView {
         let stdin_writer = Arc::new(parking_lot::Mutex::new(
             Box::new(stdin_writer) as Box<dyn Write + Send>
         ));
+
+        // Create event proxy for alacritty (it answers terminal queries on stdin)
+        let event_proxy = GpuiEventProxy::new(event_tx).with_pty_writer(stdin_writer.clone());
+
+        // Create terminal state
+        let state = TerminalState::new(config.cols, config.rows, event_proxy);
 
         // Create async channel for bytes (push-based notification)
         // Using flume instead of smol::channel because flume is executor-agnostic

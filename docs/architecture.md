@@ -247,7 +247,7 @@ browser-downloaded zip gets SmartScreen's "Windows protected your PC"
 (More info > Run anyway); files fetched by PowerShell or written by the app's own
 updater carry no internet mark. So `scripts/install-windows.ps1`
 (`irm … | iex`, README) checks SHA256SUMS (+ minisign when installed), unpacks
-into `%LOCALAPPDATA%\Programs\Isengard` (no admin), adds a Start Menu shortcut
+into `%LOCALAPPDATA%\Programs\Isengard` (no admin; each existing file is renamed to `<name>.old` before the new one is copied, because a running process locks loaded DLLs), adds a Start Menu shortcut
 and the folder to the user `PATH`. It embeds the minisign public key — keep it
 equal to `update::PUBLIC_KEY`. In-app updates (`InstallKind::WinExe`,
 `classify_windows`: writable folder and not a `target\` build) extract

@@ -3,6 +3,8 @@
 Newest first. Append **one** bullet per change here only — never duplicate in
 status, architecture, or design. See [README.md](README.md).
 
+- **2026-12-04** — Windows: terminal stayed blank because `PtyWrite` events (replies to terminal queries such as the cursor-position request ConPTY sends at start-up) were dropped; `GpuiEventProxy::with_pty_writer` now writes them to the PTY. Verified with `cursor_position_query_is_answered_on_the_pty` (Linux); not run on Windows.
+- **2026-12-04** — `install-windows.ps1` renames existing files to `*.old` before copying (was `Copy-Item` over them: failed with "vcruntime140.dll is being used by another process" when a process held the DLL). Not run on Windows.
 - **2026-12-03** — Release prep v0.3.4: service environment variables; notes `docs/releases/v0.3.4.md`.
 - **2026-12-03** — Effective environment is shown inline under the service's variable table (live, no button); the popup is gone.
 - **2026-12-03** — Env variables: the preset is a placeholder template (`nacos_template`, no real values in source/tests); preview tags inherited / not-set needs; pre-launch warning for inherited-only names.

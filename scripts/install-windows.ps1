@@ -71,8 +71,21 @@ try {
     Get-ChildItem $Unpacked -Recurse -File | Unblock-File
 
     New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
-    Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $InstallDir 'isengard.exe.old')
-    Copy-Item (Join-Path $Unpacked '*') $InstallDir -Force
+    # Windows will not overwrite a file a running process has loaded (the exe,
+    # the CRT DLLs) but does allow renaming it, so move each existing file to
+    # `<name>.old` first. The app deletes the leftovers at its next launch.
+    Get-ChildItem $InstallDir -File -Filter '*.old' -ErrorAction SilentlyContinue |
+        Remove-Item -Force -ErrorAction SilentlyContinue
+    foreach ($file in Get-ChildItem $Unpacked -File) {
+        $dest = Join-Path $InstallDir $file.Name
+        if (Test-Path $dest) {
+            $old = "$dest.old"
+            Remove-Item -Force -ErrorAction SilentlyContinue $old
+            try { Move-Item -Force $dest $old }
+            catch { Fail "cannot replace $($file.Name) ($($_.Exception.Message)). Close Isengard (check Task Manager for isengard.exe, java.exe, bun.exe) and run the installer again." }
+        }
+        Copy-Item $file.FullName $dest -Force
+    }
 
     $Exe = Join-Path $InstallDir 'isengard.exe'
     $Shortcut = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Isengard.lnk'
