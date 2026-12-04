@@ -718,7 +718,8 @@ pub fn install_windows_exe(zip_path: &Path, exe: &Path) -> Result<()> {
 
 /// Remove the `.old` files an earlier update left behind (Windows only; the
 /// exe and DLLs were in use when they were renamed, so they could not be
-/// deleted then).
+/// deleted then). The old process may still be shutting down when the new one
+/// starts and still holds them, so leftovers are retried in the background.
 pub fn cleanup_old_exe() {
     if !cfg!(windows) {
         return;
@@ -729,15 +730,36 @@ pub fn cleanup_old_exe() {
     else {
         return;
     };
-    let Ok(entries) = fs::read_dir(&dir) else {
+    if remove_old_files(&dir) == 0 {
         return;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-        if name.ends_with(".exe.old") || name.ends_with(".dll.old") {
-            let _ = fs::remove_file(entry.path());
-        }
     }
+    std::thread::spawn(move || {
+        for _ in 0..30 {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            if remove_old_files(&dir) == 0 {
+                return;
+            }
+        }
+    });
+}
+
+/// Delete every `*.old` file directly in `dir`; returns how many are left
+/// (still locked).
+fn remove_old_files(dir: &Path) -> usize {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .filter(|entry| {
+            let is_old = entry
+                .file_name()
+                .to_string_lossy()
+                .to_ascii_lowercase()
+                .ends_with(".old");
+            is_old && entry.path().is_file() && fs::remove_file(entry.path()).is_err()
+        })
+        .count()
 }
 
 /// Name of the app inside the macOS release tarball.
@@ -1154,6 +1176,18 @@ mod tests {
         assert_eq!(fs::read(dir.path().join("LICENSE")).unwrap(), b"gpl");
         assert!(!dir.path().join("isengard.exe.update").exists());
         assert!(!zip.exists(), "zip removed after install");
+    }
+
+    #[test]
+    fn leftover_old_files_are_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["isengard.exe.old", "vcruntime140.dll.old", "LICENSE.old"] {
+            fs::write(dir.path().join(name), b"x").unwrap();
+        }
+        fs::write(dir.path().join("isengard.exe"), b"keep").unwrap();
+        assert_eq!(remove_old_files(dir.path()), 0);
+        assert!(dir.path().join("isengard.exe").exists());
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]

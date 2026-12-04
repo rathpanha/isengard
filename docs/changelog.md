@@ -3,6 +3,8 @@
 Newest first. Append **one** bullet per change here only — never duplicate in
 status, architecture, or design. See [README.md](README.md).
 
+- **2026-12-04** — Release prep v0.3.7: Include in Start all, Allow multiple instances in Run options, Windows `*.old` cleanup retry; notes `docs/releases/v0.3.7.md`.
+- **2026-12-04** — Windows update: leftover `*.old` files were not removed because the single cleanup pass at launch ran while the old process still held them (and skipped non-exe/dll files). `cleanup_old_exe` now removes every `*.old` and retries in the background for a minute. Test `leftover_old_files_are_removed`; the locked-file retry is not run on Windows.
 - **2026-12-04** — "Allow multiple instances" moved from the service row into the Run options dialog (gear), leaving "Include in Start all" as the row's only checkbox.
 - **2026-12-04** — Services menu: per-service "Include in Start all" checkbox (`java_skip_start_all`, persisted per folder / workspace); a scrolling list now has right padding so the scrollbar no longer covers the checkboxes. Test `start_all_skips_services_unticked_in_the_menu`.
 - **2026-12-04** — Release prep v0.3.6: Maven `clean` before tasks when jdtls left error-stub classes, bun `.exe` shims; notes `docs/releases/v0.3.6.md`.

@@ -1,6 +1,6 @@
 # Current status
 
-Shipping editor (v0.3.6): welcome, multi-root workspaces, file tree, tabs,
+Shipping editor (v0.3.7): welcome, multi-root workspaces, file tree, tabs,
 tree-sitter editor, LSP Install, Bun + `bun fmt`, terminal, search, Source
 Control, Claude + Cursor Agent panel (ACP), and in-app updates on Linux /
 macOS / Windows. Early phased plan (egui → Kit → Agent v1) is finished — do
@@ -606,7 +606,7 @@ What works today:
   swap in place, then offer Restart now (unsaved-changes prompt first;
   workspace reopens). On macOS an `Isengard.app` in a writable folder (e.g.
   `/Applications`) swaps the whole bundle (no password, no Gatekeeper prompt).
-  Windows portable install renames the running `.exe` and its loaded CRT DLLs aside (`*.old`) and replaces them.
+  Windows portable install renames the running `.exe` and its loaded CRT DLLs aside (`*.old`) and replaces them; the next launch deletes every `*.old` beside the exe, retrying in the background (every 2 s for a minute) while the old process still holds them.
   RPM/DEB installs download + verify, then **Install now** asks for the sudo
   password in a masked dialog, runs `sudo -S <manager> install -y <file>` with
   live output (wrong password re-asks) and restarts into the new binary; Copy
