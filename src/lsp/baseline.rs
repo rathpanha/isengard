@@ -237,7 +237,11 @@ fn jdtls_baseline_on_a_real_maven_project() {
         .flatten();
     let launch = JavaLaunch::from_jdks(&jdks, jdks.first(), xmx.as_deref())
         .expect("a JDK 21+ must be installed")
-        .with_lombok(lombok.clone());
+        .with_lombok(lombok.clone())
+        .with_maven(
+            std::env::var_os("ISENGARD_MAVEN_SETTINGS").map(PathBuf::from),
+            std::env::var_os("ISENGARD_MAVEN_REPO").map(PathBuf::from),
+        );
     let mut spec = registry::resolve(Language::Java, &LspSettings::default()).unwrap();
     launch.apply(&mut spec, &root, super::install::is_app_local("jdtls"));
     let mut init = initialize_params(std::slice::from_ref(&root), &spec.command).unwrap();

@@ -826,12 +826,14 @@ impl IsengardApp {
                                                     this.edit_global_env(window, cx)
                                                 });
                                             }),
-                                    )
+                                    ),
                             )
                             .child(env.clone())
-                            .child(div().text_color(cx.theme().muted_foreground).child(
-                                "Applied on the next start; overrides global variables.",
-                            )),
+                            .child(
+                                div().text_color(cx.theme().muted_foreground).child(
+                                    "Applied on the next start; overrides global variables.",
+                                ),
+                            ),
                     )
                     .footer(
                         DialogFooter::new()
@@ -967,11 +969,25 @@ impl IsengardApp {
     fn launch_task(
         &mut self,
         build: crate::java_tasks::Build,
-        task: crate::java_tasks::Task,
+        mut task: crate::java_tasks::Task,
         launch: Launch,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // jdtls writes classes it could not compile into `target/classes`;
+        // Maven would keep them. Rebuild from clean so the task does not crash.
+        if build.tool == crate::java_tasks::Tool::Maven
+            && !task.args.iter().any(|a| a == "clean")
+            && crate::java_tasks::has_error_stubs(&build.root)
+        {
+            task.args.insert(0, "clean".to_string());
+            notify_warning(
+                "Some classes in target/ were compiled with errors by the Java language \
+                 server; running `clean` first.",
+                window,
+                cx,
+            );
+        }
         self.ensure_jdks();
         let Some(jdk) = self.active_jdk().map(|j| j.home.clone()) else {
             return self.show_jdk_missing(window, cx);

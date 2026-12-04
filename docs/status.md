@@ -1,6 +1,6 @@
 # Current status
 
-Shipping editor (v0.3.5): welcome, multi-root workspaces, file tree, tabs,
+Shipping editor (v0.3.6): welcome, multi-root workspaces, file tree, tabs,
 tree-sitter editor, LSP Install, Bun + `bun fmt`, terminal, search, Source
 Control, Claude + Cursor Agent panel (ACP), and in-app updates on Linux /
 macOS / Windows. Early phased plan (egui → Kit → Agent v1) is finished — do
@@ -622,6 +622,10 @@ What works today:
 
 ## Known issues / TODO
 
+- Java: jdtls still writes error-stub classes into `target/classes` when a build
+  has unresolved types (no jdtls option stops it). Running a Maven task from
+  the app auto-prepends `clean` when it finds stubs in the build folder; stubs
+  in sibling modules already installed in the local repo need a clean install.
 - Agent process switch in the panel — still deferred (one agent today; change
   via `config.json`). See Roadmap.
 - Bun: only the Claude adapter is verified on Bun; npm-packaged language

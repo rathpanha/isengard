@@ -3,6 +3,8 @@
 Newest first. Append **one** bullet per change here only — never duplicate in
 status, architecture, or design. See [README.md](README.md).
 
+- **2026-12-04** — Release prep v0.3.6: Maven `clean` before tasks when jdtls left error-stub classes, bun `.exe` shims; notes `docs/releases/v0.3.6.md`.
+- **2026-12-04** — Java: jdtls writes classes it could not compile (`throw new Error("Unresolved compilation problems")`) into `target/classes`; Maven called them up to date, so services died on start and `mvn install` packaged them. Maven tasks now scan the build for such classes (`java_tasks::has_error_stubs`) and run `clean` first, with a toast. Baseline test accepts `ISENGARD_MAVEN_SETTINGS` / `ISENGARD_MAVEN_REPO`.
 - **2026-12-04** — Windows: Claude Agent install failed with "`claude-agent-acp` is missing under node_modules/.bin" because only `.cmd` was looked for and bun writes `.exe` shims; `claude_bin_in` and the npm LSP installer accept `.exe` / `.cmd` / bare, and the error lists what is in `.bin`. Not run on Windows.
 - **2026-12-04** — Release prep v0.3.5: Windows terminal, installer and Claude Agent install fixes, language server stderr in errors; notes `docs/releases/v0.3.5.md`.
 - **2026-12-04** — Language servers: stderr is piped to the log and its last lines are appended to the "language server exited" error (was `Stdio::null()`, so a jdtls that failed to start was silent). JDK paths no longer carry Windows' `\\?\` prefix (`jdk::real_path`). Tests `exit_error_carries_the_servers_stderr`, `verbatim_prefix_is_stripped`; real Windows jdtls failure still undiagnosed.

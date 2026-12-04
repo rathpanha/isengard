@@ -135,6 +135,35 @@ impl MavenOptions {
     }
 }
 
+/// Text the Eclipse compiler (jdtls) puts into a class it compiled with errors:
+/// the methods throw `Error("Unresolved compilation problem…")`.
+const ECJ_STUB_MARKER: &[u8] = b"Unresolved compilation problem";
+
+/// Does a `target/classes` folder under `root` hold a class jdtls compiled with
+/// errors? Maven calls such classes "up to date", so a later `mvn install`
+/// would package them and the service would die on start.
+pub fn has_error_stubs(root: &Path) -> bool {
+    let walk = ignore::WalkBuilder::new(root)
+        .standard_filters(false)
+        .filter_entry(|e| {
+            !matches!(
+                e.file_name().to_str(),
+                Some(".git" | "node_modules" | "src" | ".idea")
+            )
+        })
+        .build();
+    walk.flatten().any(|entry| {
+        let path = entry.path();
+        path.extension().is_some_and(|e| e == "class")
+            && path.components().any(|c| c.as_os_str() == "classes")
+            && std::fs::read(path).is_ok_and(|bytes| {
+                bytes
+                    .windows(ECJ_STUB_MARKER.len())
+                    .any(|w| w == ECJ_STUB_MARKER)
+            })
+    })
+}
+
 fn wrapper_name(tool: Tool) -> &'static str {
     match (tool, cfg!(windows)) {
         (Tool::Maven, false) => "mvnw",
@@ -643,6 +672,21 @@ mod tests {
             std::fs::write(dir.path().join(name), text).unwrap();
         }
         dir
+    }
+
+    #[test]
+    fn error_stubs_are_found_only_in_compiled_classes() {
+        let dir = tempfile::tempdir().unwrap();
+        let classes = dir.path().join("m/target/classes/p");
+        std::fs::create_dir_all(&classes).unwrap();
+        std::fs::write(classes.join("Ok.class"), b"\xca\xfe\xba\xbe fine").unwrap();
+        assert!(!has_error_stubs(dir.path()));
+        std::fs::write(
+            classes.join("Bad.class"),
+            b"\xca\xfe nUnresolved compilation problems:",
+        )
+        .unwrap();
+        assert!(has_error_stubs(dir.path()));
     }
 
     fn labels(build: &Build) -> Vec<&str> {
