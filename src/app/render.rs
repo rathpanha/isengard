@@ -471,7 +471,16 @@ impl IsengardApp {
             }
         } else {
             let state = active.editor_state().expect("text tab");
-            Editor::new(state)
+            let bulb = self.code_action_bulb(state, &active.path, cx);
+            let menu_state = state.clone();
+            let fix_line = self.quick_fixes.line();
+            let fixes: Vec<lsp_types::CodeAction> = self
+                .quick_fixes
+                .items
+                .iter()
+                .map(|f| f.action.clone())
+                .collect();
+            let editor = Editor::new(state)
                 // A library source jdtls handed us is for reading (the Editor
                 // re-applies this flag on every paint, so setting it on the
                 // state alone would not stick).
@@ -481,10 +490,22 @@ impl IsengardApp {
                 .h_full()
                 .font_family(cx.theme().mono_font_family.clone())
                 .text_size(cx.theme().mono_font_size)
-                .context_menu(|menu, _, _| {
+                .context_menu(move |menu, _, cx| {
+                    // Fetched ahead for the cursor line (right-click is synchronous).
+                    let here = menu_state.read(cx).cursor_position().line;
+                    let menu = if fix_line == Some(here) && !fixes.is_empty() {
+                        quick_fix::append_quick_fixes(menu.separator(), &fixes)
+                    } else {
+                        menu
+                    };
                     menu.separator()
                         .menu("Add Selection to Agent", Box::new(AddSelectionToAgent))
-                })
+                });
+            div()
+                .size_full()
+                .relative()
+                .child(editor)
+                .children(bulb)
                 .into_any_element()
         };
 
@@ -495,6 +516,47 @@ impl IsengardApp {
             .children(preview_toolbar)
             .child(div().flex_1().min_h_0().child(content))
             .into_any_element()
+    }
+
+    /// Lightbulb over the line number of the cursor line when the language server
+    /// reports a problem there; click (or Alt+Enter) opens the quick-fix popup.
+    fn code_action_bulb(
+        &self,
+        state: &Entity<EditorState>,
+        path: &Path,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let editor = state.read(cx);
+        let (cursor, line_height) = editor.cursor_layout()?;
+        if !crate::lsp::has_diagnostic_on_line(path, editor.cursor_position().line) {
+            return None;
+        }
+        let top = cursor.origin.y + editor.scroll_offset().y - editor.input_bounds().origin.y;
+        let size = px(16.);
+        let state = state.clone();
+        Some(
+            div()
+                .absolute()
+                .left(px(2.))
+                .top(top + (line_height - size) / 2.)
+                .child(
+                    Button::new("code-action-bulb")
+                        .ghost()
+                        .cursor_pointer()
+                        .xsmall()
+                        .icon(
+                            Icon::new(LucideIcon::Lightbulb)
+                                .size_3p5()
+                                .text_color(cx.theme().danger),
+                        )
+                        .tooltip("Quick fixes (Alt+Enter)")
+                        .on_click(move |_, window, cx| {
+                            state.update(cx, |state, cx| state.focus(window, cx));
+                            window.dispatch_action(Box::new(ShowQuickFixes), cx);
+                        }),
+                )
+                .into_any_element(),
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1194,7 +1256,8 @@ impl IsengardApp {
 }
 
 impl Render for IsengardApp {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_quick_fixes(window, cx);
         let main = if self.show_welcome() {
             welcome::render(self, cx).into_any_element()
         } else if self.file_tree.is_open() && self.sidebar_visible {
@@ -1323,6 +1386,8 @@ impl Render for IsengardApp {
             .on_action(cx.listener(Self::on_toggle_agent_panel))
             .on_action(cx.listener(Self::on_new_agent_chat))
             .on_action(cx.listener(Self::on_add_selection_to_agent))
+            .on_action(cx.listener(Self::on_show_quick_fixes))
+            .on_action(cx.listener(Self::on_run_quick_fix))
             .on_action(cx.listener(Self::on_about))
             .on_action(cx.listener(Self::on_check_for_updates))
             .on_action(cx.listener(Self::on_quit))

@@ -1286,6 +1286,61 @@ fn agent_attach_path_adds_chip_and_picker_button_exists(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
+fn lightbulb_shows_on_the_cursor_line_of_a_reported_problem(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    let path = h.file(
+        "Sub.java",
+        "package a;\n\npublic class Sub extends Base {\n}\n",
+    );
+    h.open_folder(h.dir.path(), cx);
+    h.open(&path, cx);
+    // Paint once so the editor has a layout, then park the cursor on line 3.
+    assert!(!h.has("code-action-bulb", cx), "no problem reported yet");
+    h.with_app(cx, |app, window, cx| {
+        let state = app
+            .tabs
+            .active()
+            .and_then(|t| t.editor_state())
+            .unwrap()
+            .clone();
+        let offset = "package a;\n\npublic class Sub".len();
+        state.update(cx, |editor, cx| {
+            editor.set_selected_range(offset..offset, cx)
+        });
+        window.refresh();
+    });
+    assert!(!h.has("code-action-bulb", cx), "no problem reported yet");
+
+    let uri = crate::lsp::uri::path_to_uri(&path).unwrap();
+    let range = |line| {
+        lsp_types::Range::new(
+            lsp_types::Position::new(line, 0),
+            lsp_types::Position::new(line, 5),
+        )
+    };
+    crate::lsp::remember_diagnostics(
+        &uri,
+        &[lsp_types::Diagnostic {
+            range: range(2),
+            ..Default::default()
+        }],
+    );
+    h.with_app(cx, |_, _, cx| cx.notify()); // what a diagnostics event does
+    h.has("code-action-bulb", cx); // repaint so the layout is current
+    assert!(h.has("code-action-bulb", cx), "bulb on the problem line");
+
+    crate::lsp::remember_diagnostics(
+        &uri,
+        &[lsp_types::Diagnostic {
+            range: range(0),
+            ..Default::default()
+        }],
+    );
+    h.with_app(cx, |_, _, cx| cx.notify());
+    assert!(!h.has("code-action-bulb", cx), "problem is on another line");
+}
+
+#[gpui_kit::test]
 fn agent_ctrl_l_attaches_editor_selection(cx: &mut TestAppContext) {
     let agent = FakeAgent::new();
     crate::acp::testing::install(&agent);

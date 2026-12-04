@@ -36,6 +36,8 @@ pub(super) struct Report {
     pub(super) ready: bool,
     /// uri → (severity, line, message)
     pub(super) diagnostics: HashMap<String, Vec<(u64, u64, String)>>,
+    /// uri → diagnostics exactly as the server sent them (quick fixes need `code` / `data`).
+    pub(super) raw_diagnostics: HashMap<String, Vec<Value>>,
     pub(super) progress_titles: BTreeSet<String>,
     pub(super) methods: BTreeSet<String>,
     /// The status bar's view of `language/status`, fed with the real reports.
@@ -171,6 +173,13 @@ pub(super) fn handle(client: &LspClient, report: &Mutex<Report>, folders: &Value
                                 .collect()
                         })
                         .unwrap_or_default();
+                    r.raw_diagnostics.insert(
+                        uri.clone(),
+                        params["diagnostics"]
+                            .as_array()
+                            .cloned()
+                            .unwrap_or_default(),
+                    );
                     r.diagnostics.insert(uri, list);
                 }
                 "language/actionableNotification" => {

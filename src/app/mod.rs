@@ -33,6 +33,7 @@ mod java;
 mod java_menu;
 mod java_project;
 mod lsp;
+mod quick_fix;
 mod render;
 mod search;
 mod session;
@@ -137,8 +138,9 @@ pub use actions::{
     CutSelectedTreeItem, DecreaseFontSize, DeleteSelectedTreeItem, FindInFiles, FormatDocument,
     IncreaseFontSize, NewAgentChat, NewFile, NewTerminal, NewWorkspace, NextTab, OpenFile,
     OpenFolder, OpenWorkspace, PasteIntoTreeSelection, PrevTab, Quit, RenameSelectedTreeItem,
-    RenameSymbol, ResetFontSize, Save, SaveAll, SaveAs, SaveWorkspaceAs, ShowFileTree, ShowGit,
-    TerminalTabsChanged, ToggleAgentPanel, TogglePreview, ToggleSidebar, ToggleTerminal,
+    RenameSymbol, ResetFontSize, RunQuickFix, Save, SaveAll, SaveAs, SaveWorkspaceAs, ShowFileTree,
+    ShowGit, ShowQuickFixes, TerminalTabsChanged, ToggleAgentPanel, TogglePreview, ToggleSidebar,
+    ToggleTerminal,
 };
 
 #[derive(Clone, Copy)]
@@ -244,6 +246,8 @@ pub struct IsengardApp {
     selection_match_last_range: HashMap<EntityId, std::ops::Range<usize>>,
     /// Last cursor shown in the status bar (skip app re-render on scroll/blink).
     status_bar_cursor: Option<(u32, u32)>,
+    /// Language-server quick fixes for the cursor line (right-click menu + `Alt+Enter`).
+    quick_fixes: quick_fix::QuickFixes,
     /// Controlled LSP catalog popover — install/remove must close it or focus
     /// dies on the ephemeral trigger and File > Close Folder stops working.
     lsp_catalog_open: bool,
@@ -524,6 +528,7 @@ impl IsengardApp {
             selection_match_gen: 0,
             selection_match_last_range: HashMap::new(),
             status_bar_cursor: None,
+            quick_fixes: Default::default(),
             jdks: Vec::new(),
             jdks_scanned: false,
             java_project: false,

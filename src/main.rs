@@ -100,6 +100,8 @@ gpui_kit::assets::icon_assets!(
         Lock,          // Env variables: secret row
         LockOpen,      // Env variables: not a secret
         TriangleAlert, // Services menu: restart required
+        Lightbulb,     // Editor: quick-fix bulb + code-action popup (quick fix)
+        Code,          // Code-action popup: source actions
     ]
 );
 
@@ -221,4 +223,21 @@ fn main() {
             log::info!("window opened");
             cx.activate(true);
         });
+}
+
+#[cfg(test)]
+mod asset_tests {
+    use super::AppAssets;
+    use gpui_kit::AssetSource as _;
+
+    #[test]
+    fn code_action_popup_icons_are_embedded() {
+        for name in ["lightbulb", "wrench", "code", "sparkles"] {
+            let path = format!("icons/{name}.svg");
+            assert!(
+                AppAssets.load(&path).unwrap().is_some(),
+                "{path} missing from AppAssets (add it to icon_assets! in main.rs)"
+            );
+        }
+    }
 }

@@ -39,6 +39,8 @@ actions!(
         /// Add the editor selection (or current file) to the Agent prompt
         /// (`⌘L` / `Ctrl+L`).
         AddSelectionToAgent,
+        /// Quick fixes / refactors menu at the cursor (`Alt+Enter`, lightbulb).
+        ShowQuickFixes,
         /// Format the active document via LSP (`⇧⌥F` / `Ctrl+Shift+I`).
         FormatDocument,
         /// Rename the symbol under the cursor (F2 while editor Input focused).
@@ -59,6 +61,11 @@ actions!(
         Quit,
     ]
 );
+
+/// Runs entry `0` of the cached quick-fix list (see `quick_fix.rs`).
+#[derive(Action, Clone, PartialEq, Deserialize)]
+#[action(namespace = isengard, no_json)]
+pub struct RunQuickFix(pub usize);
 
 /// Closes the tab for this path (tab context menu; may not be the active tab).
 #[derive(Action, Clone, PartialEq, Deserialize)]
@@ -106,6 +113,8 @@ pub(super) fn with_active_app(
 /// Registers global key bindings. `secondary` is Cmd on macOS and Ctrl elsewhere.
 pub fn init(cx: &mut App) {
     cx.bind_keys([
+        // Quick fixes / refactors menu (Kit's own popup stays on Ctrl+. / ⌘.).
+        KeyBinding::new("alt-enter", ShowQuickFixes, Some("Input")),
         // Agent composer steals ⌘N / Ctrl+N for New Chat (see `Agent` key context).
         KeyBinding::new("secondary-n", NewFile, Some("!Agent")),
         KeyBinding::new("secondary-n", NewAgentChat, Some("Agent")),
@@ -248,6 +257,17 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &NewAgentChat, cx| {
         with_active_app(cx, |app, window, cx| {
             app.on_new_agent_chat(&NewAgentChat, window, cx);
+        });
+    });
+    cx.on_action(|_: &ShowQuickFixes, cx| {
+        with_active_app(cx, |app, window, cx| {
+            app.on_show_quick_fixes(&ShowQuickFixes, window, cx);
+        });
+    });
+    cx.on_action(|action: &RunQuickFix, cx| {
+        let action = action.clone();
+        with_active_app(cx, |app, window, cx| {
+            app.on_run_quick_fix(&action, window, cx);
         });
     });
     cx.on_action(|_: &AddSelectionToAgent, cx| {

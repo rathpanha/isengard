@@ -1,10 +1,11 @@
 //! Kit completion / hover / definition / code-action providers over an [`LspClient`].
 
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use anyhow::{Context as _, Result, bail};
 use gpui_kit::component::input::{
@@ -19,18 +20,86 @@ use lsp_types::request::{
 };
 use lsp_types::{
     CodeAction, CodeActionContext, CodeActionOrCommand, CodeActionParams, CodeActionResponse,
-    Command, CompletionContext, CompletionItem, CompletionParams, CompletionResponse,
-    CompletionTextEdit, CompletionTriggerKind, DidChangeTextDocumentParams, ExecuteCommandParams,
-    GotoDefinitionParams, GotoDefinitionResponse, HoverParams, Location, LocationLink,
-    PartialResultParams, Position as LspPosition, Range as LspRange,
-    TextDocumentContentChangeEvent, TextDocumentIdentifier, TextDocumentPositionParams, TextEdit,
-    WorkDoneProgressParams, WorkspaceEdit,
+    CodeActionTriggerKind, Command, CompletionContext, CompletionItem, CompletionParams,
+    CompletionResponse, CompletionTextEdit, CompletionTriggerKind, Diagnostic,
+    DidChangeTextDocumentParams, ExecuteCommandParams, GotoDefinitionParams,
+    GotoDefinitionResponse, HoverParams, Location, LocationLink, PartialResultParams,
+    Position as LspPosition, Range as LspRange, TextDocumentContentChangeEvent,
+    TextDocumentIdentifier, TextDocumentPositionParams, TextEdit, WorkDoneProgressParams,
+    WorkspaceEdit,
 };
 
 use super::client::LspClient;
 use super::host::WorkspaceEditHandler;
 use super::library::{library_source_path, write_library_source};
 use super::uri::path_to_uri;
+
+/// Last `publishDiagnostics` per document URI, as the server sent them. Kit's own
+/// diagnostic type is lossy (numeric codes become strings), and jdtls matches
+/// its quick fixes on the original `code` / `data`, so keep the raw ones.
+static DIAGNOSTICS: LazyLock<Mutex<HashMap<String, Vec<Diagnostic>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+pub fn remember_diagnostics(uri: &lsp_types::Uri, diagnostics: &[Diagnostic]) {
+    if let Ok(mut all) = DIAGNOSTICS.lock() {
+        all.insert(uri.to_string(), diagnostics.to_vec());
+    }
+}
+
+/// Diagnostics the server reported for `uri` that touch `range`.
+fn diagnostics_at(uri: &lsp_types::Uri, range: LspRange) -> Vec<Diagnostic> {
+    let all = DIAGNOSTICS.lock().ok();
+    all.and_then(|all| {
+        all.get(&uri.to_string()).map(|list| {
+            list.iter()
+                .filter(|d| d.range.start <= range.end && range.start <= d.range.end)
+                .cloned()
+                .collect()
+        })
+    })
+    .unwrap_or_default()
+}
+
+/// Changes whenever the problems reported for `path` do (cache key for the fixes).
+pub fn diagnostics_stamp(path: &std::path::Path) -> u64 {
+    use std::hash::{Hash as _, Hasher as _};
+    let Ok(uri) = path_to_uri(path) else {
+        return 0;
+    };
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    if let Ok(all) = DIAGNOSTICS.lock()
+        && let Some(list) = all.get(&uri.to_string())
+    {
+        for d in list {
+            (d.range.start.line, d.range.start.character, &d.message).hash(&mut hasher);
+        }
+    }
+    hasher.finish()
+}
+
+/// Does the server report a problem on this 0-based line of `path`? Drives the
+/// lightbulb next to the cursor.
+pub fn has_diagnostic_on_line(path: &std::path::Path, line: u32) -> bool {
+    let Ok(uri) = path_to_uri(path) else {
+        return false;
+    };
+    DIAGNOSTICS.lock().is_ok_and(|all| {
+        all.get(&uri.to_string()).is_some_and(|list| {
+            list.iter()
+                .any(|d| d.range.start.line <= line && line <= d.range.end.line)
+        })
+    })
+}
+
+/// Menu order: quick fixes, refactors, source actions, anything else.
+fn action_rank(action: &CodeAction) -> u8 {
+    match action.kind.as_ref().map(|k| k.as_str()) {
+        Some(k) if k.starts_with("quickfix") => 0,
+        Some(k) if k.starts_with("refactor") => 1,
+        Some(k) if k.starts_with("source") => 2,
+        _ => 3,
+    }
+}
 
 /// Forwards editor LSP hooks to one running language server for a single document URI.
 pub struct DocBridge {
@@ -43,6 +112,10 @@ pub struct DocBridge {
     pub completion_gen: Arc<AtomicU64>,
     /// App-side WorkspaceEdit apply (code actions).
     pub apply_workspace_edit: Option<WorkspaceEditHandler>,
+    /// Params of the last code-action request. jdtls hands out actions as `data`
+    /// handles into that request; when resolving one comes back empty (it has
+    /// moved on), the request is repeated and the action resolved at once.
+    pub last_code_action_request: Arc<Mutex<Option<CodeActionParams>>>,
 }
 
 impl CompletionProvider for DocBridge {
@@ -511,12 +584,15 @@ impl CodeActionProvider for DocBridge {
         let editor = state.read(cx);
         let rope = Rope::from(editor.value().as_str());
         let doc = rope.to_string();
+        let doc_for_edit = doc.clone();
         let start = rope.offset_to_position(range.start.min(rope.len()));
         let end = rope.offset_to_position(range.end.min(rope.len()));
         let lsp_range = LspRange {
             start,
             end: if end < start { start } else { end },
         };
+        let diagnostics = diagnostics_at(&uri, lsp_range);
+        let last_request = self.last_code_action_request.clone();
         cx.background_spawn(async move {
             let version = version.fetch_add(1, Ordering::SeqCst) + 1;
             client.notify(
@@ -533,19 +609,27 @@ impl CodeActionProvider for DocBridge {
                     }],
                 },
             )?;
-            let response: Option<CodeActionResponse> =
-                client.request::<CodeActionRequest>(CodeActionParams {
-                    text_document: TextDocumentIdentifier { uri },
-                    range: lsp_range,
-                    context: CodeActionContext::default(),
-                    work_done_progress_params: Default::default(),
-                    partial_result_params: Default::default(),
-                })?;
-            let Some(response) = response else {
-                return Ok(Vec::new());
+            let params = CodeActionParams {
+                text_document: TextDocumentIdentifier { uri },
+                range: lsp_range,
+                context: CodeActionContext {
+                    diagnostics,
+                    only: None,
+                    trigger_kind: Some(CodeActionTriggerKind::INVOKED),
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
             };
+            if let Ok(mut last) = last_request.lock() {
+                *last = Some(params.clone());
+            }
+            let problems = params.context.diagnostics.clone();
+            let document = doc_for_edit;
+            let doc_uri = params.text_document.uri.clone();
+            let response: Option<CodeActionResponse> =
+                client.request::<CodeActionRequest>(params)?;
             let mut actions = Vec::new();
-            for item in response {
+            for item in response.unwrap_or_default() {
                 match item {
                     CodeActionOrCommand::CodeAction(action) => actions.push(action),
                     CodeActionOrCommand::Command(cmd) => {
@@ -553,6 +637,21 @@ impl CodeActionProvider for DocBridge {
                     }
                 }
             }
+            // Stable: keeps the server's order inside a group.
+            actions.sort_by_key(action_rank);
+            for problem in &problems {
+                if let Some(action) = add_super_no_args_ctor(&client, &doc_uri, &document, problem)
+                {
+                    let at = actions
+                        .iter()
+                        .rposition(|a| action_rank(a) == 0)
+                        .map_or(0, |i| i + 1);
+                    actions.insert(at, action);
+                }
+            }
+            // The same action twice (jdtls lists `Generate toString()` per scope).
+            let mut seen = std::collections::HashSet::new();
+            actions.retain(|a| seen.insert(a.title.clone()));
             Ok(actions)
         })
     }
@@ -567,15 +666,37 @@ impl CodeActionProvider for DocBridge {
     ) -> Task<Result<()>> {
         let client = self.client.clone();
         let apply = self.apply_workspace_edit.clone();
+        let last_request = self.last_code_action_request.clone();
         let window_handle = window.window_handle();
         cx.spawn(async move |cx| {
             let edit = cx
                 .background_spawn(async move {
                     let mut action = action;
                     if action.edit.is_none() && action.data.is_some() {
+                        let title = action.title.clone();
                         action = client
                             .request::<CodeActionResolveRequest>(action)
                             .context("resolve code action")?;
+                        if action.edit.is_none() && action.command.is_none() {
+                            // Stale handle: ask again and resolve the fresh one.
+                            let params = last_request.lock().ok().and_then(|l| l.clone());
+                            if let Some(params) = params
+                                && let Some(response) =
+                                    client.request::<CodeActionRequest>(params)?
+                                && let Some(CodeActionOrCommand::CodeAction(fresh)) =
+                                    response.into_iter().find(|a| {
+                                        matches!(a, CodeActionOrCommand::CodeAction(c) if c.title == title)
+                                    })
+                            {
+                                action = client
+                                    .request::<CodeActionResolveRequest>(fresh)
+                                    .context("resolve code action")?;
+                            }
+                        }
+                        if action.edit.is_none() && action.command.is_none() {
+                            log::warn!("code action `{title}` resolved to nothing: {action:?}");
+                            bail!("the language server returned no edit for \"{title}\"");
+                        }
                     }
                     if let Some(edit) = action.edit.take() {
                         return Ok::<Option<WorkspaceEdit>, anyhow::Error>(Some(edit));
@@ -604,6 +725,60 @@ impl CodeActionProvider for DocBridge {
             Ok(())
         })
     }
+}
+
+/// IntelliJ's "Add public no-args constructor to <Super>" for jdtls' "Implicit
+/// super constructor X() is undefined" problem: find X's source through
+/// go-to-definition on the `extends` name and insert the constructor there.
+fn add_super_no_args_ctor(
+    client: &LspClient,
+    uri: &lsp_types::Uri,
+    document: &str,
+    problem: &Diagnostic,
+) -> Option<CodeAction> {
+    let name = super::super_ctor::missing_super_ctor(&problem.message)?;
+    let line_ix = problem.range.start.line;
+    let line = document.lines().nth(line_ix as usize)?;
+    let (_, col) = super::super_ctor::extends_target(line, name)?;
+    let definition = client
+        .request::<GotoDefinition>(GotoDefinitionParams {
+            text_document_position_params: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier { uri: uri.clone() },
+                position: LspPosition::new(line_ix, col),
+            },
+            work_done_progress_params: WorkDoneProgressParams::default(),
+            partial_result_params: PartialResultParams::default(),
+        })
+        .ok()??;
+    let target = goto_definition_to_links(definition).into_iter().next()?;
+    // Library classes (`jdt://`, jars) can't be edited.
+    let path = super::uri::uri_to_path(&target.target_uri)?;
+    let text = std::fs::read_to_string(&path).ok()?;
+    let unit = match crate::editor::indent::detect_indent(&text) {
+        Some(t) if t.hard_tabs => "\t".to_string(),
+        Some(t) => " ".repeat(t.tab_size),
+        None => "    ".to_string(),
+    };
+    let (position, new_text) = super::super_ctor::no_args_edit(&text, name, &unit)?;
+    Some(CodeAction {
+        title: format!("Add public no-args constructor to {name}"),
+        kind: Some(lsp_types::CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![problem.clone()]),
+        edit: Some(WorkspaceEdit {
+            changes: Some(
+                [(
+                    target.target_uri,
+                    vec![TextEdit {
+                        range: LspRange::new(position, position),
+                        new_text,
+                    }],
+                )]
+                .into(),
+            ),
+            ..Default::default()
+        }),
+        ..Default::default()
+    })
 }
 
 fn code_action_from_command(cmd: Command) -> CodeAction {
@@ -979,5 +1154,56 @@ mod tests {
         };
         assert_eq!(edit.range.start, replace.start);
         assert_eq!(edit.new_text, "map");
+    }
+}
+
+#[cfg(test)]
+mod code_action_tests {
+    use super::{action_rank, diagnostics_at, has_diagnostic_on_line, remember_diagnostics};
+    use lsp_types::{CodeAction, Diagnostic, Position as LspPosition, Range as LspRange};
+
+    fn action(kind: Option<&str>) -> CodeAction {
+        CodeAction {
+            kind: kind.map(|k| lsp_types::CodeActionKind::from(k.to_string())),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn quick_fixes_sort_before_refactors_source_and_our_entry() {
+        let mut list = [
+            action(Some("source.organizeImports")),
+            action(None),
+            action(Some("refactor.extract.method")),
+            action(Some("quickfix")),
+        ];
+        list.sort_by_key(action_rank);
+        let ranks: Vec<u8> = list.iter().map(action_rank).collect();
+        assert_eq!(ranks, [0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn only_diagnostics_touching_the_cursor_are_sent() {
+        let uri: lsp_types::Uri = "file:///tmp/a/Sub.java".parse().unwrap();
+        let at = |l, c| LspPosition::new(l, c);
+        let diag = |range| Diagnostic {
+            range,
+            message: "x".into(),
+            ..Default::default()
+        };
+        remember_diagnostics(
+            &uri,
+            &[
+                diag(LspRange::new(at(2, 4), at(2, 9))),
+                diag(LspRange::new(at(7, 0), at(7, 3))),
+            ],
+        );
+        let hit = diagnostics_at(&uri, LspRange::new(at(2, 9), at(2, 9)));
+        assert_eq!(hit.len(), 1);
+        assert!(diagnostics_at(&uri, LspRange::new(at(4, 0), at(4, 0))).is_empty());
+        assert!(
+            has_diagnostic_on_line(std::path::Path::new("/tmp/a/Sub.java"), 7)
+                && !has_diagnostic_on_line(std::path::Path::new("/tmp/a/Sub.java"), 3)
+        );
     }
 }

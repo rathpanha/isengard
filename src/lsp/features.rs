@@ -716,6 +716,200 @@ fn jdtls_features_on_a_real_maven_project() {
         }),
     );
 
+    // quick fix: a subclass without the super constructor must offer one, but
+    // only when the request carries the diagnostic (what the editor now sends)
+    let package = Regex::new(r"(?m)^package\s+[\w.]+;")
+        .unwrap()
+        .find(&edit_text)
+        .map_or(String::new(), |m| format!("{}\n\n", m.as_str()));
+    let dir = edit_file.parent().unwrap();
+    let base_text = format!("{package}public class QfBase {{\n    public QfBase(int a) {{}}\n}}\n");
+    std::fs::write(dir.join("QfBase.java"), &base_text).unwrap();
+    s.open(&dir.join("QfBase.java"), &base_text);
+    let sub_path = dir.join("QfSub.java");
+    let sub_text = format!("{package}public class QfSub extends QfBase {{\n}}\n");
+    std::fs::write(&sub_path, &sub_text).unwrap();
+    s.open(&sub_path, &sub_text);
+    s.diagnostics_where(&sub_path, Duration::from_secs(30), |d| !d.is_empty());
+    let diagnostics = s
+        .report
+        .lock()
+        .unwrap()
+        .raw_diagnostics
+        .get(&s.uri(&sub_path))
+        .cloned()
+        .unwrap_or_default();
+    let line = sub_text
+        .lines()
+        .position(|l| l.contains("class QfSub"))
+        .unwrap();
+    // What the editor sends: the whole problem line, wherever the cursor is.
+    let line_len = sub_text.lines().nth(line).unwrap().len();
+    let range = json!({ "start": { "line": line, "character": 0 },
+                        "end": { "line": line, "character": line_len } });
+    let titles = |with: &[Value]| -> Result<Vec<String>, String> {
+        let v = s.request(
+            "textDocument/codeAction",
+            json!({ "textDocument": { "uri": s.uri(&sub_path) }, "range": range,
+                    "context": { "diagnostics": with } }),
+        )?;
+        Ok(v.as_array()
+            .map(|a| {
+                a.iter()
+                    .map(|x| x["title"].as_str().unwrap_or("").to_string())
+                    .collect()
+            })
+            .unwrap_or_default())
+    };
+    // jdtls hands out actions as handles into one request; any didChange (hover and
+    // completion send one) voids them, so resolving needs a fresh request first.
+    let params = json!({ "textDocument": { "uri": s.uri(&sub_path) }, "range": range,
+                         "context": { "diagnostics": diagnostics } });
+    let t = Instant::now();
+    let old = s
+        .request("textDocument/codeAction", params.clone())
+        .unwrap();
+    let ctor = |v: &Value| {
+        v.as_array()
+            .and_then(|a| {
+                a.iter().find(|x| {
+                    x["title"]
+                        .as_str()
+                        .is_some_and(|t| t.contains("constructor"))
+                })
+            })
+            .cloned()
+    };
+    s.change(&sub_path, &sub_text);
+    std::thread::sleep(Duration::from_millis(1500));
+    let stale = s
+        .request("codeAction/resolve", ctor(&old).unwrap())
+        .map(|r| r.get("edit").is_some());
+    let fresh = s
+        .request("textDocument/codeAction", params)
+        .and_then(|v| s.request("codeAction/resolve", ctor(&v).unwrap()))
+        .map(|r| r.get("edit").is_some());
+    results.check(
+        "stale code action handle",
+        t,
+        match (stale, fresh) {
+            (Ok(stale), Ok(true)) => Ok(format!(
+                "stale handle resolves: {stale}; a fresh request does"
+            )),
+            other => Err(format!("{other:?}")),
+        },
+    );
+    let without = titles(&[]).unwrap_or_default();
+    eprintln!("without diagnostics: {without:?}");
+    results.check(
+        "quick fix (needs the diagnostic)",
+        t,
+        titles(&diagnostics).and_then(|with| {
+            eprintln!("with diagnostics:    {with:?}");
+            if with.iter().any(|t| t.contains("constructor")) {
+                Ok(format!("{} action(s), incl. a constructor fix", with.len()))
+            } else {
+                Err(format!("no constructor fix in {with:?}"))
+            }
+        }),
+    );
+
+    // the same, with the superclass in another module (the real-world case)
+    if let Some(uce) = by_stem.get("UsernameConflictException") {
+        let text = std::fs::read_to_string(uce).unwrap();
+        s.open(uce, &text);
+        s.diagnostics_where(uce, Duration::from_secs(60), |d| !d.is_empty());
+        let diags = s
+            .report
+            .lock()
+            .unwrap()
+            .raw_diagnostics
+            .get(&s.uri(uce))
+            .cloned()
+            .unwrap_or_default();
+        let line = text
+            .lines()
+            .position(|l| l.contains("class UsernameConflictException"))
+            .unwrap();
+        let len = text.lines().nth(line).unwrap().len();
+        let range = json!({ "start": { "line": line, "character": 0 }, "end": { "line": line, "character": len } });
+        let t = Instant::now();
+        let outcome = s
+            .request(
+                "textDocument/codeAction",
+                json!({ "textDocument": { "uri": s.uri(uce) }, "range": range,
+                        "context": { "diagnostics": diags } }),
+            )
+            .and_then(|v| {
+                let all = v.as_array().cloned().unwrap_or_default();
+                eprintln!(
+                    "CROSS {}",
+                    all.iter()
+                        .map(|a| a["title"].to_string())
+                        .collect::<Vec<_>>()
+                        .join(" | ")
+                );
+                let ctor = all
+                    .iter()
+                    .find(|a| {
+                        a["title"]
+                            .as_str()
+                            .is_some_and(|t| t.contains("constructor"))
+                    })
+                    .cloned()
+                    .ok_or("no constructor fix")?;
+                let resolved = s.request("codeAction/resolve", ctor)?;
+                eprintln!("CROSS resolved: {resolved}");
+                if resolved.get("edit").is_some() || resolved.get("command").is_some() {
+                    Ok("resolved with an edit".to_string())
+                } else {
+                    Err("resolve returned neither edit nor command".to_string())
+                }
+            });
+        results.check("quick fix across modules (resolve)", t, outcome);
+
+        // our own "add no-args constructor to the superclass" needs the super's file
+        let t = Instant::now();
+        let class_line = text.lines().nth(line).unwrap();
+        let message = diags
+            .iter()
+            .find_map(|d| {
+                d["message"]
+                    .as_str()
+                    .filter(|m| super::super_ctor::missing_super_ctor(m).is_some())
+            })
+            .unwrap_or("")
+            .to_string();
+        let outcome = (|| {
+            let name = super::super_ctor::missing_super_ctor(&message)
+                .ok_or("no super ctor diagnostic")?;
+            let (_, col) =
+                super::super_ctor::extends_target(class_line, name).ok_or("no extends")?;
+            let def = s.request(
+                "textDocument/definition",
+                json!({ "textDocument": { "uri": s.uri(uce) },
+                        "position": { "line": line, "character": col } }),
+            )?;
+            let uri = def[0]["uri"]
+                .as_str()
+                .or(def["uri"].as_str())
+                .or(def[0]["targetUri"].as_str())
+                .ok_or("no location")?;
+            let path = uri.strip_prefix("file://").ok_or("not a file")?;
+            let super_text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+            let (pos, new_text) =
+                super::super_ctor::no_args_edit(&super_text, name, "  ").ok_or("no class decl")?;
+            Ok(format!(
+                "{name} in {} → insert at {}:{} {:?}",
+                path.rsplit('/').next().unwrap(),
+                pos.line,
+                pos.character,
+                new_text
+            ))
+        })();
+        results.check("add no-args ctor to superclass (edit)", t, outcome);
+    }
+
     let failed: Vec<_> = results.rows.iter().filter(|r| !r.1).collect();
     eprintln!(
         "\n{} of {} checks passed",

@@ -21,10 +21,13 @@ mod library;
 mod progress;
 mod protocol;
 mod registry;
-mod uri;
+mod super_ctor;
+pub(crate) mod uri;
 mod watched;
 
-pub use bridge::install_tab_accepts_completion;
+#[cfg(test)]
+pub use bridge::remember_diagnostics;
+pub use bridge::{diagnostics_stamp, has_diagnostic_on_line, install_tab_accepts_completion};
 pub use client::LspClient;
 pub use edits::{apply_text_edits, replace_edit, workspace_edit_file_edits};
 pub use host::{

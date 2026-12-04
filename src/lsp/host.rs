@@ -714,6 +714,7 @@ impl LspHost {
             version,
             completion_gen: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             apply_workspace_edit: self.workspace_edit_handler.clone(),
+            last_code_action_request: Default::default(),
         });
         let show = show_document_handler(path.to_path_buf(), client.clone(), app, open_location);
 
@@ -1255,6 +1256,7 @@ pub fn apply_diagnostics(
     params: PublishDiagnosticsParams,
     cx: &mut App,
 ) {
+    super::bridge::remember_diagnostics(&params.uri, &params.diagnostics);
     state.update(cx, |state, cx| {
         let rope = gpui_kit::component::input::Rope::from(state.value().as_str());
         if let Some(set) = state.diagnostics_mut() {
