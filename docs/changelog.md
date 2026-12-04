@@ -3,7 +3,8 @@
 Newest first. Append **one** bullet per change here only — never duplicate in
 status, architecture, or design. See [README.md](README.md).
 
-- **2026-12-04** — Release prep v0.3.5: Windows terminal + installer fixes, language server stderr in errors; notes `docs/releases/v0.3.5.md`.
+- **2026-12-04** — Windows: Claude Agent install failed with "`claude-agent-acp` is missing under node_modules/.bin" because only `.cmd` was looked for and bun writes `.exe` shims; `claude_bin_in` and the npm LSP installer accept `.exe` / `.cmd` / bare, and the error lists what is in `.bin`. Not run on Windows.
+- **2026-12-04** — Release prep v0.3.5: Windows terminal, installer and Claude Agent install fixes, language server stderr in errors; notes `docs/releases/v0.3.5.md`.
 - **2026-12-04** — Language servers: stderr is piped to the log and its last lines are appended to the "language server exited" error (was `Stdio::null()`, so a jdtls that failed to start was silent). JDK paths no longer carry Windows' `\\?\` prefix (`jdk::real_path`). Tests `exit_error_carries_the_servers_stderr`, `verbatim_prefix_is_stripped`; real Windows jdtls failure still undiagnosed.
 - **2026-12-04** — Windows: terminal stayed blank because `PtyWrite` events (replies to terminal queries such as the cursor-position request ConPTY sends at start-up) were dropped; `GpuiEventProxy::with_pty_writer` now writes them to the PTY. Verified with `cursor_position_query_is_answered_on_the_pty` (Linux); not run on Windows.
 - **2026-12-04** — `install-windows.ps1` renames existing files to `*.old` before copying (was `Copy-Item` over them: failed with "vcruntime140.dll is being used by another process" when a process held the DLL). Not run on Windows.

@@ -986,11 +986,13 @@ fn install_npm(recipe: &InstallRecipe, packages: &[NpmSpec], root: &Path) -> Res
         let nm_bin = pkg.join("node_modules").join(".bin").join(bin_name);
         #[cfg(windows)]
         let nm_bin = {
-            let cmd = pkg
-                .join("node_modules")
-                .join(".bin")
-                .join(format!("{bin_name}.cmd"));
-            if cmd.is_file() { cmd } else { nm_bin }
+            // bun writes `<name>.exe` (+ `.bunx`) on Windows, npm `<name>.cmd`.
+            let dir = pkg.join("node_modules").join(".bin");
+            ["exe", "cmd"]
+                .map(|ext| dir.join(format!("{bin_name}.{ext}")))
+                .into_iter()
+                .find(|p| p.is_file())
+                .unwrap_or(nm_bin)
         };
         if !nm_bin.is_file() {
             return Err(format!(

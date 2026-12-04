@@ -40,13 +40,21 @@ fn cursor_dir(root: &Path) -> PathBuf {
 }
 
 /// `node_modules/.bin/claude-agent-acp` under `root` (may not exist).
+///
+/// Windows: bun writes an `.exe` shim (plus a `.bunx` file) there, npm a
+/// `.cmd`; use whichever exists.
 pub fn claude_bin_in(root: &Path) -> PathBuf {
     let bin = claude_dir(root).join("node_modules").join(".bin");
     if cfg!(windows) {
-        bin.join(format!("{CLAUDE_BIN}.cmd"))
-    } else {
-        bin.join(CLAUDE_BIN)
+        let candidates = ["exe", "cmd"].map(|ext| bin.join(format!("{CLAUDE_BIN}.{ext}")));
+        let first = candidates[0].clone();
+        return candidates
+            .into_iter()
+            .chain([bin.join(CLAUDE_BIN)])
+            .find(|p| p.is_file())
+            .unwrap_or(first);
     }
+    bin.join(CLAUDE_BIN)
 }
 
 /// `cursor-agent` launcher under `root` (may not exist).
@@ -75,8 +83,18 @@ pub fn install_claude_in(root: &Path) -> Result<(), String> {
     if bin.is_file() {
         Ok(())
     } else {
+        let dir = bin.parent().unwrap_or(&bin);
+        let found: Vec<String> = fs::read_dir(dir)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
         Err(format!(
-            "bun add succeeded but `{CLAUDE_BIN}` is missing under node_modules/.bin"
+            "bun add succeeded but `{CLAUDE_BIN}` is missing under node_modules/.bin (found: {})",
+            if found.is_empty() { "nothing".into() } else { found.join(", ") }
         ))
     }
 }
