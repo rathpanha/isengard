@@ -243,11 +243,7 @@ impl IsengardApp {
                     Ok((client, incoming)) => {
                         if let Err(err) = this.lsp.finish_start(&spec, client, incoming) {
                             this.lsp.mark_start_failed(&process_key, &err);
-                            notify_error(
-                                format!("Language server failed: {err:#}"),
-                                window,
-                                cx,
-                            );
+                            notify_error(format!("Language server failed: {err:#}"), window, cx);
                             cx.notify();
                             return;
                         }
@@ -300,11 +296,7 @@ impl IsengardApp {
                                 );
                             }
                         } else {
-                            notify_error(
-                                format!("Language server failed: {err:#}"),
-                                window,
-                                cx,
-                            );
+                            notify_error(format!("Language server failed: {err:#}"), window, cx);
                         }
                     }
                 }

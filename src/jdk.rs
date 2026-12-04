@@ -234,7 +234,10 @@ mod tests {
         );
         let unc = Path::new(r"\\?\UNC\host\share");
         assert_eq!(strip_verbatim(unc), unc);
-        assert_eq!(strip_verbatim(Path::new("/usr/lib/jvm")), PathBuf::from("/usr/lib/jvm"));
+        assert_eq!(
+            strip_verbatim(Path::new("/usr/lib/jvm")),
+            PathBuf::from("/usr/lib/jvm")
+        );
     }
 
     #[test]

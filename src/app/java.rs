@@ -710,11 +710,14 @@ impl IsengardApp {
             .java_services
             .iter()
             .enumerate()
-            .filter(|(_, s)| !running.contains(&s.group_key()))
+            .filter(|(_, s)| {
+                let key = s.group_key();
+                !running.contains(&key) && !self.java_skip_start_all.contains(&key)
+            })
             .map(|(i, _)| i)
             .collect();
         if todo.is_empty() {
-            return notify_warning("Every service is already running", window, cx);
+            return notify_warning("Every service in Start all is already running", window, cx);
         }
         self.ensure_jdks();
         if self.active_jdk().is_none() {
@@ -781,6 +784,7 @@ impl IsengardApp {
         });
         let args = field("e.g. --debug", current.program_args, window, cx);
         let profiles = field("e.g. dev,local", current.profiles, window, cx);
+        let multi = cx.new(|_| self.java_multi_services.contains(group));
         let (app_weak, module) = (cx.entity().downgrade(), module);
         let env = cx.new(|cx| {
             super::env_editor::EnvEditor::new("service-env", &current.env, window, cx)
@@ -792,6 +796,8 @@ impl IsengardApp {
             let group = group.clone();
             let (vm_ok, args_ok, profiles_ok) = (vm.clone(), args.clone(), profiles.clone());
             let (env_ok, env_global) = (env.clone(), app.clone());
+            let (multi_ok, multi_on) = (multi.clone(), *multi.read(cx));
+            let multi_box = multi.clone();
             center_dialog(
                 dialog
                     .title(format!("Run options: {name}"))
@@ -809,6 +815,17 @@ impl IsengardApp {
                             .when(!spring, |col| {
                                 col.child("VM options and profiles apply to Spring Boot services.")
                             })
+                            .child(
+                                gpui_kit::component::checkbox::Checkbox::new("service-multi")
+                                    .checked(multi_on)
+                                    .label("Allow multiple instances")
+                                    .cursor_pointer()
+                                    .on_click(move |checked: &bool, window, cx| {
+                                        let on = *checked;
+                                        multi_box.update(cx, |v, _| *v = on);
+                                        window.refresh();
+                                    }),
+                            )
                             .child(
                                 h_flex()
                                     .gap_2()
@@ -868,8 +885,10 @@ impl IsengardApp {
                                                 .trim()
                                                 .to_string(),
                                         };
+                                        let multi = *multi_ok.read(cx);
                                         window.close_dialog(cx);
                                         _ = app_ok.update(cx, |this, cx| {
+                                            this.set_java_multi(&group, multi, cx);
                                             this.save_service_options(&group, opts, cx);
                                         });
                                     }),
@@ -902,6 +921,17 @@ impl IsengardApp {
             self.java_multi_services.insert(group.to_string());
         } else {
             self.java_multi_services.remove(group);
+        }
+        self.persist_session(cx);
+        cx.notify();
+    }
+
+    /// A service's "Include in Start all" checkbox (kept per folder / workspace).
+    pub(super) fn set_java_start_all(&mut self, group: &str, on: bool, cx: &mut Context<Self>) {
+        if on {
+            self.java_skip_start_all.remove(group);
+        } else {
+            self.java_skip_start_all.insert(group.to_string());
         }
         self.persist_session(cx);
         cx.notify();

@@ -308,9 +308,7 @@ impl Render for EnvEditor {
                     .overflow_y_scroll()
                     .children(rows)
                     .when(self.rows.is_empty(), |col| {
-                        col.child(div().text_color(muted).child(
-                            "No variables yet.",
-                        ))
+                        col.child(div().text_color(muted).child("No variables yet."))
                     }),
             )
             .when_some(error, |col, error| {
@@ -360,13 +358,19 @@ impl Render for EnvEditor {
                             .outline()
                             .small()
                             .label("Load Nacos template")
-                            .tooltip("Fills in placeholder values; replace them with your real ones")
+                            .tooltip(
+                                "Fills in placeholder values; replace them with your real ones",
+                            )
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.set_all(&env_vars::nacos_template(), window, cx);
                             })),
                     ),
             )
-            .child(div().text_color(muted).child("Not saved until you press Save."))
+            .child(
+                div()
+                    .text_color(muted)
+                    .child("Not saved until you press Save."),
+            )
             .when_some(self.preview.as_ref(), |col, preview| {
                 let global = preview
                     .app
@@ -454,7 +458,11 @@ impl IsengardApp {
                          service config. Add them under Run options → Environment variables so the \
                          setup does not depend on your shell.",
                         inherited.join(", "),
-                        if inherited.len() == 1 { "comes" } else { "come" }
+                        if inherited.len() == 1 {
+                            "comes"
+                        } else {
+                            "come"
+                        }
                     ),
                     window,
                     cx,
@@ -503,9 +511,8 @@ impl IsengardApp {
                                         }
                                         let vars = editor_ok.read(cx).vars(cx);
                                         window.close_dialog(cx);
-                                        _ = app_ok.update(cx, |this, cx| {
-                                            this.save_global_env(vars, cx)
-                                        });
+                                        _ = app_ok
+                                            .update(cx, |this, cx| this.save_global_env(vars, cx));
                                     }),
                             ),
                     ),
@@ -591,9 +598,11 @@ fn effective_section(
         .gap_1()
         .w_full()
         .child("Effective environment")
-        .child(div().text_color(muted).child(
-            "Dimmed: needed by the service but only inherited, not configured.",
-        ))
+        .child(
+            div()
+                .text_color(muted)
+                .child("Dimmed: needed by the service but only inherited, not configured."),
+        )
         .children(configured)
         .children(from_needs)
         .when(merged.is_empty() && needed.is_empty(), |col| {

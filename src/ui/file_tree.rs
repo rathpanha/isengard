@@ -1227,7 +1227,8 @@ pub(crate) fn new_menu(
     let in_source = source.is_some();
     let in_tests = matches!(source, Some((_, DirRole::TestSource)));
     let spring = in_source && java_project::spring_context(&dir);
-    let spring_module = tool == Some(ModuleTool::Maven) && java_project::can_add_spring_module(&dir);
+    let spring_module =
+        tool == Some(ModuleTool::Maven) && java_project::can_add_spring_module(&dir);
     menu.submenu("New", window, cx, move |m, _, _| {
         let mut m = m
             .menu("File", Box::new(NewFileIn(dir.clone())))
@@ -1322,7 +1323,10 @@ pub(crate) fn java_file_items(menu: PopupMenu, path: &Path) -> PopupMenu {
         if let Some(dir) = path.parent()
             && java_project::unlisted_maven_parent(dir).is_some()
         {
-            menu = menu.menu("Add as Maven Module", Box::new(AddAsModule(dir.to_path_buf())));
+            menu = menu.menu(
+                "Add as Maven Module",
+                Box::new(AddAsModule(dir.to_path_buf())),
+            );
         }
         menu = menu.separator();
     }

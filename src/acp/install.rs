@@ -94,7 +94,11 @@ pub fn install_claude_in(root: &Path) -> Result<(), String> {
             .unwrap_or_default();
         Err(format!(
             "bun add succeeded but `{CLAUDE_BIN}` is missing under node_modules/.bin (found: {})",
-            if found.is_empty() { "nothing".into() } else { found.join(", ") }
+            if found.is_empty() {
+                "nothing".into()
+            } else {
+                found.join(", ")
+            }
         ))
     }
 }

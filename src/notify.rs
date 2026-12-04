@@ -145,7 +145,8 @@ mod native {
 /// Windows PowerShell's own AppUserModelID: an unpackaged exe has none, and a
 /// toast needs a registered one. The toast shows under that name.
 #[cfg(windows)]
-const TOAST_APP_ID: &str = r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe";
+const TOAST_APP_ID: &str =
+    r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe";
 
 /// Text goes in through the environment so it needs no PowerShell quoting.
 #[cfg(windows)]

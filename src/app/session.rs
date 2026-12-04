@@ -127,6 +127,11 @@ impl IsengardApp {
                 keys.sort();
                 keys
             },
+            java_skip_start_all: {
+                let mut keys: Vec<String> = self.java_skip_start_all.iter().cloned().collect();
+                keys.sort();
+                keys
+            },
         };
         // Keep other agents' chat indexes + remembered agent; only refresh the
         // active slot (and the remembered id when not on the picker).
@@ -168,6 +173,7 @@ impl IsengardApp {
         self.java_maven = Default::default();
         self.java_service_options.clear();
         self.java_multi_services.clear();
+        self.java_skip_start_all.clear();
         self.java_expanded.clear();
     }
 
@@ -191,6 +197,7 @@ impl IsengardApp {
             repo: session.java_maven_repo.clone(),
         };
         self.java_multi_services = session.java_multi_services.iter().cloned().collect();
+        self.java_skip_start_all = session.java_skip_start_all.iter().cloned().collect();
         self.sidebar_width = if session.sidebar_width >= 100. {
             session.sidebar_width
         } else {

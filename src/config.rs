@@ -230,6 +230,9 @@ pub struct WorkspaceSession {
     /// Services (group keys) that may run several instances at once.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub java_multi_services: Vec<String>,
+    /// Services (group keys) left out of "Start all".
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub java_skip_start_all: Vec<String>,
     /// Start-up options per service (key = service group key).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub java_service_options: BTreeMap<String, RunOptions>,
@@ -395,6 +398,7 @@ impl Default for WorkspaceSession {
             java_home: None,
             java_runs: Vec::new(),
             java_multi_services: Vec::new(),
+            java_skip_start_all: Vec::new(),
             java_service_options: BTreeMap::new(),
             java_maven_settings: None,
             java_maven_repo: None,

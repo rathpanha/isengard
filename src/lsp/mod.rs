@@ -37,6 +37,6 @@ pub use install::{
 };
 pub use java::{JDTLS_MIN_JAVA, JavaLaunch, data_dir as java_data_dir, find_lombok};
 pub use library::is_library_source;
-pub use registry::ResolvedServerSpec;
 pub use progress::{OUTCOME_SHOWN, PROGRESS_STALE, ProgressPhase, server_label};
+pub use registry::ResolvedServerSpec;
 pub use watched::{FILE_CHANGED, FILE_CREATED, FILE_DELETED};

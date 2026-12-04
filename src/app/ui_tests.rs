@@ -4889,6 +4889,46 @@ fn start_all_runs_every_service_and_keeps_the_menu_open(cx: &mut TestAppContext)
 
 #[cfg(unix)]
 #[gpui_kit::test]
+fn start_all_skips_services_unticked_in_the_menu(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    h.folder("ws");
+    let a = spring_service(&h, "alpha", 8081);
+    let b = spring_service(&h, "beta", 8082);
+    open_services(&h, 2, cx);
+    let beta = cx.read(|cx| {
+        h.app
+            .read(cx)
+            .java_services
+            .iter()
+            .position(|s| s.main.file.starts_with(&b))
+            .unwrap()
+    });
+
+    h.click("status-java-services", cx);
+    h.click(
+        Box::leak(format!("java-service-{beta}-start-all").into_boxed_str()),
+        cx,
+    );
+    let key = cx.read(|cx| h.app.read(cx).java_services[beta].group_key());
+    let saved = cx.read(|cx| {
+        let app = h.app.read(cx);
+        let session = app.workspace.session_key().unwrap();
+        app.config
+            .session(&session)
+            .map(|s| s.java_skip_start_all.clone())
+    });
+    assert_eq!(saved, Some(vec![key]), "kept per folder / workspace");
+
+    h.click("java-start-all", cx);
+    wait_for(&a.join("up.txt"));
+    settle(cx);
+    assert_eq!(running_tasks(&h, cx).len(), 1, "only alpha started");
+    assert!(!b.join("up.txt").exists(), "beta stays out of Start all");
+    stop_everything(&h, cx);
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
 fn clicking_a_running_service_keeps_the_menu_open(cx: &mut TestAppContext) {
     let h = Harness::new(cx);
     h.folder("ws");
@@ -4958,7 +4998,9 @@ fn allow_multiple_instances_starts_numbered_instances_on_a_free_port(cx: &mut Te
     let a = spring_service(&h, "alpha", 8081);
     open_services(&h, 1, cx);
     h.click("status-java-services", cx);
-    h.click("java-service-0-multi", cx);
+    h.click("java-service-0-options", cx);
+    h.click("service-multi", cx);
+    h.click("java-options-save", cx);
     let key = cx.read(|cx| h.app.read(cx).java_services[0].group_key());
     assert!(cx.read(|cx| h.app.read(cx).java_multi_services.contains(&key)));
     let saved = cx.read(|cx| {

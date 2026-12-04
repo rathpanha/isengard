@@ -408,7 +408,10 @@ mod tests {
 
         board.apply_work("tsserver", "a", &json!({"kind": "begin", "title": "x"}), t0);
         board.remove("tsserver");
-        assert!(board.busy_work(t0).is_empty(), "stopping a server clears it");
+        assert!(
+            board.busy_work(t0).is_empty(),
+            "stopping a server clears it"
+        );
     }
 
     #[test]
@@ -425,7 +428,12 @@ mod tests {
         assert!(board.outcome("jdtls", later + OUTCOME_SHOWN * 2).is_none());
 
         // A new import clears it; a ProjectStatus warning sticks.
-        board.apply("jdtls", "Starting", "5% Starting Java Language Server", later);
+        board.apply(
+            "jdtls",
+            "Starting",
+            "5% Starting Java Language Server",
+            later,
+        );
         assert!(board.outcome("jdtls", later).is_none());
         board.apply("jdtls", "ProjectStatus", "WARNING", later);
         board.apply("jdtls", "ServiceReady", "ServiceReady", later);
@@ -433,7 +441,12 @@ mod tests {
         assert_eq!(bad.problem.as_deref(), Some("WARNING"));
 
         // The next clean import replaces the warning.
-        board.apply("jdtls", "Starting", "5% Starting Java Language Server", later);
+        board.apply(
+            "jdtls",
+            "Starting",
+            "5% Starting Java Language Server",
+            later,
+        );
         board.apply("jdtls", "ServiceReady", "ServiceReady", later);
         assert_eq!(board.outcome("jdtls", later).unwrap().problem, None);
     }

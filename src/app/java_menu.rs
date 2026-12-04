@@ -99,7 +99,10 @@ fn menu_body(rows: usize) -> Div {
     v_flex()
         .w(px(MENU_WIDTH))
         .gap_1()
-        .when(rows > MENU_MAX_ROWS, |col| col.h(px(MENU_SCROLL_HEIGHT)))
+        // Right padding keeps the overlay scrollbar off the row checkboxes.
+        .when(rows > MENU_MAX_ROWS, |col| {
+            col.h(px(MENU_SCROLL_HEIGHT)).pr_3()
+        })
 }
 
 impl IsengardApp {
@@ -262,7 +265,7 @@ impl IsengardApp {
     pub(super) fn java_services_menu(&self, cx: &mut Context<Self>) -> AnyElement {
         let running = self.terminal.read(cx).running_tasks();
         let services = self.java_services.clone();
-        let multi = self.java_multi_services.clone();
+        let skip_start_all = self.java_skip_start_all.clone();
         let expanded = self.java_expanded.clone();
         let launching: HashSet<String> = self.java_launching.keys().cloned().collect();
         let stale: HashSet<String> = running
@@ -295,8 +298,14 @@ impl IsengardApp {
                                 popover: cx.weak_entity(),
                             };
                             services_menu_body(
-                                &actions, &running, &services, &multi, &expanded, &launching,
-                                &stale, cx,
+                                &actions,
+                                &running,
+                                &services,
+                                &skip_start_all,
+                                &expanded,
+                                &launching,
+                                &stale,
+                                cx,
                             )
                         }),
                 )
@@ -362,10 +371,10 @@ fn phase_mark(phase: TaskPhase, cx: &App) -> AnyElement {
     }
 }
 
-/// Header of a group (service or task): play, name, summary, "multiple
-/// instances" checkbox, restart, stop-all, and the accordion chevron at the
+/// Header of a group (service or task): play, name, summary, run
+/// options, "Include in Start all" checkbox, restart, stop-all, and the accordion chevron at the
 /// far right. Only the play button starts something — the row itself is not a
-/// click target. `start` / `multi` are `Some` for services only (restart too:
+/// click target. `start` / `options` / `start_all` are `Some` for services only (restart too:
 /// only services start again). Optional items simply come and go: nothing is
 /// padded, and the play button is always the first item.
 #[allow(clippy::too_many_arguments)]
@@ -378,7 +387,8 @@ fn group_header(
     launching: bool,
     open: bool,
     start: Option<AppAction>,
-    multi: Option<bool>,
+    options: bool,
+    start_all: Option<bool>,
     restart_required: bool,
     cx: &mut App,
 ) -> impl IntoElement + use<> {
@@ -386,8 +396,8 @@ fn group_header(
     let toggle_key = key.to_string();
     let stop_key = key.to_string();
     let restart_key = key.to_string();
-    let multi_key = key.to_string();
-    let multi_app = actions.app.clone();
+    let start_all_key = key.to_string();
+    let start_all_app = actions.app.clone();
     let options_key = key.to_string();
     // A modal dialog follows: close the menu instead of leaving it open behind.
     let on_options = actions.act(Box::new(move |this, window, cx| {
@@ -425,28 +435,29 @@ fn group_header(
         .when(running, |row| {
             row.child(div().text_color(muted).flex_shrink_0().child(summary))
         })
-        .when(multi.is_some(), |row| {
+        .when(options, |row| {
             row.child(
                 Button::new(SharedString::from(format!("{id}-options")))
                     .ghost()
                     .cursor_pointer()
                     .xsmall()
                     .icon(LucideIcon::Settings)
-                    .tooltip("VM options, arguments, profiles")
+                    .tooltip("Run options: VM options, arguments, profiles, multiple instances")
                     .on_click(move |e, window, cx| on_options(e, window, cx)),
             )
         })
-        .when_some(multi, |row, on| {
+        .when_some(start_all, |row, on| {
             row.child(
-                Checkbox::new(SharedString::from(format!("{id}-multi")))
+                Checkbox::new(SharedString::from(format!("{id}-start-all")))
                     .small()
                     .checked(on)
-                    .tooltip("Allow multiple instances")
+                    .tooltip("Include in Start all")
                     .cursor_pointer()
                     .on_click(move |checked: &bool, _, cx| {
                         let on = *checked;
-                        _ = multi_app
-                            .update(cx, |this, cx| this.set_java_multi(&multi_key, on, cx));
+                        _ = start_all_app.update(cx, |this, cx| {
+                            this.set_java_start_all(&start_all_key, on, cx)
+                        });
                     }),
             )
         })
@@ -576,7 +587,7 @@ fn services_menu_body(
     actions: &MenuActions,
     running: &[RunningTask],
     services: &[Service],
-    multi: &HashSet<String>,
+    skip_start_all: &HashSet<String>,
     expanded: &HashSet<String>,
     launching: &HashSet<String>,
     stale: &HashSet<String>,
@@ -649,7 +660,7 @@ fn services_menu_body(
                     }),
             )
             .child(menu_heading(
-                "Services · checkbox = allow multiple instances",
+                "Services · checkbox = include in Start all",
                 cx,
             ))
             .children(services.iter().enumerate().map(|(i, svc)| {
@@ -671,7 +682,8 @@ fn services_menu_body(
                     Some(Box::new(move |this, window, cx| {
                         this.run_java_service(i, window, cx)
                     })),
-                    Some(multi.contains(&key)),
+                    true,
+                    Some(!skip_start_all.contains(&key)),
                     stale.contains(&key),
                     cx,
                 );
@@ -698,6 +710,7 @@ fn services_menu_body(
                         launching.contains(key),
                         open,
                         None,
+                        false,
                         None,
                         false,
                         cx,

@@ -258,7 +258,11 @@ impl LspHost {
 
     /// How `server`'s last project import ended (clean for a few seconds, or
     /// with problems until the next import).
-    pub fn sync_outcome(&self, server: &str, now: Instant) -> Option<&super::progress::SyncOutcome> {
+    pub fn sync_outcome(
+        &self,
+        server: &str,
+        now: Instant,
+    ) -> Option<&super::progress::SyncOutcome> {
         self.progress.outcome(server, now)
     }
 

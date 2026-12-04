@@ -313,7 +313,11 @@ What works today:
   Running tasks that are not services (`mvn clean`, run configurations)
   appear under a **Tasks** heading with the same accordion (no restart).
   **Start all** and **Stop all** are two buttons at the top (Stop all only
-  while something runs; Start all skips services that already run). A program
+  while something runs; Start all skips services that already run and services
+  whose **Include in Start all** checkbox (the only checkbox on the row;
+  kept per folder / workspace in `sessions.*.java_skip_start_all`, default
+  ticked) is off). A long list scrolls with the scrollbar clear of the row
+  checkboxes (right padding). A program
   that exits on its own leaves the list; its tab stays open with the output.
   There is no separate "Run File" button — start a class from the Services
   list. Quitting terminates running tasks like any terminal program.
@@ -333,8 +337,8 @@ What works today:
   stays primary, an extra one keeps taking a free port) with the same number
   (`Name (2)` restarts as `Name (2)`). Starting a service twice before its
   first tab exists starts only one (unless multiple instances are allowed).
-  **Allow multiple instances** is a per-service checkbox at the right of each
-  service row (tooltip; kept per folder / workspace in
+  **Allow multiple instances** is a checkbox in the service's Run options
+  dialog (gear on the row; applied on Save; kept per folder / workspace in
   `sessions.*.java_multi_services`, default off). Off → starting a service that
   already runs only shows its tab and a toast; on → every start adds an
   instance. Instance numbers per service never repeat. A **further Spring Boot

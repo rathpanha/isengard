@@ -79,8 +79,7 @@ impl IsengardApp {
     ) -> Result<(), String> {
         let file = java_project::create_type(dir, kind, typed)?;
         self.file_tree.set_creating(None, cx);
-        self.file_tree
-            .refresh_dir(file.parent().unwrap_or(dir), cx);
+        self.file_tree.refresh_dir(file.parent().unwrap_or(dir), cx);
         self.file_tree.select_path(&file, cx);
         self.open_file(&file, true, window, cx);
         self.persist_session(cx);

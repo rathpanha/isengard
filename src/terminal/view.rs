@@ -510,8 +510,6 @@ impl TerminalView {
         // Clone event_tx for the reader task to send Exit event when PTY closes
         let exit_event_tx = event_tx.clone();
 
-
-
         // Create renderer with font settings and color palette
         let renderer = TerminalRenderer::new(
             config.font_family.clone(),

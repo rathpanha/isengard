@@ -383,8 +383,11 @@ mod tests {
     fn exit_error_carries_the_servers_stderr() {
         let dir = tempfile::tempdir().unwrap();
         let script = dir.path().join("server.sh");
-        std::fs::write(&script, "#!/bin/sh\necho 'Unsupported class file version' >&2\nexit 1\n")
-            .unwrap();
+        std::fs::write(
+            &script,
+            "#!/bin/sh\necho 'Unsupported class file version' >&2\nexit 1\n",
+        )
+        .unwrap();
         use std::os::unix::fs::PermissionsExt as _;
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         let spec = ResolvedServerSpec {

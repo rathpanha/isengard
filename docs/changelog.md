@@ -3,6 +3,8 @@
 Newest first. Append **one** bullet per change here only — never duplicate in
 status, architecture, or design. See [README.md](README.md).
 
+- **2026-12-04** — "Allow multiple instances" moved from the service row into the Run options dialog (gear), leaving "Include in Start all" as the row's only checkbox.
+- **2026-12-04** — Services menu: per-service "Include in Start all" checkbox (`java_skip_start_all`, persisted per folder / workspace); a scrolling list now has right padding so the scrollbar no longer covers the checkboxes. Test `start_all_skips_services_unticked_in_the_menu`.
 - **2026-12-04** — Release prep v0.3.6: Maven `clean` before tasks when jdtls left error-stub classes, bun `.exe` shims; notes `docs/releases/v0.3.6.md`.
 - **2026-12-04** — Java: jdtls writes classes it could not compile (`throw new Error("Unresolved compilation problems")`) into `target/classes`; Maven called them up to date, so services died on start and `mvn install` packaged them. Maven tasks now scan the build for such classes (`java_tasks::has_error_stubs`) and run `clean` first, with a toast. Baseline test accepts `ISENGARD_MAVEN_SETTINGS` / `ISENGARD_MAVEN_REPO`.
 - **2026-12-04** — Windows: Claude Agent install failed with "`claude-agent-acp` is missing under node_modules/.bin" because only `.cmd` was looked for and bun writes `.exe` shims; `claude_bin_in` and the npm LSP installer accept `.exe` / `.cmd` / bare, and the error lists what is in `.bin`. Not run on Windows.

@@ -12,10 +12,13 @@ use serde::Deserialize;
 /// Spring templates in the New menu.
 pub fn spring_context(dir: &Path) -> bool {
     dir.ancestors().take(12).any(|d| {
-        ["pom.xml", "build.gradle", "build.gradle.kts"].iter().any(|f| {
-            std::fs::read_to_string(d.join(f))
-                .is_ok_and(|t| t.contains("spring-boot") || t.contains("org.springframework.boot"))
-        })
+        ["pom.xml", "build.gradle", "build.gradle.kts"]
+            .iter()
+            .any(|f| {
+                std::fs::read_to_string(d.join(f)).is_ok_and(|t| {
+                    t.contains("spring-boot") || t.contains("org.springframework.boot")
+                })
+            })
     })
 }
 
@@ -36,7 +39,12 @@ pub enum DirRole {
     Package,
 }
 
-const BUILD_FILES: [&str; 4] = ["pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle"];
+const BUILD_FILES: [&str; 4] = [
+    "pom.xml",
+    "build.gradle",
+    "build.gradle.kts",
+    "settings.gradle",
+];
 const SKIP_DIRS: [&str; 8] = [
     "target",
     "build",
@@ -94,8 +102,7 @@ pub fn package_of(dir: &Path) -> Option<String> {
 
 /// Whether `dir` holds a Maven / Gradle build file.
 pub fn is_module(dir: &Path) -> bool {
-    BUILD_FILES.iter().any(|f| dir.join(f).is_file())
-        || dir.join("settings.gradle.kts").is_file()
+    BUILD_FILES.iter().any(|f| dir.join(f).is_file()) || dir.join("settings.gradle.kts").is_file()
 }
 
 /// The role to show for a folder row. Source roots are decided by name, so
@@ -137,12 +144,59 @@ pub fn source_relative_path(file: &Path) -> Option<String> {
 // ---------------------------------------------------------------- names ---
 
 const KEYWORDS: [&str; 53] = [
-    "abstract", "assert", "boolean", "break", "byte", "case", "catch", "char", "class", "const",
-    "continue", "default", "do", "double", "else", "enum", "extends", "final", "finally", "float",
-    "for", "goto", "if", "implements", "import", "instanceof", "int", "interface", "long",
-    "native", "new", "package", "private", "protected", "public", "return", "short", "static",
-    "strictfp", "super", "switch", "synchronized", "this", "throw", "throws", "transient", "try",
-    "void", "volatile", "while", "true", "false", "null",
+    "abstract",
+    "assert",
+    "boolean",
+    "break",
+    "byte",
+    "case",
+    "catch",
+    "char",
+    "class",
+    "const",
+    "continue",
+    "default",
+    "do",
+    "double",
+    "else",
+    "enum",
+    "extends",
+    "final",
+    "finally",
+    "float",
+    "for",
+    "goto",
+    "if",
+    "implements",
+    "import",
+    "instanceof",
+    "int",
+    "interface",
+    "long",
+    "native",
+    "new",
+    "package",
+    "private",
+    "protected",
+    "public",
+    "return",
+    "short",
+    "static",
+    "strictfp",
+    "super",
+    "switch",
+    "synchronized",
+    "this",
+    "throw",
+    "throws",
+    "transient",
+    "try",
+    "void",
+    "volatile",
+    "while",
+    "true",
+    "false",
+    "null",
 ];
 
 fn is_ident(s: &str) -> bool {
@@ -419,7 +473,10 @@ pub fn pom_with_module(pom: &str, module: &str) -> Option<String> {
         out.insert_str(close, &format!("    {entry}\n    "));
     } else {
         let close = out.rfind("</project>")?;
-        out.insert_str(close, &format!("\n    <modules>\n        {entry}\n    </modules>\n"));
+        out.insert_str(
+            close,
+            &format!("\n    <modules>\n        {entry}\n    </modules>\n"),
+        );
     }
     // A pom with modules must be `pom` packaged.
     let search_from = parent_span(&out).map_or(0, |(_, e)| e);
@@ -461,7 +518,9 @@ fn package_segment(name: &str) -> String {
         .filter(|c| c.is_alphanumeric())
         .collect::<String>()
         .to_lowercase();
-    if seg.is_empty() || seg.starts_with(|c: char| c.is_ascii_digit()) || KEYWORDS.contains(&seg.as_str())
+    if seg.is_empty()
+        || seg.starts_with(|c: char| c.is_ascii_digit())
+        || KEYWORDS.contains(&seg.as_str())
     {
         format!("m{seg}")
     } else {
@@ -530,9 +589,15 @@ pub fn create_module(parent: &Path, name: &str, spring: bool) -> Result<PathBuf,
             });
             std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create module: {e}"))?;
             let (file, body) = if kts {
-                ("build.gradle.kts", "plugins {\n    java\n}\n\nrepositories {\n    mavenCentral()\n}\n")
+                (
+                    "build.gradle.kts",
+                    "plugins {\n    java\n}\n\nrepositories {\n    mavenCentral()\n}\n",
+                )
             } else {
-                ("build.gradle", "plugins {\n    id 'java'\n}\n\nrepositories {\n    mavenCentral()\n}\n")
+                (
+                    "build.gradle",
+                    "plugins {\n    id 'java'\n}\n\nrepositories {\n    mavenCentral()\n}\n",
+                )
             };
             std::fs::write(dir.join(file), body)
                 .map_err(|e| format!("Could not write {file}: {e}"))?;
@@ -578,7 +643,8 @@ pub fn unlisted_maven_parent(dir: &Path) -> Option<PathBuf> {
 pub fn add_existing_module(dir: &Path) -> Result<PathBuf, String> {
     let parent = unlisted_maven_parent(dir).ok_or("This folder cannot be added as a module.")?;
     let pom_path = parent.join("pom.xml");
-    let pom = std::fs::read_to_string(&pom_path).map_err(|e| format!("Could not read pom.xml: {e}"))?;
+    let pom =
+        std::fs::read_to_string(&pom_path).map_err(|e| format!("Could not read pom.xml: {e}"))?;
     let updated = pom_with_module(&pom, name_of(dir)).ok_or("Already listed in the parent pom.")?;
     std::fs::write(&pom_path, updated).map_err(|e| format!("Could not update pom.xml: {e}"))?;
     Ok(parent)
@@ -644,8 +710,8 @@ fn replace_word(text: &str, from: &str, to: &str, skip_headers: bool) -> String 
         while let Some(at) = rest.find(from) {
             let before = rest[..at].chars().next_back();
             let after = rest[at + from.len()..].chars().next();
-            let ok = before.is_none_or(|c| !is_ident_char(c))
-                && after.is_none_or(|c| !is_ident_char(c));
+            let ok =
+                before.is_none_or(|c| !is_ident_char(c)) && after.is_none_or(|c| !is_ident_char(c));
             out.push_str(&rest[..at]);
             out.push_str(if ok { to } else { from });
             rest = &rest[at + from.len()..];
@@ -661,7 +727,11 @@ fn has_word(text: &str, word: &str) -> bool {
 
 fn package_line(text: &str) -> Option<String> {
     text.lines().find_map(|l| {
-        let name = l.trim().strip_prefix("package ")?.trim_end_matches(';').trim();
+        let name = l
+            .trim()
+            .strip_prefix("package ")?
+            .trim_end_matches(';')
+            .trim();
         (!name.is_empty()).then(|| name.to_string())
     })
 }
@@ -766,8 +836,12 @@ pub fn refactor_moved(roots: &[PathBuf], moved: &[MovedFile]) -> Vec<PathBuf> {
     }
     let mut plans: Vec<(&MovedFile, Plan)> = Vec::new();
     for m in moved {
-        let Some(old_dir) = m.old.parent() else { continue };
-        let Some(new_dir) = m.new.parent() else { continue };
+        let Some(old_dir) = m.old.parent() else {
+            continue;
+        };
+        let Some(new_dir) = m.new.parent() else {
+            continue;
+        };
         let old_name = m.old.file_stem().map(|s| s.to_string_lossy().into_owned());
         let new_name = m.new.file_stem().map(|s| s.to_string_lossy().into_owned());
         let (Some(old_name), Some(new_name)) = (old_name, new_name) else {
@@ -803,7 +877,9 @@ pub fn refactor_moved(roots: &[PathBuf], moved: &[MovedFile]) -> Vec<PathBuf> {
 
     // 1. The moved files themselves.
     for (m, plan) in &plans {
-        let Ok(text) = std::fs::read_to_string(&m.new) else { continue };
+        let Ok(text) = std::fs::read_to_string(&m.new) else {
+            continue;
+        };
         let mut out = set_package(&text, &plan.new_pkg);
         if plan.old_name != plan.new_name {
             out = replace_word(&out, &plan.old_name, &plan.new_name, true);
@@ -862,13 +938,17 @@ pub fn refactor_moved(roots: &[PathBuf], moved: &[MovedFile]) -> Vec<PathBuf> {
         }
     }
     for file in files {
-        let Ok(text) = std::fs::read_to_string(&file) else { continue };
+        let Ok(text) = std::fs::read_to_string(&file) else {
+            continue;
+        };
         let my_pkg = package_line(&text).unwrap_or_default();
         let mut out = text.clone();
         for (_, plan) in &plans {
             let old_fqn = fqn(&plan.old_pkg, &plan.old_name);
             let new_fqn = fqn(&plan.new_pkg, &plan.new_name);
-            let imported = out.lines().any(|l| l.trim() == format!("import {old_fqn};"));
+            let imported = out
+                .lines()
+                .any(|l| l.trim() == format!("import {old_fqn};"));
             let same_pkg_user = my_pkg == plan.old_pkg && !plan.old_pkg.is_empty()
                 || (plan.old_pkg.is_empty() && my_pkg.is_empty());
             let uses_simple = plan.old_name != plan.new_name || plan.old_pkg != plan.new_pkg;
@@ -879,7 +959,9 @@ pub fn refactor_moved(roots: &[PathBuf], moved: &[MovedFile]) -> Vec<PathBuf> {
                 if plan.old_name != plan.new_name {
                     out = replace_word(&out, &plan.old_name, &plan.new_name, true);
                 }
-                if same_pkg_user && !imported && plan.old_pkg != plan.new_pkg
+                if same_pkg_user
+                    && !imported
+                    && plan.old_pkg != plan.new_pkg
                     && has_word(&out, &plan.new_name)
                 {
                     out = add_import(&out, &new_fqn);
@@ -915,7 +997,10 @@ mod tests {
             Some(DirRole::Resources)
         );
         assert_eq!(root_kind(Path::new("/w/app/lib/java")), None);
-        assert_eq!(package_of(&main.join("com/foo")).as_deref(), Some("com.foo"));
+        assert_eq!(
+            package_of(&main.join("com/foo")).as_deref(),
+            Some("com.foo")
+        );
         assert_eq!(package_of(main).as_deref(), Some(""));
         assert_eq!(package_of(Path::new("/w/app/src/main")), None);
         assert_eq!(dir_role(&main.join("com")), Some(DirRole::Package));
@@ -1034,7 +1119,10 @@ mod tests {
         assert!(child.contains("<artifactId>shop</artifactId>"));
         assert!(child.contains("<artifactId>orders</artifactId>"));
         assert!(child.contains("spring-boot-starter"));
-        assert!(dir.join("src/main/java/com/acme/orders/OrdersApplication.java").is_file());
+        assert!(
+            dir.join("src/main/java/com/acme/orders/OrdersApplication.java")
+                .is_file()
+        );
         assert!(dir.join("src/test/java").is_dir());
         let parent = std::fs::read_to_string(tmp.path().join("pom.xml")).unwrap();
         assert!(parent.contains("<module>orders</module>"));
@@ -1091,7 +1179,10 @@ mod tests {
             &src.join("app/Util.java"),
             "package app;\n\npublic class Util {\n    Helper h;\n}\n",
         );
-        write(&src.join("app/Helper.java"), "package app;\n\nclass Helper {}\n");
+        write(
+            &src.join("app/Helper.java"),
+            "package app;\n\nclass Helper {}\n",
+        );
         write(
             &src.join("app/User.java"),
             "package app;\n\npublic class User {\n    Util u;\n}\n",
@@ -1143,7 +1234,10 @@ mod tests {
         let peer = std::fs::read_to_string(src.join("app/Peer.java")).unwrap();
         assert!(peer.contains("Fresh o = new Fresh();"), "{peer}");
         let far = std::fs::read_to_string(src.join("x/Far.java")).unwrap();
-        assert!(far.contains("import app.Fresh;") && far.contains("Fresh o;"), "{far}");
+        assert!(
+            far.contains("import app.Fresh;") && far.contains("Fresh o;"),
+            "{far}"
+        );
         assert!(far.contains("Older keep;"), "{far}");
     }
 
@@ -1151,8 +1245,14 @@ mod tests {
     fn renaming_a_package_folder_rewrites_every_file_in_it() {
         let tmp = tempfile::tempdir().unwrap();
         let src = tmp.path().join("m/src/main/java");
-        write(&src.join("old/A.java"), "package old;\n\npublic class A {\n    B b;\n}\n");
-        write(&src.join("old/B.java"), "package old;\n\npublic class B {}\n");
+        write(
+            &src.join("old/A.java"),
+            "package old;\n\npublic class A {\n    B b;\n}\n",
+        );
+        write(
+            &src.join("old/B.java"),
+            "package old;\n\npublic class B {}\n",
+        );
         write(
             &src.join("use/U.java"),
             "package use;\n\nimport old.A;\nimport old.B;\n\nclass U {}\n",
@@ -1166,7 +1266,10 @@ mod tests {
         // B moved together with A: no import of the old package appears.
         assert!(!a.contains("import old"), "{a}");
         let u = std::fs::read_to_string(src.join("use/U.java")).unwrap();
-        assert!(u.contains("import fresh.A;") && u.contains("import fresh.B;"), "{u}");
+        assert!(
+            u.contains("import fresh.A;") && u.contains("import fresh.B;"),
+            "{u}"
+        );
     }
 
     #[test]

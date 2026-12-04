@@ -556,7 +556,11 @@ spring:
         let eff = merge(&[var("NACOS_ADDR", "x", false)], &[], false);
         let missing = missing_placeholders(dir.path(), &eff, false, |_| true);
         assert_eq!(missing.len(), 3);
-        assert!(missing.iter().all(|x| x.provided == Provided::InheritedOnly));
+        assert!(
+            missing
+                .iter()
+                .all(|x| x.provided == Provided::InheritedOnly)
+        );
         let missing = missing_placeholders(dir.path(), &eff, false, |_| false);
         assert_eq!(missing.len(), 3);
         assert!(missing.iter().all(|x| x.provided == Provided::Nowhere));
@@ -578,7 +582,10 @@ spring:
         );
         assert_eq!(d[2].value, "http://nacos.example.invalid:8848");
         assert!(d[1].secret && !d[0].secret);
-        assert!(d.iter().all(|v| v.value.starts_with("your-") || v.value.contains(".invalid")));
+        assert!(
+            d.iter()
+                .all(|v| v.value.starts_with("your-") || v.value.contains(".invalid"))
+        );
         assert!(validate_list(&d, false).is_ok());
     }
 }
