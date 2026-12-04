@@ -3,6 +3,8 @@
 Newest first. Append **one** bullet per change here only — never duplicate in
 status, architecture, or design. See [README.md](README.md).
 
+- **2026-12-04** — Release prep v0.3.9: Windows Java task command fix; notes `docs/releases/v0.3.9.md`.
+- **2026-12-04** — Windows: Java tasks / services failed with `…\installation\"" was unexpected at this time` because the command line was passed to `cmd /C` as one argument and the PTY layer escapes inner quotes as `\"`, which `cmd` does not read. The line now goes into a temp `.cmd` file (`windows_task_script`, UTF-8 via `chcp 65001`) that `cmd /C` runs. Not run on Windows.
 - **2026-12-04** — Release prep v0.3.8: release workflow builds in parallel (separate `check` job for tests/clippy, per-architecture macOS build matrix, `macos` job only does `lipo` + sign + dmg via `PREBUILT_DIR`); notes `docs/releases/v0.3.8.md`.
 - **2026-12-04** — Release prep v0.3.7: Include in Start all, Allow multiple instances in Run options, Windows `*.old` cleanup retry; notes `docs/releases/v0.3.7.md`.
 - **2026-12-04** — Windows update: leftover `*.old` files were not removed because the single cleanup pass at launch ran while the old process still held them (and skipped non-exe/dll files). `cleanup_old_exe` now removes every `*.old` and retries in the background for a minute. Test `leftover_old_files_are_removed`; the locked-file retry is not run on Windows.

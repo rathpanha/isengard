@@ -232,9 +232,17 @@ fn shell_command(line: &str, jdk: Option<&Path>) -> TerminalCommand {
                 j.display()
             )
         });
+        // Never pass the line as an argument: the PTY layer quotes it with
+        // `\"`, which `cmd.exe` does not understand (`"-Dmaven.repo.local=C:\x"`
+        // breaks with `\"" was unexpected at this time`). A batch file has no
+        // such layer.
+        let script = windows_task_script(&format!("{set}{line}"));
         return TerminalCommand {
             program: PathBuf::from(default_shell()),
-            args: vec!["/C".into(), format!("{set}{line}")],
+            args: match script {
+                Some(file) => vec!["/C".into(), file.to_string_lossy().into_owned()],
+                None => vec!["/C".into(), format!("{set}{line}")],
+            },
             env: Vec::new(),
         };
     }
@@ -252,6 +260,21 @@ fn shell_command(line: &str, jdk: Option<&Path>) -> TerminalCommand {
         ],
         env: Vec::new(),
     }
+}
+
+/// Write `line` to a throwaway `.cmd` file in the temp dir (UTF-8, so paths
+/// with non-ASCII names survive). `None` when the file cannot be written.
+fn windows_task_script(line: &str) -> Option<PathBuf> {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let file = std::env::temp_dir().join(format!(
+        "isengard-task-{}-{}.cmd",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let text = format!("@echo off\r\nchcp 65001 >nul\r\n{line}\r\n");
+    std::fs::write(&file, text).ok()?;
+    Some(file)
 }
 
 /// Prefix of the copies of the user's variables that survive the shell's rc
@@ -672,6 +695,16 @@ mod tests {
             std::fs::write(dir.path().join(name), text).unwrap();
         }
         dir
+    }
+
+    #[test]
+    fn windows_script_keeps_quotes_and_backslashes_verbatim() {
+        let line = r#"set "JAVA_HOME=C:\jdk" && mvn "-Dmaven.repo.local=C:\New CTM\installation" compile"#;
+        let file = windows_task_script(line).unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        assert!(text.contains(&format!("{line}\r\n")));
+        assert!(text.starts_with("@echo off\r\n"));
     }
 
     #[test]
