@@ -3,6 +3,7 @@
 Newest first. Append **one** bullet per change here only — never duplicate in
 status, architecture, or design. See [README.md](README.md).
 
+- **2026-12-05** — Release prep v0.3.12: large-file mode (no language server / indent guides over 256 KB); notes `docs/releases/v0.3.12.md`.
 - **2026-12-05** — Large files: buffers over 256 KB (`document::LARGE_FILE_BYTES`; a 20k-line `pnpm-lock.yaml` is ~500 KB) open without a language server and without indent guides, skip the per-keystroke full-buffer copy for `did_change`, and show "Large file: language features off" in the status bar. Syntax highlighting stays (Kit already parses large buffers in the background). **The freeze itself was not reproduced:** `large_file_baseline` (ignored; `ISENGARD_LARGE_FILE=<path>`) opens a 15.7k-line lock file in ~26 ms and moves the cursor in ~3 ms headless, and the debug app showed no CPU spike on open; scrolling / typing in the real window was not driven (no input driver on Wayland here), so the language server is the suspect, not a confirmed cause. Test `large_file_threshold`.
 - **2026-12-05** — Release prep v0.3.11: config.json merge across windows, in-app one-window-per-folder, vertical terminal tabs; README refreshed; notes `docs/releases/v0.3.11.md`.
 - **2026-12-05** — README: "Why Isengard" now covers Java tooling, terminal / search / Source Control, and multi-window safety (it had not changed since 2026-10-30). `docs/README.md` has a new Releases rule: a release always reviews the root README.
