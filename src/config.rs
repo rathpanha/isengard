@@ -1078,6 +1078,29 @@ mod tests {
         assert_eq!(b.session("/x").unwrap().agent_chats[0].id, "late");
     }
 
+    /// Run in two processes at once (see `docs/architecture.md`): each owns one
+    /// session and saves 150 chats into it while the other does the same.
+    /// `ISENGARD_XPROC_CFG=/tmp/x/config.json ISENGARD_XPROC_ROLE=a|b cargo test -- --ignored xproc_writer`
+    #[test]
+    #[ignore = "driven by two processes, see doc comment"]
+    fn xproc_writer() {
+        let (Ok(path), Ok(role)) = (
+            std::env::var("ISENGARD_XPROC_CFG"),
+            std::env::var("ISENGARD_XPROC_ROLE"),
+        ) else {
+            return;
+        };
+        let path = PathBuf::from(path);
+        let mut config = AppConfig::load_from(&path);
+        let key = format!("/proj-{role}");
+        for n in 0..150 {
+            let mut session = config.session(&key).cloned().unwrap_or_default();
+            session.agent_chats.push(chat(&format!("{role}-{n}")));
+            config.put_session(key.clone(), session);
+            config.sync_to(&path).unwrap();
+        }
+    }
+
     #[test]
     fn lsp_settings_roundtrip() {
         let tmp = tempfile::tempdir().unwrap();
