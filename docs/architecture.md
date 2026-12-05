@@ -171,6 +171,14 @@ or filter warning output. `block v0.1.6` is upstream, not this package.
 
 Settings: `dirs::config_dir()/isengard/config.json` (macOS:
 `~/Library/Application Support/isengard/config.json`). Delete to reset.
+Several Isengard processes share this file, so `AppConfig::save` is a locked
+three-way merge (`config.json.lock`; `AppConfig::sync_to`): under the lock it
+re-reads the file and keeps only the keys (and, inside `sessions`, only the
+session keys) this process changed since it last read/wrote it (`disk_base`),
+takes everything else from disk, writes, and adopts the result.
+`refresh_from_disk` does the read half (called from `restore_session`). Opening
+a folder/workspace that another process already has open raises that window
+(`instance::forward_to_running`) instead of opening it twice.
 
 ### macOS
 

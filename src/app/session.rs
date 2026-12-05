@@ -179,6 +179,8 @@ impl IsengardApp {
 
     /// Reopens saved tabs (with cursor/scroll), expands dirs, and restores terminals.
     pub(super) fn restore_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Another window may have saved chats / tabs since this one started.
+        self.config.refresh_from_disk();
         let Some(key) = self.workspace.session_key() else {
             self.reset_layout_defaults();
             return;

@@ -613,6 +613,66 @@ pub struct AppConfig {
     pub recent_workspaces: Vec<PathBuf>,
     /// Last tabs + tree + terminal layout, keyed by workspace session key.
     pub sessions: BTreeMap<String, WorkspaceSession>,
+    /// What the file held when this process last read or wrote it; `save`
+    /// merges against it so another process's changes are not overwritten.
+    #[serde(skip)]
+    pub(crate) disk_base: DiskBase,
+}
+
+/// Snapshot of the on-disk config. Never affects equality of [`AppConfig`].
+#[derive(Debug, Clone, Default)]
+pub(crate) struct DiskBase(Option<serde_json::Value>);
+
+impl PartialEq for DiskBase {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+/// Three-way merge of one JSON object level: a key this process changed since
+/// `base` wins, every other key takes the value now on disk.
+fn merge_object(
+    mine: &serde_json::Map<String, serde_json::Value>,
+    base: &serde_json::Map<String, serde_json::Value>,
+    disk: &serde_json::Map<String, serde_json::Value>,
+) -> serde_json::Map<String, serde_json::Value> {
+    let mut out = serde_json::Map::new();
+    let keys: std::collections::BTreeSet<&String> =
+        mine.keys().chain(base.keys()).chain(disk.keys()).collect();
+    for key in keys {
+        let pick = if mine.get(key) != base.get(key) {
+            mine.get(key)
+        } else {
+            disk.get(key)
+        };
+        if let Some(value) = pick {
+            out.insert(key.clone(), value.clone());
+        }
+    }
+    out
+}
+
+/// Merge `mine` into `disk` relative to `base`; `sessions` is merged per key
+/// so two windows on different folders both keep their session.
+fn merge_config(
+    mine: &serde_json::Value,
+    base: &serde_json::Value,
+    disk: &serde_json::Value,
+) -> Option<serde_json::Value> {
+    let (mine, base, disk) = (mine.as_object()?, base.as_object()?, disk.as_object()?);
+    let mut out = merge_object(mine, base, disk);
+    let level = |m: &serde_json::Map<String, serde_json::Value>| {
+        m.get("sessions")
+            .and_then(|v| v.as_object())
+            .cloned()
+            .unwrap_or_default()
+    };
+    let (m, b, d) = (level(mine), level(base), level(disk));
+    out.insert(
+        "sessions".into(),
+        serde_json::Value::Object(merge_object(&m, &b, &d)),
+    );
+    Some(serde_json::Value::Object(out))
 }
 
 impl Default for AppConfig {
@@ -633,6 +693,7 @@ impl Default for AppConfig {
             recent_folders: Vec::new(),
             recent_workspaces: Vec::new(),
             sessions: BTreeMap::new(),
+            disk_base: DiskBase::default(),
         }
     }
 }
@@ -656,21 +717,74 @@ impl AppConfig {
 
     /// Loads settings, falling back to defaults if the file is missing or invalid.
     pub fn load_from(path: &Path) -> Self {
-        match std::fs::read(path) {
+        let mut config = match std::fs::read(path) {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|err| {
                 log::warn!("ignoring invalid config {}: {err}", path.display());
                 Self::default()
             }),
             Err(_) => Self::default(),
-        }
+        };
+        config.disk_base = DiskBase(serde_json::to_value(&config).ok());
+        config
     }
 
-    pub fn save(&self) {
+    pub fn save(&mut self) {
         if let Some(path) = Self::default_path()
-            && let Err(err) = self.save_to(&path)
+            && let Err(err) = self.sync_to(&path)
         {
             log::warn!("failed to save config: {err:#}");
         }
+    }
+
+    /// Re-read the file and fold in what other Isengard processes saved.
+    pub fn refresh_from_disk(&mut self) {
+        if let Some(path) = Self::default_path()
+            && let Err(err) = self.merge_disk(&path, false)
+        {
+            log::warn!("failed to refresh config: {err:#}");
+        }
+    }
+
+    /// Save without erasing other processes' changes: under a file lock, merge
+    /// what this process changed since it last read the file into what is on
+    /// disk now, write that, and adopt it.
+    pub fn sync_to(&mut self, path: &Path) -> anyhow::Result<()> {
+        self.merge_disk(path, true)
+    }
+
+    fn merge_disk(&mut self, path: &Path, write: bool) -> anyhow::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let lock = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(path.with_extension("json.lock"))?;
+        lock.lock()?;
+        let mine = serde_json::to_value(&*self)?;
+        let disk: Option<serde_json::Value> = std::fs::read(path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+        let merged = match (&self.disk_base.0, &disk) {
+            (Some(base), Some(disk)) => merge_config(&mine, base, disk),
+            _ => None,
+        };
+        if let Some(merged) = merged {
+            match serde_json::from_value::<AppConfig>(merged.clone()) {
+                Ok(config) => {
+                    *self = config;
+                    self.disk_base = DiskBase(serde_json::to_value(&*self).ok());
+                }
+                Err(err) => log::warn!("config merge failed, keeping local copy: {err}"),
+            }
+        }
+        if write {
+            self.save_to(path)?;
+            self.disk_base = DiskBase(serde_json::to_value(&*self).ok());
+        }
+        lock.unlock()?;
+        Ok(())
     }
 
     pub fn save_to(&self, path: &Path) -> anyhow::Result<()> {
@@ -882,6 +996,86 @@ mod tests {
         assert_eq!(entry.path(), Path::new("/code/app/main.rs"));
         assert_eq!(entry.view().cursor_line, 3);
         assert_eq!(entry.view().scroll_y, -40.0);
+    }
+
+    fn chat(id: &str) -> AgentChat {
+        AgentChat {
+            id: id.into(),
+            title: id.into(),
+            updated: 1,
+            ..Default::default()
+        }
+    }
+
+    fn two_processes(path: &Path) -> (AppConfig, AppConfig) {
+        let mut seed = AppConfig::default();
+        seed.put_session("/x".into(), WorkspaceSession::default());
+        seed.put_session("/y".into(), WorkspaceSession::default());
+        seed.sync_to(path).unwrap();
+        (AppConfig::load_from(path), AppConfig::load_from(path))
+    }
+
+    #[test]
+    fn two_processes_keep_each_others_chats() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.json");
+        let (mut a, mut b) = two_processes(&path);
+        let mut x = a.session("/x").cloned().unwrap();
+        x.agent_chats.push(chat("claude-chat"));
+        x.set_agent_slot(
+            "cursor-agent",
+            AgentSlotSession {
+                chats: vec![chat("cursor-chat")],
+                ..Default::default()
+            },
+        );
+        x.open_files
+            .push(OpenFileEntry::Path(PathBuf::from("/x/dirty.rs")));
+        a.put_session("/x".into(), x);
+        a.sync_to(&path).unwrap();
+        // B never saw A's write; its stale /x must not win.
+        let mut y = b.session("/y").cloned().unwrap();
+        y.sidebar_width = 321.;
+        b.put_session("/y".into(), y);
+        b.font_size = 19.;
+        b.sync_to(&path).unwrap();
+        let loaded = AppConfig::load_from(&path);
+        let x = loaded.session("/x").unwrap();
+        assert_eq!(x.agent_chats[0].id, "claude-chat");
+        assert_eq!(x.agent_slot("cursor-agent").chats[0].id, "cursor-chat");
+        assert_eq!(x.open_files.len(), 1);
+        assert_eq!(loaded.session("/y").unwrap().sidebar_width, 321.);
+        assert_eq!(loaded.font_size, 19.);
+        // B adopted A's work too.
+        assert_eq!(b.session("/x").unwrap().agent_chats[0].id, "claude-chat");
+    }
+
+    #[test]
+    fn stale_process_does_not_resurrect_removed_session() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.json");
+        let (mut a, mut b) = two_processes(&path);
+        a.sessions.remove("/x");
+        a.sync_to(&path).unwrap();
+        b.font_size = 18.;
+        b.sync_to(&path).unwrap();
+        let loaded = AppConfig::load_from(&path);
+        assert!(loaded.session("/x").is_none());
+        assert!(loaded.session("/y").is_some());
+        assert_eq!(loaded.font_size, 18.);
+    }
+
+    #[test]
+    fn refresh_picks_up_other_process_changes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.json");
+        let (mut a, mut b) = two_processes(&path);
+        let mut x = a.session("/x").cloned().unwrap();
+        x.agent_chats.push(chat("late"));
+        a.put_session("/x".into(), x);
+        a.sync_to(&path).unwrap();
+        b.merge_disk(&path, false).unwrap();
+        assert_eq!(b.session("/x").unwrap().agent_chats[0].id, "late");
     }
 
     #[test]

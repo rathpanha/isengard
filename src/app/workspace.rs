@@ -12,7 +12,16 @@ impl IsengardApp {
             );
             return;
         }
+        if self.raise_other_window(folder) {
+            return;
+        }
         self.request_switch(Switch::Folder(folder.to_path_buf()), window, cx);
+    }
+
+    /// Another Isengard process already has `path` open: bring it forward
+    /// instead of opening a second window on the same session.
+    fn raise_other_window(&self, path: &Path) -> bool {
+        !cfg!(test) && crate::instance::forward_to_running(path)
     }
 
     /// Replaces the workspace with the one saved in `file`.
@@ -22,6 +31,9 @@ impl IsengardApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.raise_other_window(file) {
+            return;
+        }
         match Workspace::load(file) {
             Ok(workspace) => self.request_switch(Switch::Workspace(workspace), window, cx),
             Err(err) => {
