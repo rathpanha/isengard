@@ -5,7 +5,9 @@ use std::path::PathBuf;
 use gpui_kit::component::{
     ActiveTheme as _, IconName, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
-    h_flex, v_flex,
+    h_flex, h_resizable,
+    resizable::resizable_panel,
+    v_flex,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use serde::Deserialize;
@@ -193,6 +195,8 @@ pub struct TerminalPanel {
     shell_env: Vec<(String, String)>,
     /// Window of the last task tab: stopped tabs close themselves through it.
     window: Option<AnyWindowHandle>,
+    /// Width of the vertical tab list (resizable; kept while the app runs).
+    tabs_width: f32,
 }
 
 impl TerminalPanel {
@@ -204,6 +208,7 @@ impl TerminalPanel {
             next_id: 1,
             shell_env: Vec::new(),
             window: None,
+            tabs_width: 168.,
         }
     }
 
@@ -800,128 +805,26 @@ impl Render for TerminalPanel {
         let active_id = self.tabs.get(self.active).map(|t| t.id);
         let active_view = self.tabs.get(self.active).map(|t| t.view.clone());
 
-        v_flex()
+        let panel = cx.entity().downgrade();
+        let tabs_width = px(self.tabs_width);
+        let terminal_pane = div()
             .size_full()
-            .bg(cx.theme().sidebar)
-            .border_t_1()
+            .min_w_0()
+            .when_some(active_view, |this, view| this.child(view));
+        let tab_list = v_flex()
+            .size_full()
+            .border_l_1()
             .border_color(cx.theme().border)
             .child(
                 h_flex()
                     .w_full()
                     .items_center()
+                    .justify_end()
                     .gap_1()
                     .px_2()
                     .py_1()
                     .border_b_1()
                     .border_color(cx.theme().border)
-                    .child({
-                        let mut tab_els: Vec<AnyElement> = self
-                            .tabs
-                            .iter()
-                            .map(|tab| {
-                                let id = tab.id;
-                                let before_id = id;
-                                let selected = Some(id) == active_id;
-                                let title = tab.title.clone();
-                                let drag = TerminalTabDrag {
-                                    id,
-                                    title: SharedString::from(title.clone()),
-                                };
-                                h_flex()
-                                    .id(ElementId::Name(SharedString::from(format!(
-                                        "term-tab-{id}"
-                                    ))))
-                                    .items_center()
-                                    .gap_1()
-                                    .px_2()
-                                    .cursor_pointer()
-                                    .rounded(cx.theme().radius)
-                                    .when(selected, |this| this.bg(cx.theme().muted))
-                                    .on_drag(drag, |drag, _, _, cx| {
-                                        cx.new(|_| TabDragPreview::new(drag.title.clone()))
-                                    })
-                                    .drag_over::<TerminalTabDrag>(|this, _, _, cx| {
-                                        this.border_l_2().border_color(cx.theme().drag_border)
-                                    })
-                                    .on_drop(cx.listener(
-                                        move |this, drag: &TerminalTabDrag, window, cx| {
-                                            this.drop_tab_before(drag.id, before_id, window, cx);
-                                            window.dispatch_action(
-                                                Box::new(crate::app::TerminalTabsChanged),
-                                                cx,
-                                            );
-                                        },
-                                    ))
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.select_tab(id, window, cx);
-                                        window.dispatch_action(
-                                            Box::new(crate::app::TerminalTabsChanged),
-                                            cx,
-                                        );
-                                    }))
-                                    .child(
-                                        h_flex()
-                                            .items_center()
-                                            .gap_1()
-                                            .text_sm()
-                                            .text_color(if selected {
-                                                cx.theme().foreground
-                                            } else {
-                                                cx.theme().muted_foreground
-                                            })
-                                            .child(IconName::SquareTerminal)
-                                            .child(title),
-                                    )
-                                    .child(
-                                        Button::new(SharedString::from(format!(
-                                            "term-tab-close-{id}"
-                                        )))
-                                        .ghost()
-                                        .cursor_pointer()
-                                        .xsmall()
-                                        .icon(IconName::Close)
-                                        .tooltip("Close Terminal")
-                                        .on_click(
-                                            cx.listener(move |_, _, window, cx| {
-                                                window.dispatch_action(
-                                                    Box::new(CloseTerminalTab { id }),
-                                                    cx,
-                                                );
-                                            }),
-                                        ),
-                                    )
-                                    .into_any_element()
-                            })
-                            .collect();
-                        tab_els.push(
-                            div()
-                                .id("terminal-tabs-end")
-                                .h_full()
-                                .flex_1()
-                                .min_w_16()
-                                .drag_over::<TerminalTabDrag>(|this, _, _, cx| {
-                                    this.bg(cx.theme().drop_target)
-                                })
-                                .on_drop(cx.listener(
-                                    move |this, drag: &TerminalTabDrag, window, cx| {
-                                        this.drop_tab_at_end(drag.id, window, cx);
-                                        window.dispatch_action(
-                                            Box::new(crate::app::TerminalTabsChanged),
-                                            cx,
-                                        );
-                                    },
-                                ))
-                                .into_any_element(),
-                        );
-                        h_flex()
-                            .id("terminal-tabs")
-                            .flex_1()
-                            .min_w_0()
-                            .items_center()
-                            .gap_1()
-                            .overflow_x_scroll()
-                            .children(tab_els)
-                    })
                     .child(
                         Button::new("terminal-new")
                             .ghost()
@@ -945,12 +848,122 @@ impl Render for TerminalPanel {
                             }),
                     ),
             )
-            .child(
-                div()
+            .child({
+                let mut tab_els: Vec<AnyElement> = self
+                    .tabs
+                    .iter()
+                    .map(|tab| {
+                        let id = tab.id;
+                        let before_id = id;
+                        let selected = Some(id) == active_id;
+                        let title = tab.title.clone();
+                        let drag = TerminalTabDrag {
+                            id,
+                            title: SharedString::from(title.clone()),
+                        };
+                        h_flex()
+                            .w_full()
+                            .py_0p5()
+                            .id(ElementId::Name(SharedString::from(format!(
+                                "term-tab-{id}"
+                            ))))
+                            .items_center()
+                            .gap_1()
+                            .px_2()
+                            .cursor_pointer()
+                            .rounded(cx.theme().radius)
+                            .when(selected, |this| this.bg(cx.theme().muted))
+                            .on_drag(drag, |drag, _, _, cx| {
+                                cx.new(|_| TabDragPreview::new(drag.title.clone()))
+                            })
+                            .drag_over::<TerminalTabDrag>(|this, _, _, cx| {
+                                this.border_t_2().border_color(cx.theme().drag_border)
+                            })
+                            .on_drop(cx.listener(
+                                move |this, drag: &TerminalTabDrag, window, cx| {
+                                    this.drop_tab_before(drag.id, before_id, window, cx);
+                                    window.dispatch_action(
+                                        Box::new(crate::app::TerminalTabsChanged),
+                                        cx,
+                                    );
+                                },
+                            ))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.select_tab(id, window, cx);
+                                window
+                                    .dispatch_action(Box::new(crate::app::TerminalTabsChanged), cx);
+                            }))
+                            .child(
+                                h_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .items_center()
+                                    .gap_1()
+                                    .text_sm()
+                                    .text_color(if selected {
+                                        cx.theme().foreground
+                                    } else {
+                                        cx.theme().muted_foreground
+                                    })
+                                    .child(IconName::SquareTerminal)
+                                    .child(title),
+                            )
+                            .child(
+                                Button::new(SharedString::from(format!("term-tab-close-{id}")))
+                                    .ghost()
+                                    .cursor_pointer()
+                                    .xsmall()
+                                    .icon(IconName::Close)
+                                    .tooltip("Close Terminal")
+                                    .on_click(cx.listener(move |_, _, window, cx| {
+                                        window
+                                            .dispatch_action(Box::new(CloseTerminalTab { id }), cx);
+                                    })),
+                            )
+                            .into_any_element()
+                    })
+                    .collect();
+                tab_els.push(
+                    div()
+                        .id("terminal-tabs-end")
+                        .w_full()
+                        .flex_1()
+                        .min_h_8()
+                        .drag_over::<TerminalTabDrag>(|this, _, _, cx| {
+                            this.bg(cx.theme().drop_target)
+                        })
+                        .on_drop(
+                            cx.listener(move |this, drag: &TerminalTabDrag, window, cx| {
+                                this.drop_tab_at_end(drag.id, window, cx);
+                                window
+                                    .dispatch_action(Box::new(crate::app::TerminalTabsChanged), cx);
+                            }),
+                        )
+                        .into_any_element(),
+                );
+                v_flex()
+                    .id("terminal-tabs")
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .when_some(active_view, |this, view| this.child(view)),
+                    .p_1()
+                    .overflow_y_scroll()
+                    .children(tab_els)
+            });
+        h_resizable("terminal-tabs-split")
+            .on_resize(move |state, _, cx| {
+                let width = state.read(cx).sizes().get(1).map(|w| f32::from(*w));
+                if let Some(w) = width {
+                    let _ = panel.update(cx, |this, _| this.tabs_width = w.clamp(100., 600.));
+                }
+            })
+            .child(resizable_panel().child(terminal_pane))
+            .child(
+                resizable_panel()
+                    .size(tabs_width)
+                    .size_range(px(100.)..px(600.))
+                    .child(tab_list),
             )
             .into_any_element()
     }

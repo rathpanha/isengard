@@ -3,6 +3,7 @@
 Newest first. Append **one** bullet per change here only — never duplicate in
 status, architecture, or design. See [README.md](README.md).
 
+- **2026-12-05** — Terminal panel: tabs are now a vertical list on the right (with New / Minimize above it) instead of a horizontal strip above the terminal. The list width is resizable by dragging its divider (Kit `h_resizable`). Layout only; compiled + clippy clean, not driven by hand.
 - **2026-12-04** — Release prep v0.3.10: Java quick-fix menu, per-type Java file icons, Windows Stop fix; notes `docs/releases/v0.3.10.md`.
 - **2026-12-04** — Windows: Stop on a service hung on "Terminate batch job (Y/N)?" (Ctrl+C reaches the task `.cmd` and `mvn.cmd`; typing `y` did not free it). Stop now answers the prompt itself and, after 10 s, kills the whole process tree with `taskkill /T /F`; closing a tab / quitting kills the tree too (before, only `cmd.exe` died and `java` kept the port). Not run on Windows; only the `taskkill` call was type-checked for the Windows target.
 - **2026-12-04** — Quick fixes: "Add constructor…" failed with "code action has no edit or command" — jdtls code actions are handles into one request and any `didChange` (hover / completion send one) voids them; resolve now retries with a fresh request. New own action "Add public no-args constructor to <Super>" (`lsp/super_ctor.rs`, superclass located via go-to-definition). `jdtls_features` checks: stale handle, constructor fix across modules, super-ctor edit; unit tests in `super_ctor.rs`.

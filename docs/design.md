@@ -314,8 +314,9 @@ Add a row here whenever a new shared component is created.
   underline clear of the glyphs (`font_size` + 5px) + pointer cursor;
   Ctrl/Cmd+click opens `http(s)://` / `www.` / OSC-8 links in the system
   browser.
-  Header: tab strip (title = folder name; drag to reorder within the strip) +
-  `Plus` (new) + `Minus` (minimize).
+  Tabs are a **vertical list** on the right (default 168px, drag the divider to resize, 100–600px, kept while the app runs; `border_l`; title = folder
+  name; drag to reorder, drop target is a top `drag_border`), under a small
+  header with `Plus` (new) + `Minus` (minimize). Terminal fills the rest.
   Toggle (`Ctrl+\`` / status-bar) shows/hides without spawning; if no sessions
   yet, creates the first. **New Terminal** (`Ctrl+Shift+\`` / `Plus` / View menu)
   always spawns a tab. Multi-root: root picker only when creating a session
