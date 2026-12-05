@@ -22,6 +22,17 @@ Ships for **Linux** (`.deb`, `.rpm`, and a binary tarball), **macOS** (universal
   model for quiet jobs (titles, Improve, Git Suggest), and Fast / Context /
   Effort (plus Opus Plan on Claude) without digging through the agent’s own
   settings.
+- **Java without the setup** — Eclipse JDT LS IntelliSense (Lombok and
+  MapStruct work), JDKs found on your machine with a per-workspace picker,
+  Maven and Gradle tasks, and a Services menu that starts, stops and restarts
+  your `main` classes with their own environment variables (secrets masked).
+  Quick fixes on `Alt+Enter`, per-type file icons, and Windows-aware Stop.
+- **The rest of the daily loop** — multi-tab terminal (tabs in a resizable
+  vertical list), project search, and Source Control with stacked multi-root
+  repos, all in the same window.
+- **Several windows, one config** — one window per folder (opening it again
+  raises the existing one), and `config.json` saves merge instead of
+  overwriting, so chats, tabs, and unsaved text survive many windows.
 - **Tools stay in the app** — Bun, language servers, and agent adapters
   (Claude + Cursor CLI) install under Isengard’s data folder — not
   `npm -g` / brew / Cursor.app into your toolchain. Bun also formats

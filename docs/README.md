@@ -38,6 +38,16 @@ components only; do not hand-build widgets the library already provides.
      [credits.md](credits.md) (plus keep the license file next to the asset)
 2. Append **one** bullet to [changelog.md](changelog.md) only (newest first).
 
+### Releases
+
+When asked to prepare or apply a release, **always review the root
+[README.md](../README.md) too**: compare its "Why Isengard" bullets and install
+sections with the release notes since it was last touched
+(`git log -1 -- README.md`) and update them for every user-visible feature,
+platform or install change. Do this in the release commit, alongside
+`Cargo.toml` / `Cargo.lock`, `docs/releases/<tag>.md`, the changelog bullet and
+`status.md`. If nothing needs changing, say so in the reply.
+
 ### Cargo warnings
 
 Agents must **fix** warnings in the `isengard` package (not mute Cargo).
