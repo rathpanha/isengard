@@ -38,6 +38,16 @@ pub fn image_mime(path: &Path) -> Option<&'static str> {
         })
 }
 
+/// Buffers above this size open in large-file mode: no language server, no
+/// indent guides (matches Kit's synchronous-parse cutoff). A 20k-line lock file
+/// is ~500 KB.
+pub const LARGE_FILE_BYTES: usize = 256 * 1024;
+
+/// True when a buffer of `len` bytes should skip the heavy per-edit features.
+pub fn is_large(len: usize) -> bool {
+    len > LARGE_FILE_BYTES
+}
+
 /// Reads a file for editing. Fails for files that are not valid UTF-8 text.
 pub fn read_text(path: &Path) -> anyhow::Result<String> {
     let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
@@ -178,6 +188,12 @@ mod tests {
         let path = tmp.path().join("app.js");
         write_text(&path, "const x = 1;\n").unwrap();
         assert_eq!(read_text(&path).unwrap(), "const x = 1;\n");
+    }
+
+    #[test]
+    fn large_file_threshold() {
+        assert!(!is_large(LARGE_FILE_BYTES));
+        assert!(is_large(LARGE_FILE_BYTES + 1));
     }
 
     #[test]

@@ -626,6 +626,11 @@ What works today:
 
 ## Known issues / TODO
 
+- Large files (> 256 KB, e.g. `pnpm-lock.yaml`): open as plain highlighted text
+  with no language server and no indent guides. Reported to freeze the app;
+  not reproduced headless or on open, so whether the language server was the
+  cause is unconfirmed. If it still stalls, profile scrolling and typing in the
+  real window (`large_file_baseline` is the starting point).
 - Java: jdtls still writes error-stub classes into `target/classes` when a build
   has unresolved types (no jdtls option stops it). Running a Maven task from
   the app auto-prepends `clean` when it finds stubs in the build folder; stubs

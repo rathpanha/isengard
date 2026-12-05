@@ -791,6 +791,13 @@ impl IsengardApp {
                             format!("Spaces: {}", indent.tab_size)
                         })
                     })
+                    .when(document::is_large(state.read(cx).text().len()), |this| {
+                        this.child(
+                            div()
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Large file: language features off"),
+                        )
+                    })
                     .child(tab.language().unwrap().display_name())
                 } else {
                     this.child("Image")

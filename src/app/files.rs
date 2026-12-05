@@ -53,11 +53,12 @@ impl IsengardApp {
 
         let language = Language::from_path(path);
         let indent = self.editor_tab_size(&text);
+        let large = document::is_large(text.len());
         let state = cx.new(|cx| {
             EditorState::new(window, cx)
                 .language(language.highlighter_name())
                 .line_number(true)
-                .indent_guides(true)
+                .indent_guides(!large)
                 .soft_wrap(false)
                 .tab_size(indent)
                 .default_value(text)
@@ -79,7 +80,11 @@ impl IsengardApp {
                         // Editing pins a preview tab (VS Code behaviour).
                         tab.preview = false;
                     }
-                    if let Some(path) = path {
+                    // Large buffers are never attached to a language server;
+                    // skip the full-buffer copy on every keystroke.
+                    if let Some(path) = path
+                        && !document::is_large(state.read(cx).text().len())
+                    {
                         let text = state.read(cx).value().to_string();
                         this.lsp.did_change(&path, &text);
                     }

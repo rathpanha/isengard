@@ -188,6 +188,11 @@ impl IsengardApp {
         if crate::lsp::is_library_source(path) {
             return;
         }
+        // Large files (lock files, bundles) stay plain text: the server would
+        // re-parse the whole document on every edit.
+        if document::is_large(state.read(cx).text().len()) {
+            return;
+        }
         self.lsp.set_settings(self.effective_config().lsp.clone());
         self.lsp.set_folders(self.workspace.folders().to_vec());
         if language == Language::Java {

@@ -6751,3 +6751,49 @@ fn env_variable_icons_are_bundled() {
         );
     }
 }
+
+/// Timing baseline for opening and editing a very large file.
+/// `cargo test -- --ignored --nocapture large_file_baseline`
+/// `ISENGARD_LARGE_FILE=/path/to/pnpm-lock.yaml` uses a real file instead of
+/// the generated 20k-line YAML.
+#[gpui_kit::test]
+#[ignore]
+fn large_file_baseline(cx: &mut TestAppContext) {
+    use std::time::Instant;
+
+    let h = Harness::new(cx);
+    let path = match std::env::var_os("ISENGARD_LARGE_FILE") {
+        Some(p) => PathBuf::from(p),
+        None => {
+            let mut text = String::new();
+            for i in 0..4000 {
+                text.push_str(&format!(
+                    "  /pkg-{i}@1.0.{i}:\n    resolution: {{integrity: sha512-abcdefghijklmnopqrstuvwxyz{i}}}\n    dependencies:\n      dep-a: 1.0.0\n      dep-b: 2.0.0\n"
+                ));
+            }
+            h.file("big.yaml", &text)
+        }
+    };
+    let lines = std::fs::read_to_string(&path).map_or(0, |t| t.lines().count());
+    println!("file: {} ({lines} lines)", path.display());
+
+    let t = Instant::now();
+    h.open(&path, cx);
+    println!("open_file + settle: {:?}", t.elapsed());
+
+    let t = Instant::now();
+    for _ in 0..50 {
+        h.press("down", cx);
+    }
+    println!("50 cursor moves: {:?}", t.elapsed());
+
+    let t = Instant::now();
+    for _ in 0..20 {
+        h.input("x", cx);
+    }
+    println!("20 keystrokes: {:?}", t.elapsed());
+
+    let t = Instant::now();
+    h.press("secondary-end", cx);
+    println!("jump to end: {:?}", t.elapsed());
+}
