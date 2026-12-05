@@ -1,6 +1,6 @@
 //! Thin CLI wrapper around system `git` (no libgit).
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// One dirty / untracked / renamed path in a repo.
@@ -207,9 +207,11 @@ fn read_worktree(repo: &Path, rel_path: &str) -> String {
     std::fs::read_to_string(&abs).unwrap_or_default()
 }
 
-/// Unique Git toplevels covering `folders` (shared `.git` → one entry).
+/// Unique Git toplevels covering `folders` (shared `.git` → one entry), in
+/// workspace folder order (the first folder that maps to a repo decides its place).
 pub fn discover_repos(folders: &[PathBuf]) -> Vec<PathBuf> {
-    let mut by_canon: BTreeMap<PathBuf, PathBuf> = BTreeMap::new();
+    let mut seen: HashSet<PathBuf> = HashSet::new();
+    let mut repos = Vec::new();
     for folder in folders {
         if !folder.is_dir() {
             continue;
@@ -219,9 +221,11 @@ pub fn discover_repos(folders: &[PathBuf]) -> Vec<PathBuf> {
         };
         let root = PathBuf::from(toplevel);
         let key = root.canonicalize().unwrap_or_else(|_| root.clone());
-        by_canon.entry(key).or_insert(root);
+        if seen.insert(key) {
+            repos.push(root);
+        }
     }
-    by_canon.into_values().collect()
+    repos
 }
 
 /// Branch name + porcelain status for `root`.
@@ -1370,6 +1374,36 @@ DD both_deleted.rs\n";
         assert_eq!(repos.len(), 1);
         let canon = root.canonicalize().unwrap();
         assert_eq!(repos[0].canonicalize().unwrap(), canon);
+    }
+
+    #[test]
+    fn discover_repos_follows_folder_order() {
+        let tmp = tempfile::tempdir().unwrap();
+        let z = tmp.path().join("z");
+        let a = tmp.path().join("a");
+        for dir in [&z, &a] {
+            fs::create_dir_all(dir).unwrap();
+            assert!(
+                Command::new("git")
+                    .args(["init", "-q"])
+                    .current_dir(dir)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+        let canon = |repos: Vec<PathBuf>| -> Vec<PathBuf> {
+            repos
+                .into_iter()
+                .map(|p| p.canonicalize().unwrap())
+                .collect()
+        };
+        let (zc, ac) = (z.canonicalize().unwrap(), a.canonicalize().unwrap());
+        assert_eq!(
+            canon(discover_repos(&[z.clone(), a.clone()])),
+            vec![zc.clone(), ac.clone()]
+        );
+        assert_eq!(canon(discover_repos(&[a, z])), vec![ac, zc]);
     }
 
     #[test]
