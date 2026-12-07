@@ -311,9 +311,13 @@ src/
 │   ├── terminal_cwd.rs  multi-root “Open Terminal in…” picker
 │   ├── chrome.rs        sidebar toggle, About, config, quit
 │   ├── update.rs        update / download / password-install / restart dialogs
+│   ├── screenshot.rs    status-bar camera popover, delayed capture, editor dialog (`ShotEditor`: pen / crop / copy)
 │   ├── render.rs        title/sidebar/editor/status-bar paint + `Render`
 │   ├── welcome.rs       welcome screen (start actions + recent folders)
 │   └── ui_tests.rs      headless `#[gpui_kit::test]` coverage (Harness)
+├── screenshot.rs        screen capture (`xcap`, macOS + Windows only; Linux stub —
+│                        it links pipewire unconditionally) + `flatten` / `crop` /
+│                        `to_png` on `RgbaImage`; no GPUI
 ├── update.rs            release lookup (GitHub API), install-kind detection,
 │                        asset pick, download + minisign/SHA-256 verify,
 │                        in-place / MacApp / WinExe / package install (no UI)

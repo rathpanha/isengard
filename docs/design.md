@@ -73,7 +73,9 @@ section here.
     `top: 18px`, which does not vertically centre with one-line text.
 - **Modal dialogs** sit in the middle of the window — wrap every
   `open_dialog` with `components::center_dialog`. Context menus stay
-  click-anchored. **No enter/exit motion and no panel drop shadow.** The
+  click-anchored. Exception: the tall Screenshot editor dialog uses
+  `margin_top(24)` instead (`center_dialog` centres a ~180 px dialog) and sizes
+  its image to the window. **No enter/exit motion and no panel drop shadow.** The
   dialog host is clipped to the Linux CSD content frame (not the full
   viewport) so the dim overlay cannot paint into the transparent
   window-shadow padding. Patch lives in `vendor/gpui-component`. Toasts keep

@@ -53,6 +53,12 @@ License: [`assets/icons/material/LICENSE`](../assets/icons/material/LICENSE).
   [Mixkit](https://mixkit.co/free-sound-effects/), used under the
   [Mixkit Sound Effects Free License](https://mixkit.co/license/#sfxFree).
 
+## Screen capture
+
+| Project | Who | License | How we use it |
+| --- | --- | --- | --- |
+| [xcap](https://github.com/nashaofu/xcap) | [nashaofu](https://github.com/nashaofu) | Apache-2.0 | Display / window capture for the screenshot tool (macOS, Windows) |
+
 ## JS runtime (not linked into the binary)
 
 | Project | Who | License | How we use it |

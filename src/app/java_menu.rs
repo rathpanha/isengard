@@ -52,7 +52,7 @@ impl MenuActions {
 
 /// Left-aligned, full-width menu row. Kit's label-only `Button` centres its
 /// text, so menus built from it would not line up with icon rows.
-fn menu_row(id: impl Into<ElementId>, cx: &App) -> Stateful<Div> {
+pub(super) fn menu_row(id: impl Into<ElementId>, cx: &App) -> Stateful<Div> {
     let hover = cx.theme().accent.opacity(0.15);
     h_flex()
         .id(id)
@@ -78,7 +78,7 @@ fn plain_row(id: impl Into<ElementId>) -> Stateful<Div> {
         .text_sm()
 }
 
-fn menu_heading(text: impl Into<SharedString>, cx: &App) -> Div {
+pub(super) fn menu_heading(text: impl Into<SharedString>, cx: &App) -> Div {
     div()
         .px_2()
         .py_1()

@@ -1,0 +1,297 @@
+//! Screen capture and the pixel edits (pen, crop, PNG) behind the screenshot
+//! tool. No GPUI in here — the UI lives in `app/screenshot.rs`.
+//!
+//! Capture uses `xcap` on macOS / Windows. Linux has no backend: `xcap` links
+//! pipewire there unconditionally (libpipewire-dev + clang at build time), so
+//! the Linux functions report "not supported" instead.
+// ponytail: Linux stub; upgrade path is enabling xcap there once CI installs pipewire.
+
+use std::io::Cursor;
+
+use anyhow::Result;
+use image::{ImageFormat, Rgba, RgbaImage, imageops};
+
+#[derive(Clone, Debug)]
+pub struct DisplayInfo {
+    pub id: u32,
+    pub label: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct WindowInfo {
+    pub id: u32,
+    pub label: String,
+}
+
+/// One pen stroke in image pixel space.
+#[derive(Clone, Debug)]
+pub struct Stroke {
+    pub points: Vec<(f32, f32)>,
+    pub color: [u8; 4],
+    pub width: f32,
+}
+
+/// Pixel rectangle (top-left origin).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PxRect {
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+mod backend {
+    use super::*;
+    use anyhow::anyhow;
+    use xcap::{Monitor, Window};
+
+    pub fn supported() -> bool {
+        true
+    }
+
+    pub fn list_displays() -> Result<Vec<DisplayInfo>> {
+        let mut out = Vec::new();
+        for m in Monitor::all()? {
+            let (w, h) = (m.width()?, m.height()?);
+            let name = m.friendly_name().or_else(|_| m.name()).unwrap_or_default();
+            out.push(DisplayInfo {
+                id: m.id()?,
+                label: format!("{name} · {w}×{h}"),
+            });
+        }
+        Ok(out)
+    }
+
+    /// Pids of apps with a Dock icon. The Dock, Notification Center, Control
+    /// Center and friends own on-screen windows too, but are background apps.
+    #[cfg(target_os = "macos")]
+    fn regular_app_pids() -> Option<std::collections::HashSet<u32>> {
+        use objc2_app_kit::{NSApplicationActivationPolicy, NSWorkspace};
+        let apps = NSWorkspace::sharedWorkspace().runningApplications();
+        Some(
+            apps.iter()
+                .filter(|a| a.activationPolicy() == NSApplicationActivationPolicy::Regular)
+                .map(|a| a.processIdentifier() as u32)
+                .collect(),
+        )
+    }
+
+    // ponytail: Windows lists every titled top-level window; upgrade = skip
+    // tool / cloaked windows.
+    #[cfg(not(target_os = "macos"))]
+    fn regular_app_pids() -> Option<std::collections::HashSet<u32>> {
+        None
+    }
+
+    pub fn list_windows() -> Result<Vec<WindowInfo>> {
+        let mut out = Vec::new();
+        let regular = regular_app_pids();
+        for w in Window::all()? {
+            if let Some(pids) = &regular
+                && !w.pid().is_ok_and(|p| pids.contains(&p))
+            {
+                continue;
+            }
+            // Skip menu-bar / helper windows: minimized, tiny or untitled.
+            let (Ok(title), Ok(app)) = (w.title(), w.app_name()) else {
+                continue;
+            };
+            if title.is_empty()
+                || w.is_minimized().unwrap_or(true)
+                || w.width().unwrap_or(0) < 64
+                || w.height().unwrap_or(0) < 64
+            {
+                continue;
+            }
+            out.push(WindowInfo {
+                id: w.id()?,
+                label: if app == title {
+                    app
+                } else {
+                    format!("{app} — {title}")
+                },
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn capture_display(id: u32) -> Result<RgbaImage> {
+        for m in Monitor::all()? {
+            if m.id()? == id {
+                return Ok(m.capture_image()?);
+            }
+        }
+        Err(anyhow!("display {id} is gone"))
+    }
+
+    pub fn capture_window(id: u32) -> Result<RgbaImage> {
+        for w in Window::all()? {
+            if w.id()? == id {
+                return Ok(w.capture_image()?);
+            }
+        }
+        Err(anyhow!("window {id} is gone"))
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+mod backend {
+    use super::*;
+
+    pub fn supported() -> bool {
+        false
+    }
+
+    fn unsupported<T>() -> Result<T> {
+        Err(anyhow::anyhow!(
+            "screenshots are not supported on this platform yet"
+        ))
+    }
+
+    pub fn list_displays() -> Result<Vec<DisplayInfo>> {
+        unsupported()
+    }
+    pub fn list_windows() -> Result<Vec<WindowInfo>> {
+        unsupported()
+    }
+    pub fn capture_display(_: u32) -> Result<RgbaImage> {
+        unsupported()
+    }
+    pub fn capture_window(_: u32) -> Result<RgbaImage> {
+        unsupported()
+    }
+}
+
+pub use backend::{capture_display, capture_window, list_displays, list_windows, supported};
+
+/// Stamps every stroke onto `img` (filled discs along each segment).
+pub fn flatten(img: &mut RgbaImage, strokes: &[Stroke]) {
+    for s in strokes {
+        let r = (s.width / 2.).max(0.5);
+        let color = Rgba(s.color);
+        let mut prev: Option<(f32, f32)> = None;
+        for &p in &s.points {
+            let a = prev.unwrap_or(p);
+            let steps = ((p.0 - a.0).hypot(p.1 - a.1) / (r * 0.5)).ceil().max(1.) as u32;
+            for i in 0..=steps {
+                let t = i as f32 / steps as f32;
+                stamp(img, a.0 + (p.0 - a.0) * t, a.1 + (p.1 - a.1) * t, r, color);
+            }
+            prev = Some(p);
+        }
+    }
+}
+
+fn stamp(img: &mut RgbaImage, cx: f32, cy: f32, r: f32, color: Rgba<u8>) {
+    let (w, h) = (img.width() as f32, img.height() as f32);
+    let (x0, x1) = ((cx - r).floor().max(0.), (cx + r).ceil().min(w - 1.));
+    let (y0, y1) = ((cy - r).floor().max(0.), (cy + r).ceil().min(h - 1.));
+    let (mut y, x_start) = (y0, x0);
+    while y <= y1 {
+        let mut x = x_start;
+        while x <= x1 {
+            if (x - cx).powi(2) + (y - cy).powi(2) <= r * r {
+                img.put_pixel(x as u32, y as u32, color);
+            }
+            x += 1.;
+        }
+        y += 1.;
+    }
+}
+
+/// Crops to `rect` clamped to the image; `None` when nothing is left.
+pub fn crop(img: &RgbaImage, rect: PxRect) -> Option<RgbaImage> {
+    let x = rect.x.min(img.width());
+    let y = rect.y.min(img.height());
+    let w = rect.w.min(img.width() - x);
+    let h = rect.h.min(img.height() - y);
+    (w > 0 && h > 0).then(|| imageops::crop_imm(img, x, y, w, h).to_image())
+}
+
+pub fn to_png(img: &RgbaImage) -> Result<Vec<u8>> {
+    let mut out = Cursor::new(Vec::new());
+    img.write_to(&mut out, ImageFormat::Png)?;
+    Ok(out.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn blank(w: u32, h: u32) -> RgbaImage {
+        RgbaImage::from_pixel(w, h, Rgba([255, 255, 255, 255]))
+    }
+
+    #[test]
+    fn flatten_draws_a_connected_line_and_clips_at_edges() {
+        let mut img = blank(20, 20);
+        let red = [255, 0, 0, 255];
+        flatten(
+            &mut img,
+            &[Stroke {
+                points: vec![(2., 10.), (18., 10.), (40., 10.)],
+                color: red,
+                width: 3.,
+            }],
+        );
+        assert_eq!(img.get_pixel(2, 10).0, red);
+        assert_eq!(img.get_pixel(10, 10).0, red, "gap between points");
+        assert_eq!(
+            img.get_pixel(19, 10).0,
+            red,
+            "reaches the edge, no panic past it"
+        );
+        assert_eq!(img.get_pixel(10, 3).0, [255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn crop_offsets_clamps_and_rejects_empty() {
+        let mut img = blank(10, 10);
+        img.put_pixel(4, 5, Rgba([1, 2, 3, 255]));
+        let c = crop(
+            &img,
+            PxRect {
+                x: 4,
+                y: 5,
+                w: 3,
+                h: 2,
+            },
+        )
+        .unwrap();
+        assert_eq!((c.width(), c.height()), (3, 2));
+        assert_eq!(c.get_pixel(0, 0).0, [1, 2, 3, 255]);
+        let c = crop(
+            &img,
+            PxRect {
+                x: 8,
+                y: 8,
+                w: 99,
+                h: 99,
+            },
+        )
+        .unwrap();
+        assert_eq!((c.width(), c.height()), (2, 2));
+        assert!(
+            crop(
+                &img,
+                PxRect {
+                    x: 10,
+                    y: 0,
+                    w: 5,
+                    h: 5
+                }
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn png_round_trips() {
+        let img = blank(3, 2);
+        let back = image::load_from_memory(&to_png(&img).unwrap())
+            .unwrap()
+            .to_rgba8();
+        assert_eq!(back, img);
+    }
+}

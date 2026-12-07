@@ -22,6 +22,7 @@ mod notify_linux;
 mod process;
 mod resources;
 mod runtime;
+mod screenshot;
 mod search;
 mod shell_env;
 #[allow(dead_code, clippy::type_complexity, clippy::manual_range_contains)]
@@ -103,6 +104,13 @@ gpui_kit::assets::icon_assets!(
         TriangleAlert, // Services menu: restart required
         Lightbulb,     // Editor: quick-fix bulb + code-action popup (quick fix)
         Code,          // Code-action popup: source actions
+        // Screenshot tool (status-bar camera, popover rows, editor toolbar).
+        Camera,
+        X,         // Cancel the countdown
+        Monitor,   // Display rows
+        AppWindow, // Window rows
+        Pen,       // Editor: pen tool
+        Crop,      // Editor: crop tool
     ]
 );
 
@@ -233,7 +241,18 @@ mod asset_tests {
 
     #[test]
     fn code_action_popup_icons_are_embedded() {
-        for name in ["lightbulb", "wrench", "code", "sparkles"] {
+        for name in [
+            "lightbulb",
+            "wrench",
+            "code",
+            "sparkles",
+            "camera",
+            "x",
+            "monitor",
+            "app-window",
+            "pen",
+            "crop",
+        ] {
             let path = format!("icons/{name}.svg");
             assert!(
                 AppAssets.load(&path).unwrap().is_some(),

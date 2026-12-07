@@ -759,6 +759,7 @@ impl IsengardApp {
                         })),
                 )
             })
+            .child(self.screenshot_button(cx))
             .when_some(java_status, |this, status| this.child(status))
             .when_some(lsp_work, |this, status| this.child(status));
 

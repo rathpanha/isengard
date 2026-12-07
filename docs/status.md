@@ -608,6 +608,32 @@ What works today:
   reopens via `session/load` (history replays). Verified end to end against
   the real adapter on Linux (read + shell tool turn; load replays and the
   model keeps context; resume does not replay).
+- **Screenshot (macOS, Windows):** camera button on the left of the status bar
+  → popover with **Display** and **Window** rows (left-aligned) plus a **Delay**
+  (None / 3s / 5s / 10s, kept in memory only). During a delay the button shows
+  the seconds left; clicking it cancels. After the capture a **Screenshot**
+  dialog opens with **Pen** (fixed red, drag to draw), **Undo** (last stroke),
+  **Crop** (drag a rectangle → Apply crop). The image is **copied to the OS
+  clipboard automatically** on capture and again after every edit (stroke
+  finished, Undo, Apply crop); the PNG encode runs off the UI thread and a
+  newer edit supersedes an older one still encoding. The footer **Copy** button
+  (next to Close) is a manual copy that also applies a pending crop selection,
+  then closes the dialog. There is no separate "draw a region" mode:
+  capture a display, then Crop. Menu rows are `java_menu::menu_row` (Kit's label `Button` centres its text).
+On macOS Window rows only list apps with a Dock icon (the Dock, Notification
+Center, Control Center etc. are background apps and are left out) and skip
+minimized, tiny and untitled
+  windows. Capture is `xcap` (`src/screenshot.rs`, pixel work
+  unit-tested; `app/screenshot.rs`, UI test
+  `screenshot_menu_sets_delay_and_editor_copies_an_image`). Gaps: **Linux has no
+  capture** (the menu says so — `xcap` links pipewire there, which needs
+  `libpipewire-dev` + clang in the Linux build); macOS needs the Screen
+  Recording permission (a build run with `cargo run` is granted to the terminal
+  app, and without it the shot shows only the wallpaper); a fixed 250 ms pause
+  before every capture hides the closed menu, so the editor itself is visible
+  in display shots unless you use a delay and switch away; no Save to file,
+  pen color / width, redo, or selection move / resize; mouse drawing (pen /
+  crop drags) has no headless test. Windows not run.
 - **Updates (Linux, macOS, Windows):** checks GitHub releases at startup (≤ once
   a day; opt out with `updates.check: false`) and via Isengard > Check for
   Updates…. Dialog: Skip this version / Later / Update now. Self-installed

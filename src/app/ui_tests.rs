@@ -7059,3 +7059,43 @@ fn several_format_edits_land_on_the_original_text(cx: &mut TestAppContext) {
         "{text}"
     );
 }
+
+#[gpui_kit::test]
+fn screenshot_menu_sets_delay_and_editor_copies_an_image(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    h.open_folder(h.dir.path(), cx);
+    if crate::screenshot::supported() {
+        h.click("status-screenshot", cx);
+        h.click("shot-delay-3", cx);
+        assert_eq!(h.with_app(cx, |app, _, _| app.screenshot.delay), 3);
+    }
+
+    let img = image::RgbaImage::from_pixel(40, 30, image::Rgba([10, 20, 30, 255]));
+    h.with_app(cx, |app, window, cx| {
+        app.open_screenshot_editor(img, window, cx)
+    });
+    assert!(
+        h.has("shot-pen", cx) && h.has("shot-crop", cx),
+        "editor toolbar"
+    );
+    cx.run_until_parked();
+    let auto = cx.read(|cx| cx.read_from_clipboard());
+    assert!(
+        matches!(
+            auto.as_ref().map(|i| i.entries()),
+            Some([gpui_kit::ClipboardEntry::Image(_)])
+        ),
+        "capture lands on the clipboard by itself"
+    );
+    cx.update(|cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("x".into())));
+    h.click("shot-pen", cx);
+    h.click("shot-copy", cx);
+
+    let copied = cx.read(|cx| cx.read_from_clipboard());
+    let item = copied.expect("clipboard written");
+    assert!(
+        matches!(item.entries(), [gpui_kit::ClipboardEntry::Image(_)]),
+        "an image, not text"
+    );
+    assert!(!h.has("shot-copy", cx), "dialog closes after copy");
+}

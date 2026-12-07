@@ -35,6 +35,7 @@ mod java_project;
 mod lsp;
 mod quick_fix;
 mod render;
+mod screenshot;
 mod search;
 mod session;
 mod tab;
@@ -292,6 +293,7 @@ pub struct IsengardApp {
     /// JDK home chosen for this workspace (`None` → newest / `JAVA_HOME`).
     java_home: Option<PathBuf>,
     jdk_picker_open: bool,
+    screenshot: screenshot::ScreenshotState,
     /// The "no JDK" dialog was already shown this run.
     jdk_missing_shown: bool,
     /// Told the user once that only JDKs older than jdtls' minimum exist.
@@ -558,6 +560,7 @@ impl IsengardApp {
             java_started_env: HashMap::new(),
             java_home: None,
             jdk_picker_open: false,
+            screenshot: Default::default(),
             jdk_missing_shown: false,
             jdtls_old_jdk_warned: false,
             lsp_catalog_open: false,
