@@ -1,0 +1,27 @@
+# Manual test run on a real macOS runner, to check a change before cutting a
+# release (the release workflow only tests on tag push).
+name: Test (macOS)
+
+on:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  # FakeAgent is thread-local; parallel gpui tests can race across threads.
+  RUST_TEST_THREADS: "1"
+
+jobs:
+  check:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: check
+
+      - name: Test
+        run: cargo test

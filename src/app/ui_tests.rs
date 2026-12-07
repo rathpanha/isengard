@@ -6871,13 +6871,13 @@ fn footer_shows_ram_and_cpu_with_a_breakdown(cx: &mut TestAppContext) {
 
 /// A service whose `mvnw` leaves a child behind that ignores INT / TERM and
 /// has its own session (no process-group kill reaches it): the port-holding
-/// orphan.
+/// orphan. Perl does the `setsid`: macOS has no `setsid` command.
 #[cfg(unix)]
 fn service_with_orphan(h: &Harness, name: &str) -> PathBuf {
     let module = maven_project(
         h,
         &format!("ws/{name}"),
-        "trap 'exit 0' INT TERM\n( trap '' INT TERM HUP; exec setsid sleep 300 ) </dev/null >/dev/null 2>&1 &\necho $! > child.pid\necho 'Tomcat started on port 8099 (http)'\necho up > up.txt\nwhile true; do sleep 0.1; done",
+        "trap 'exit 0' INT TERM\n( trap '' INT TERM HUP; exec perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' sleep 300 ) </dev/null >/dev/null 2>&1 &\necho $! > child.pid\necho 'Tomcat started on port 8099 (http)'\necho up > up.txt\nwhile true; do sleep 0.1; done",
     );
     std::fs::write(
         module.join("pom.xml"),
@@ -6961,6 +6961,7 @@ fn closing_the_tab_kills_what_the_service_left_behind(cx: &mut TestAppContext) {
     wait_for(&a.join("up.txt"));
     let child: u32 = wait_for(&a.join("child.pid")).trim().parse().unwrap();
     wait_for_running(&h, 1, cx);
+    assert!(process_running(child), "the orphan started");
     let id = running_tasks(&h, cx)[0].id;
     // The RAM sampler notes the tree every 2 s (off in tests): do it by hand.
     h.with_app(cx, |app, _, cx| {
