@@ -6898,13 +6898,12 @@ fn service_with_orphan(h: &Harness, name: &str) -> PathBuf {
 /// Runs (a zombie is gone, as far as a port is concerned).
 #[cfg(unix)]
 fn process_running(pid: u32) -> bool {
-    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+    // `ps` rather than /proc: macOS has no /proc, so every pid read as dead.
+    std::process::Command::new("ps")
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .output()
         .ok()
-        .and_then(|stat| {
-            stat.rsplit(')')
-                .next()
-                .and_then(|rest| rest.trim().chars().next())
-        })
+        .and_then(|out| String::from_utf8_lossy(&out.stdout).trim().chars().next())
         .is_some_and(|state| state != 'Z')
 }
 
