@@ -24,3 +24,4 @@ Never hand the user a change to "try and see". Run it before reporting back:
 - Do not trust remembered option names or APIs; confirm in the installed binary / jar / docs, then test. A unit test that only checks the option was *sent* proves nothing about the effect.
 - UI changes → drive the app (`run` skill) rather than asking the user to look.
 - Say what you ran and what it showed. If you could not run it, say so plainly.
+- When the task is finished (after the last build/test, before the final report), run `cargo clean` so `target/` doesn't pile up between tasks. Releases are built in GitHub Actions, so nothing local has to be kept. Mention in the report that you ran it.
