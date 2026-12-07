@@ -1143,6 +1143,7 @@ impl IsengardApp {
                         .child(div().absolute().top_0().right_0().size(px(6.)).bg(agg)),
                 )
             })
+            .child(self.usage_status(cx))
             .child(
                 Button::new("toggle-terminal")
                     .ghost()

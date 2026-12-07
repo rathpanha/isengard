@@ -234,6 +234,15 @@ impl LspHost {
         true
     }
 
+    /// `(server key, pid)` of every running server (resource readout).
+    #[cfg_attr(test, allow(dead_code))]
+    pub fn server_pids(&self) -> Vec<(String, u32)> {
+        self.servers
+            .iter()
+            .filter_map(|(key, s)| Some((key.clone(), s.client.pid()?)))
+            .collect()
+    }
+
     /// The live client of `server` (e.g. to run a command off the UI thread).
     pub fn client_for_key(&self, server: &str) -> Option<Arc<LspClient>> {
         self.servers

@@ -14,6 +14,7 @@ use serde::Deserialize;
 
 use crate::editor::document;
 use crate::editor::tabs::reorder_for_drop_before;
+use crate::resources::{Bucket, Root, Usage, fmt_bytes, fmt_cpu};
 use crate::terminal::colors::ColorPalette;
 use crate::terminal::pty::{PtySession, TerminalCommand};
 use crate::terminal::view::{TerminalConfig, TerminalView};
@@ -35,6 +36,9 @@ struct TerminalTab {
     /// Kept so the PTY stays alive for the life of the tab.
     _session: PtySession,
 }
+
+/// A tab shows its memory only above this size (a bare shell is ~5 MB).
+const TAB_LABEL_MIN_BYTES: u64 = 50 * 1024 * 1024;
 
 /// How long a task counts as "starting" when it never announces readiness
 /// (a plain `main` prints no "started" line).
@@ -127,6 +131,11 @@ pub struct RunningTask {
     /// Being stopped for a Restart.
     pub restarting: bool,
     pub extra: bool,
+    /// Resident memory of the tab's whole process tree (`None` before the
+    /// first sample).
+    pub mem: Option<u64>,
+    /// CPU of that tree in whole percent of one core.
+    pub cpu: Option<u32>,
 }
 
 /// A server announcing it is up without naming a port (non-web apps).
@@ -195,6 +204,8 @@ pub struct TerminalPanel {
     shell_env: Vec<(String, String)>,
     /// Program new plain shells run (`None` → system default).
     shell: Option<String>,
+    /// Latest RAM / CPU sample (labels on the tabs, Run menu).
+    usage: Usage,
     /// Window of the last task tab: stopped tabs close themselves through it.
     window: Option<AnyWindowHandle>,
     /// Width of the vertical tab list (resizable; kept while the app runs).
@@ -210,6 +221,7 @@ impl TerminalPanel {
             next_id: 1,
             shell_env: Vec::new(),
             shell: None,
+            usage: Usage::default(),
             window: None,
             tabs_width: 168.,
         }
@@ -218,6 +230,41 @@ impl TerminalPanel {
     /// Env applied to shells opened from now on (existing tabs keep theirs).
     pub fn set_shell_env(&mut self, env: Vec<(String, String)>) {
         self.shell_env = env;
+    }
+
+    /// Process trees to measure: one per tab (service tabs apart from shells).
+    pub fn usage_roots(&self) -> Vec<Root> {
+        self.tabs
+            .iter()
+            .filter_map(|t| {
+                let bucket = if t.task.is_some() {
+                    Bucket::Task(t.id)
+                } else {
+                    Bucket::Shell(t.id)
+                };
+                Some(Root {
+                    bucket,
+                    pid: t._session.pid()?,
+                })
+            })
+            .collect()
+    }
+
+    /// Display name of a tab for the usage list.
+    pub fn tab_title(&self, id: usize) -> Option<&str> {
+        self.tabs
+            .iter()
+            .find(|t| t.id == id)
+            .map(|t| t.title.as_str())
+    }
+
+    /// Store the latest sample (tab labels, Run menu).
+    pub fn set_usage(&mut self, usage: Usage, cx: &mut Context<Self>) {
+        let changed = usage.signature() != self.usage.signature();
+        self.usage = usage;
+        if changed {
+            cx.notify();
+        }
     }
 
     /// Shell for plain tabs opened from now on (existing tabs keep theirs).
@@ -251,6 +298,11 @@ impl TerminalPanel {
                     phase: task.phase(),
                     restarting: task.stopping && task.restart,
                     extra: task.extra,
+                    mem: self.usage.row(&Bucket::Task(t.id)).map(|row| row.mem),
+                    cpu: self
+                        .usage
+                        .row(&Bucket::Task(t.id))
+                        .map(|row| row.cpu.round() as u32),
                 })
             })
             .collect()
@@ -949,6 +1001,17 @@ impl Render for TerminalPanel {
                         let before_id = id;
                         let selected = Some(id) == active_id;
                         let title = tab.title.clone();
+                        // Idle shells stay unlabelled; a dev server shows its size.
+                        let bucket = if tab.task.is_some() {
+                            Bucket::Task(id)
+                        } else {
+                            Bucket::Shell(id)
+                        };
+                        let usage_label = self
+                            .usage
+                            .row(&bucket)
+                            .filter(|row| row.mem >= TAB_LABEL_MIN_BYTES)
+                            .map(|row| format!("{} · {}", fmt_bytes(row.mem), fmt_cpu(row.cpu)));
                         let drag = TerminalTabDrag {
                             id,
                             title: SharedString::from(title.clone()),
@@ -1001,6 +1064,14 @@ impl Render for TerminalPanel {
                                     .child(IconName::SquareTerminal)
                                     .child(title),
                             )
+                            .when_some(usage_label, |this, label| {
+                                this.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(label),
+                                )
+                            })
                             .child(
                                 Button::new(SharedString::from(format!("term-tab-close-{id}")))
                                     .ghost()

@@ -175,6 +175,11 @@ impl PtySession {
         let _ = self._child.kill();
     }
 
+    /// OS pid of the shell / program (root of the tab's process tree).
+    pub fn pid(&self) -> Option<u32> {
+        self._child.process_id()
+    }
+
     /// The shell / program has exited. On Windows the ConPTY output pipe stays
     /// open until the pseudo console is closed, so the reader never sees EOF;
     /// this is how a stopped service is noticed there.

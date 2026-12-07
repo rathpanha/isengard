@@ -152,8 +152,7 @@ impl LspClient {
         Ok((client, incoming_rx))
     }
 
-    /// OS process id of the server (memory probes in the Java baseline test).
-    #[cfg(test)]
+    /// OS process id of the server (resource readout, Java baseline test).
     pub fn pid(&self) -> Option<u32> {
         self.child.lock().ok().map(|c| c.id())
     }

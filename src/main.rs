@@ -20,6 +20,7 @@ mod notify;
 #[cfg(target_os = "linux")]
 mod notify_linux;
 mod process;
+mod resources;
 mod runtime;
 mod search;
 mod shell_env;

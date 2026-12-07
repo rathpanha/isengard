@@ -44,6 +44,7 @@ mod tree;
 #[cfg(test)]
 mod ui_tests;
 mod update;
+mod usage;
 mod watch;
 mod welcome;
 mod workspace;
@@ -251,6 +252,10 @@ pub struct IsengardApp {
     /// Controlled LSP catalog popover — install/remove must close it or focus
     /// dies on the ephemeral trigger and File > Close Folder stops working.
     lsp_catalog_open: bool,
+    /// RAM / CPU popover open (same reason as `lsp_catalog_open`).
+    usage_open: bool,
+    /// Latest RAM / CPU sample of the editor and what it started.
+    usage: crate::resources::Usage,
     /// Installed JDKs (scanned lazily on the first Java context; Re-scan refreshes).
     jdks: Vec<crate::jdk::Jdk>,
     jdks_scanned: bool,
@@ -556,6 +561,8 @@ impl IsengardApp {
             jdk_missing_shown: false,
             jdtls_old_jdk_warned: false,
             lsp_catalog_open: false,
+            usage_open: false,
+            usage: crate::resources::Usage::default(),
             tabs: TabList::default(),
             app_menu_bar,
             terminal,
@@ -601,6 +608,9 @@ impl IsengardApp {
             }));
         app.start_lsp_event_pump(cx);
         app.start_instance_listener(window, cx);
+        // Tests feed samples by hand; a real sampler would race the harness.
+        #[cfg(not(test))]
+        app.start_usage_sampler(cx);
 
         // Otherwise start on the welcome screen. Deferred: these can raise a
         // toast ("Folder not found"), which needs the window's Root, and that

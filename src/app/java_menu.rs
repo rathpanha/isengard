@@ -551,6 +551,12 @@ fn instance_row(
         .when_some(task.port, |row, port| {
             row.child(div().text_color(muted).child(format!(":{port}")))
         })
+        .when_some(task.mem, |row, mem| {
+            row.child(div().text_color(muted).child(match task.cpu {
+                Some(cpu) => format!("{} · {cpu}%", crate::resources::fmt_bytes(mem)),
+                None => crate::resources::fmt_bytes(mem),
+            }))
+        })
         .when(can_restart, |row| {
             row.child(
                 Button::new(SharedString::from(format!("java-running-restart-{id}")))

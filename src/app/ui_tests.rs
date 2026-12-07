@@ -6823,3 +6823,47 @@ fn terminal_shell_dialog_saves_and_new_tabs_use_it(cx: &mut TestAppContext) {
         assert_eq!(app.config.terminal_shell, None);
     });
 }
+
+#[gpui_kit::test]
+fn footer_shows_ram_and_cpu_with_a_breakdown(cx: &mut TestAppContext) {
+    use crate::resources::{Bucket, Row, Usage};
+    let h = Harness::new(cx);
+    let ws = h.folder("ws");
+    h.open_folder(&ws, cx);
+    h.with_app(cx, |app, window, cx| app.create_terminal(window, cx));
+    let row = |bucket, mb: u64, cpu, top: Option<&str>| Row {
+        bucket,
+        mem: mb << 20,
+        cpu,
+        procs: 1,
+        top: top.map(String::from),
+    };
+    h.with_app(cx, |app, _, cx| {
+        app.set_usage(
+            Usage {
+                rows: vec![
+                    row(Bucket::Editor, 300, 3., None),
+                    row(Bucket::Server("jdtls".into()), 800, 1., None),
+                    row(Bucket::Shell(1), 700, 9., Some("node (next)")),
+                ],
+            },
+            cx,
+        );
+    });
+    h.click("status-usage", cx);
+    h.with_app(cx, |app, _, cx| {
+        let lines: Vec<(String, String)> = app
+            .usage_lines(cx)
+            .into_iter()
+            .map(|l| (l.label, l.mem))
+            .collect();
+        assert!(lines.contains(&("Isengard (UI)".into(), "300 MB".into())));
+        assert!(lines.contains(&("  jdtls".into(), "800 MB".into())));
+        let title = app.terminal.read(cx).tab_title(1).unwrap().to_string();
+        assert!(lines.contains(&(format!("  {title} — node (next)"), "700 MB".into())));
+        assert_eq!(
+            lines.last().unwrap(),
+            &("Total".to_string(), "1.8 GB".to_string())
+        );
+    });
+}

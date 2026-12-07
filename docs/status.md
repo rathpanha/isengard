@@ -1,6 +1,6 @@
 # Current status
 
-Shipping editor (v0.3.13): welcome, multi-root workspaces, file tree, tabs,
+Shipping editor (v0.3.14): welcome, multi-root workspaces, file tree, tabs,
 tree-sitter editor, LSP Install, Bun + `bun fmt`, terminal, search, Source
 Control, Claude + Cursor Agent panel (ACP), and in-app updates on Linux /
 macOS / Windows. Early phased plan (egui → Kit → Agent v1) is finished — do
@@ -401,6 +401,12 @@ What works today:
   **Not built yet (IntelliJ gaps):** Problems panel, find-usages panel, go to
   class / symbol, outline view, test runner, run-configuration env / VM
   options, debugger.
+- **RAM / CPU readout:** footer item (always on, no setting) with a breakdown
+  popover; numbers are resident memory (RSS / Working Set) summed over each
+  process subtree, CPU in percent of one core like `top` (first reading is 0).
+  Shared pages are counted per process, so totals run slightly high. Sampler
+  cost ~21 ms per 2 s on a background thread. Linux checked against `/proc`;
+  Windows / macOS untested.
 - **Terminal:** multi-tab bottom panel while a folder/workspace is open (not
   on welcome). Toggle show/hide (`Ctrl+\``); New Terminal (`Ctrl+Shift+\`` /
   header `+`) always adds a tab. The header gear (left) picks the shell new tabs run
