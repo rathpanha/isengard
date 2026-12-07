@@ -177,6 +177,14 @@ impl PtySession {
         let _ = self._child.kill();
     }
 
+    /// The shell / program has exited. On Windows the ConPTY output pipe stays
+    /// open until the pseudo console is closed, so the reader never sees EOF;
+    /// this is how a stopped service is noticed there.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn has_exited(&mut self) -> bool {
+        !matches!(self._child.try_wait(), Ok(None))
+    }
+
     /// Windows: end the shell and everything it started (`java`, `mvn.cmd`, …).
     /// `Child::kill` only ends `cmd.exe` and would leave the server holding its
     /// port. Runs `taskkill` without waiting; it is also the last resort when a
@@ -190,6 +198,12 @@ impl PtySession {
                 .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
                 .spawn();
         }
+    }
+
+    /// Windows: end the shell process itself (after [`Self::kill_tree`]).
+    #[cfg(windows)]
+    pub fn kill_shell(&mut self) {
+        let _ = self._child.kill();
     }
 
     pub fn master_handle(&self) -> Arc<Mutex<Box<dyn MasterPty + Send>>> {

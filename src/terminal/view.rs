@@ -69,8 +69,46 @@ use crate::ui::components::notify_success;
 use parking_lot::Mutex;
 use std::io::{Read, Write};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::thread;
+
+/// The key that answers cmd.exe's "Terminate batch job (Y/N)?" when `text` ends
+/// with it. Takes the first letter of the prompt, so it works in any language
+/// (`(J/N)?` in German).
+fn batch_prompt_answer(text: &str) -> Option<u8> {
+    use std::sync::LazyLock;
+    static ANSI: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"\x1b\[[0-9;?]*[ -/]*[@-~]").unwrap());
+    static PROMPT: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"\(([A-Za-z])/[A-Za-z]\)\?\s*$").unwrap());
+    let clean = ANSI.replace_all(text, "");
+    let key = PROMPT.captures(&clean)?.get(1)?.as_str().as_bytes()[0];
+    Some(key)
+}
+
+#[cfg(test)]
+mod batch_prompt_tests {
+    use super::batch_prompt_answer;
+
+    #[test]
+    fn answers_the_prompt_in_any_language() {
+        assert_eq!(
+            batch_prompt_answer("^C\r\nTerminate batch job (Y/N)? "),
+            Some(b'Y')
+        );
+        assert_eq!(
+            batch_prompt_answer("Batchvorgang abbrechen (J/N)?\x1b[0m"),
+            Some(b'J')
+        );
+    }
+
+    #[test]
+    fn ignores_other_output() {
+        assert_eq!(batch_prompt_answer("Started App in 3.2 seconds"), None);
+        assert_eq!(batch_prompt_answer("Continue (y/n)? yes\r\n"), None);
+    }
+}
 
 // The window `Root` binds Tab / Shift+Tab to focus traversal; these more
 // specific `Terminal` bindings (see `app::actions::init`) keep them for the shell.
@@ -433,6 +471,9 @@ pub struct TerminalView {
     #[allow(dead_code)]
     _reader_task: Task<()>,
 
+    /// Set by [`Self::interrupt`]: answer cmd.exe's batch-job prompt (Windows).
+    answer_prompts: Arc<AtomicBool>,
+
     /// Callback to notify the PTY about size changes
     resize_callback: Option<Arc<ResizeCallback>>,
 
@@ -545,11 +586,31 @@ impl TerminalView {
 
         // Spawn async task that awaits on the channel and notifies the view
         // This is push-based: the task blocks until bytes arrive, then immediately notifies
+        let answer_prompts = Arc::new(AtomicBool::new(false));
+        let (prompt_flag, prompt_writer) = (answer_prompts.clone(), stdin_writer.clone());
         let reader_task = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let mut prompt_tail = String::new();
             loop {
                 // Wait for bytes from the background reader (blocks until data arrives)
                 match next_bytes(&bytes_rx, cx).await {
                     Ok(bytes) => {
+                        // After a Stop: answer cmd.exe's "Terminate batch job (Y/N)?"
+                        // whenever it shows up (however late the program shuts down).
+                        if cfg!(windows) && prompt_flag.load(Ordering::Relaxed) {
+                            prompt_tail.push_str(&String::from_utf8_lossy(&bytes));
+                            if let Some(key) = batch_prompt_answer(&prompt_tail) {
+                                let mut writer = prompt_writer.lock();
+                                let _ = writer.write_all(&[key, b'\r']);
+                                let _ = writer.flush();
+                                prompt_tail.clear();
+                            } else if prompt_tail.len() > 512 {
+                                let mut cut = prompt_tail.len() - 256;
+                                while !prompt_tail.is_char_boundary(cut) {
+                                    cut += 1;
+                                }
+                                prompt_tail.drain(..cut);
+                            }
+                        }
                         // Process bytes and notify the view
                         let result = this.update(cx, |view: &mut Self, cx: &mut Context<Self>| {
                             view.state.process_bytes(&bytes);
@@ -587,6 +648,7 @@ impl TerminalView {
             event_rx,
             config,
             _reader_task: reader_task,
+            answer_prompts,
             resize_callback: None,
             key_handler: None,
             bell_callback: None,
@@ -1062,18 +1124,9 @@ impl TerminalView {
         let _ = self.stdin_writer.lock().write_all(b"\x03");
         // Windows: cmd.exe asks "Terminate batch job (Y/N)?" for every .cmd / .bat
         // that is running (our task script, `mvn.cmd`, `gradlew.bat`) and waits
-        // for a key, so a stop would hang on that prompt. Answer it for the user,
-        // a few times as the prompts of nested batch files arrive one by one.
-        #[cfg(windows)]
-        {
-            let writer = self.stdin_writer.clone();
-            std::thread::spawn(move || {
-                for ms in [300u64, 700, 1500] {
-                    std::thread::sleep(std::time::Duration::from_millis(ms));
-                    let _ = writer.lock().write_all(b"y\r");
-                }
-            });
-        }
+        // for a key, so a stop would hang on that prompt. The reader task answers
+        // each prompt as it appears (nested batch files ask one after another).
+        self.answer_prompts.store(true, Ordering::Relaxed);
     }
 
     pub fn type_text(&mut self, text: &str, cx: &mut Context<Self>) {

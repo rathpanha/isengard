@@ -264,7 +264,7 @@ impl TerminalPanel {
                 cx.background_executor()
                     .timer(std::time::Duration::from_secs(10))
                     .await;
-                this.update(cx, |this, _| this.force_stop_task(id)).ok();
+                this.update(cx, |this, cx| this.force_stop_task(id, cx)).ok();
             })
             .detach();
         }
@@ -273,12 +273,54 @@ impl TerminalPanel {
 
     /// Kill the whole process tree of a task that is still "stopping".
     #[cfg(windows)]
-    fn force_stop_task(&mut self, id: usize) {
-        if let Some(tab) = self.tabs.iter().find(|t| t.id == id)
+    fn force_stop_task(&mut self, id: usize, cx: &mut Context<Self>) {
+        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id)
             && tab.task.as_ref().is_some_and(|t| t.running && t.stopping)
         {
             tab._session.kill_tree();
+            tab._session.kill_shell();
+            // The exit watcher closes the tab once the shell is gone; if even
+            // that does not happen, close it anyway so Stop never hangs.
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(3))
+                    .await;
+                this.update(cx, |this, cx| this.set_task_closed(id, cx)).ok();
+            })
+            .detach();
         }
+    }
+
+    /// Windows: ConPTY output never reaches EOF while the pseudo console is
+    /// open, so poll the shell process to notice that a task has ended.
+    #[cfg(windows)]
+    fn watch_task_exit(&self, id: usize, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(300))
+                    .await;
+                let Ok(done) = this.update(cx, |this, cx| {
+                    let Some(tab) = this.tabs.iter_mut().find(|t| t.id == id) else {
+                        return true;
+                    };
+                    if !tab.task.as_ref().is_some_and(|t| t.running) {
+                        return true;
+                    }
+                    if tab._session.has_exited() {
+                        this.set_task_closed(id, cx);
+                        return true;
+                    }
+                    false
+                }) else {
+                    break;
+                };
+                if done {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     /// [`Self::stop_task`] for every running instance of `group`; returns how many.
@@ -330,6 +372,10 @@ impl TerminalPanel {
         let Some(task) = self.task_mut(id) else {
             return;
         };
+        // Two signals can report one exit (reader EOF, Windows exit watcher).
+        if !task.running {
+            return;
+        }
         task.running = false;
         let exited = TaskExited {
             id,
@@ -546,7 +592,12 @@ impl TerminalPanel {
             restart: false,
         });
         self.window = Some(window.window_handle());
+        let id = tab.id;
         self.push_active(tab, window, cx);
+        #[cfg(windows)]
+        self.watch_task_exit(id, cx);
+        #[cfg(not(windows))]
+        let _ = id;
         // The "starting" indicator ends by itself when no readiness shows up.
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(STARTUP_GRACE).await;
