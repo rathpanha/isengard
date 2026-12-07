@@ -133,8 +133,8 @@ pub(super) type AfterSaveAll = Rc<dyn Fn(&mut IsengardApp, &mut Window, &mut Con
 // Action types live in `actions` but must stay at `crate::app::*` for menus/UI.
 pub use actions::init;
 pub use actions::{
-    About, AddFolderToWorkspace, AddSelectionToAgent, CheckForUpdates, CloseAllTabs,
-    CloseOtherTabs, CloseTab, CloseTabAt, CloseWorkspace, CopySelectedTreeItem,
+    About, AddFolderToWorkspace, AddSelectionToAgent, CheckForUpdates, ChooseTerminalShell,
+    CloseAllTabs, CloseOtherTabs, CloseTab, CloseTabAt, CloseWorkspace, CopySelectedTreeItem,
     CutSelectedTreeItem, DecreaseFontSize, DeleteSelectedTreeItem, FindInFiles, FormatDocument,
     IncreaseFontSize, NewAgentChat, NewFile, NewTerminal, NewWorkspace, NextTab, OpenFile,
     OpenFolder, OpenWorkspace, PasteIntoTreeSelection, PrevTab, Quit, RenameSelectedTreeItem,
@@ -498,7 +498,12 @@ impl IsengardApp {
         focus_handle.focus(window, cx);
         cx.set_global(actions::ActiveIsengard(cx.weak_entity()));
 
-        let terminal = cx.new(|_| TerminalPanel::new(&[]));
+        let terminal_shell = config.terminal_shell.clone();
+        let terminal = cx.new(|_| {
+            let mut panel = TerminalPanel::new(&[]);
+            panel.set_shell(terminal_shell);
+            panel
+        });
         let terminal_sub = cx.observe(&terminal, |_, _, cx| cx.notify());
         let task_exit_sub = cx.subscribe_in(
             &terminal,

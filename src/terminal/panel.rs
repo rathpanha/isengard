@@ -193,6 +193,8 @@ pub struct TerminalPanel {
     next_id: usize,
     /// Extra env for new plain shells (e.g. `JAVA_HOME` of the project JDK).
     shell_env: Vec<(String, String)>,
+    /// Program new plain shells run (`None` → system default).
+    shell: Option<String>,
     /// Window of the last task tab: stopped tabs close themselves through it.
     window: Option<AnyWindowHandle>,
     /// Width of the vertical tab list (resizable; kept while the app runs).
@@ -207,6 +209,7 @@ impl TerminalPanel {
             active: 0,
             next_id: 1,
             shell_env: Vec::new(),
+            shell: None,
             window: None,
             tabs_width: 168.,
         }
@@ -215,6 +218,16 @@ impl TerminalPanel {
     /// Env applied to shells opened from now on (existing tabs keep theirs).
     pub fn set_shell_env(&mut self, env: Vec<(String, String)>) {
         self.shell_env = env;
+    }
+
+    /// Shell for plain tabs opened from now on (existing tabs keep theirs).
+    pub fn set_shell(&mut self, shell: Option<String>) {
+        self.shell = shell;
+    }
+
+    #[cfg(test)]
+    pub fn shell(&self) -> Option<&str> {
+        self.shell.as_deref()
     }
 
     #[cfg(test)]
@@ -264,7 +277,8 @@ impl TerminalPanel {
                 cx.background_executor()
                     .timer(std::time::Duration::from_secs(10))
                     .await;
-                this.update(cx, |this, cx| this.force_stop_task(id, cx)).ok();
+                this.update(cx, |this, cx| this.force_stop_task(id, cx))
+                    .ok();
             })
             .detach();
         }
@@ -285,7 +299,8 @@ impl TerminalPanel {
                 cx.background_executor()
                     .timer(std::time::Duration::from_secs(3))
                     .await;
-                this.update(cx, |this, cx| this.set_task_closed(id, cx)).ok();
+                this.update(cx, |this, cx| this.set_task_closed(id, cx))
+                    .ok();
             })
             .detach();
         }
@@ -726,14 +741,20 @@ impl TerminalPanel {
             Some((command, hook)) => (Some(command), Some(hook)),
             None => (None, None),
         };
-        let (session, writer, reader) =
-            match PtySession::spawn(&cwd, command, &self.shell_env, cols, rows) {
-                Ok(parts) => parts,
-                Err(err) => {
-                    log::error!("terminal: failed to spawn PTY: {err:#}");
-                    return Err(format!("Failed to start terminal: {err:#}"));
-                }
-            };
+        let (session, writer, reader) = match PtySession::spawn(
+            &cwd,
+            command,
+            &self.shell_env,
+            self.shell.as_deref(),
+            cols,
+            rows,
+        ) {
+            Ok(parts) => parts,
+            Err(err) => {
+                log::error!("terminal: failed to spawn PTY: {err:#}");
+                return Err(format!("Failed to start terminal: {err:#}"));
+            }
+        };
 
         let master = session.master_handle();
         let config = TerminalConfig {
@@ -870,33 +891,53 @@ impl Render for TerminalPanel {
                 h_flex()
                     .w_full()
                     .items_center()
-                    .justify_end()
+                    .justify_between()
                     .gap_1()
                     .px_2()
                     .py_1()
                     .border_b_1()
                     .border_color(cx.theme().border)
                     .child(
-                        Button::new("terminal-new")
+                        Button::new("terminal-shell")
                             .ghost()
                             .cursor_pointer()
                             .xsmall()
-                            .icon(IconName::Plus)
-                            .tooltip("New Terminal")
+                            .icon(IconName::Settings)
+                            .tooltip("Terminal shell…")
                             .on_click(|_, window, cx| {
-                                window.dispatch_action(Box::new(crate::app::NewTerminal), cx);
+                                window
+                                    .dispatch_action(Box::new(crate::app::ChooseTerminalShell), cx);
                             }),
                     )
                     .child(
-                        Button::new("terminal-minimize")
-                            .ghost()
-                            .cursor_pointer()
-                            .xsmall()
-                            .icon(IconName::Minus)
-                            .tooltip("Minimize Terminal")
-                            .on_click(|_, window, cx| {
-                                window.dispatch_action(Box::new(crate::app::ToggleTerminal), cx);
-                            }),
+                        h_flex()
+                            .gap_1()
+                            .child(
+                                Button::new("terminal-new")
+                                    .ghost()
+                                    .cursor_pointer()
+                                    .xsmall()
+                                    .icon(IconName::Plus)
+                                    .tooltip("New Terminal")
+                                    .on_click(|_, window, cx| {
+                                        window
+                                            .dispatch_action(Box::new(crate::app::NewTerminal), cx);
+                                    }),
+                            )
+                            .child(
+                                Button::new("terminal-minimize")
+                                    .ghost()
+                                    .cursor_pointer()
+                                    .xsmall()
+                                    .icon(IconName::Minus)
+                                    .tooltip("Minimize Terminal")
+                                    .on_click(|_, window, cx| {
+                                        window.dispatch_action(
+                                            Box::new(crate::app::ToggleTerminal),
+                                            cx,
+                                        );
+                                    }),
+                            ),
                     ),
             )
             .child({

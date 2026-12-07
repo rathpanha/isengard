@@ -578,6 +578,10 @@ pub struct AppConfig {
     /// Editor tab width (spaces). Overridable per workspace file.
     #[serde(default = "default_tab_size")]
     pub tab_size: u32,
+    /// Program new terminal tabs run (path or name on `PATH`). `None` → the
+    /// system default (`$SHELL`; `ComSpec` on Windows). Services ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_shell: Option<String>,
     /// Agent panel launch command — see [`AgentSettings`].
     #[serde(default)]
     pub agent: AgentSettings,
@@ -680,6 +684,7 @@ impl Default for AppConfig {
         Self {
             font_size: DEFAULT_EDITOR_FONT_SIZE,
             tab_size: default_tab_size(),
+            terminal_shell: None,
             agent: AgentSettings::default(),
             agent_prefs: AgentPrefs::default(),
             lsp: LspSettings::default(),
@@ -1048,6 +1053,25 @@ mod tests {
         assert_eq!(loaded.font_size, 19.);
         // B adopted A's work too.
         assert_eq!(b.session("/x").unwrap().agent_chats[0].id, "claude-chat");
+    }
+
+    #[test]
+    fn terminal_shell_round_trips_and_is_omitted_when_unset() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.json");
+        let mut config = AppConfig::default();
+        config.sync_to(&path).unwrap();
+        assert!(
+            !std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("terminal_shell")
+        );
+        config.terminal_shell = Some("/bin/zsh".into());
+        config.sync_to(&path).unwrap();
+        assert_eq!(
+            AppConfig::load_from(&path).terminal_shell.as_deref(),
+            Some("/bin/zsh")
+        );
     }
 
     #[test]

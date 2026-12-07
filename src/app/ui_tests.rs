@@ -6797,3 +6797,29 @@ fn large_file_baseline(cx: &mut TestAppContext) {
     h.press("secondary-end", cx);
     println!("jump to end: {:?}", t.elapsed());
 }
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn terminal_shell_dialog_saves_and_new_tabs_use_it(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    let ws = h.folder("ws");
+    h.open_folder(&ws, cx);
+    // The header button is only drawn while the panel is open; open it first.
+    h.with_app(cx, |app, window, cx| app.create_terminal(window, cx));
+    h.click("terminal-shell", cx);
+    assert!(h.has("terminal-shell-save", cx));
+    assert!(h.has("terminal-shell-auto", cx));
+    h.with_app(cx, |app, window, cx| {
+        app.save_terminal_shell(Some("/no/such/shell".into()), window, cx);
+        assert_eq!(app.config.terminal_shell, None, "missing shell refused");
+        app.save_terminal_shell(Some("/bin/sh".into()), window, cx);
+    });
+    h.with_app(cx, |app, _, cx| {
+        assert_eq!(app.config.terminal_shell.as_deref(), Some("/bin/sh"));
+        assert_eq!(app.terminal.read(cx).shell(), Some("/bin/sh"));
+    });
+    h.with_app(cx, |app, window, cx| {
+        app.save_terminal_shell(None, window, cx);
+        assert_eq!(app.config.terminal_shell, None);
+    });
+}

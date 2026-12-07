@@ -1,6 +1,7 @@
 //! Bottom integrated terminal: show/hide, create, multi-root cwd.
 use super::terminal_cwd::TerminalCwdPicker;
 use super::*;
+use crate::terminal::pty::interactive_shell;
 
 impl IsengardApp {
     pub(super) fn on_toggle_terminal(
@@ -26,6 +27,123 @@ impl IsengardApp {
         cx: &mut Context<Self>,
     ) {
         self.create_terminal(window, cx);
+    }
+
+    pub(super) fn on_choose_terminal_shell(
+        &mut self,
+        _: &ChooseTerminalShell,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let current = self.config.terminal_shell.clone();
+        let shells = crate::terminal::pty::available_shells();
+        let custom = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Path to a shell, e.g. C:\\Program Files\\Git\\bin\\bash.exe")
+                .default_value(
+                    current
+                        .as_ref()
+                        .filter(|c| !shells.iter().any(|s| &s.program == *c))
+                        .cloned()
+                        .unwrap_or_default(),
+                )
+        });
+        let app = cx.entity().downgrade();
+        window.open_dialog(cx, move |dialog, window, _| {
+            let row = |id: String, label: String, program: Option<String>| {
+                let selected = program == current;
+                let app = app.clone();
+                Button::new(SharedString::from(id))
+                    .ghost()
+                    .cursor_pointer()
+                    .w_full()
+                    .justify_start()
+                    .when(selected, |b| b.icon(LucideIcon::Check))
+                    .label(label)
+                    .on_click(move |_, window, cx| {
+                        window.close_dialog(cx);
+                        _ = app.update(cx, |this, cx| {
+                            this.save_terminal_shell(program.clone(), window, cx)
+                        });
+                    })
+            };
+            let (app_ok, custom_ok) = (app.clone(), custom.clone());
+            center_dialog(
+                dialog
+                    .title("Terminal shell")
+                    .child(
+                        v_flex()
+                            .gap_1()
+                            .min_w(px(420.))
+                            .child(row(
+                                "terminal-shell-auto".into(),
+                                "System default".into(),
+                                None,
+                            ))
+                            .children(shells.iter().enumerate().map(|(i, s)| {
+                                row(
+                                    format!("terminal-shell-{i}"),
+                                    format!("{} — {}", s.label, s.program),
+                                    Some(s.program.clone()),
+                                )
+                            }))
+                            .child("Other (path or command)")
+                            .child(Input::new(&custom).w_full())
+                            .child("Applies to new terminal tabs. Services keep their own shell."),
+                    )
+                    .footer(
+                        DialogFooter::new()
+                            .gap_2()
+                            .child(
+                                Button::new("terminal-shell-cancel")
+                                    .cursor_pointer()
+                                    .outline()
+                                    .label("Cancel")
+                                    .on_click(|_, window, cx| window.close_dialog(cx)),
+                            )
+                            .child(
+                                Button::new("terminal-shell-save")
+                                    .cursor_pointer()
+                                    .primary()
+                                    .label("Use path")
+                                    .on_click(move |_, window, cx| {
+                                        let text = custom_ok.read(cx).value().trim().to_string();
+                                        if text.is_empty() {
+                                            return;
+                                        }
+                                        window.close_dialog(cx);
+                                        _ = app_ok.update(cx, |this, cx| {
+                                            this.save_terminal_shell(Some(text), window, cx)
+                                        });
+                                    }),
+                            ),
+                    ),
+                window,
+            )
+        });
+    }
+
+    /// Store the shell for new terminal tabs (`None` → system default).
+    /// A path that does not exist is refused.
+    pub(super) fn save_terminal_shell(
+        &mut self,
+        shell: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(program) = &shell
+            && interactive_shell(Some(program)) != *program
+        {
+            return notify_warning(format!("Shell not found: {program}"), window, cx);
+        }
+        if shell == self.config.terminal_shell {
+            return;
+        }
+        self.config.terminal_shell = shell.clone();
+        self.config.save();
+        self.terminal.update(cx, |term, _| term.set_shell(shell));
+        notify_success("Terminal shell saved — applies to new tabs", window, cx);
+        cx.notify();
     }
 
     pub(super) fn on_terminal_tabs_changed(

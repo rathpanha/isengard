@@ -29,6 +29,7 @@ impl PtySession {
         cwd: &Path,
         command: Option<&TerminalCommand>,
         shell_env: &[(String, String)],
+        shell: Option<&str>,
         cols: u16,
         rows: u16,
     ) -> Result<(Self, Box<dyn Write + Send>, Box<dyn Read + Send>)> {
@@ -52,12 +53,9 @@ impl PtySession {
                 cmd
             }
             None => {
-                let mut cmd = CommandBuilder::new(default_shell());
-                // Like Terminal.app: a login shell reads ~/.zprofile (Homebrew
-                // `shellenv`, …), which a Finder-launched app does not inherit.
-                if cfg!(target_os = "macos") {
-                    cmd.arg("-l");
-                }
+                let program = interactive_shell(shell);
+                let mut cmd = CommandBuilder::new(&program);
+                cmd.args(shell_args(&program));
                 for (key, value) in shell_env {
                     cmd.env(key, value);
                 }
@@ -225,6 +223,129 @@ pub fn default_shell() -> String {
     }
 }
 
+/// A shell offered for new terminal tabs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShellChoice {
+    pub label: String,
+    /// Full path (or a name on `PATH`) stored in the config.
+    pub program: String,
+}
+
+/// The shell a new terminal tab runs: the configured one while it still
+/// exists, else [`default_shell`].
+pub fn interactive_shell(configured: Option<&str>) -> String {
+    match configured.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(shell) if Path::new(shell).is_file() || find_on_path(shell).is_some() => {
+            shell.to_string()
+        }
+        Some(shell) => {
+            log::warn!("terminal: shell {shell:?} not found, using the default");
+            default_shell()
+        }
+        None => default_shell(),
+    }
+}
+
+/// Arguments that start `program` as an interactive login shell.
+fn shell_args(program: &str) -> Vec<&'static str> {
+    let name = Path::new(program)
+        .file_stem()
+        .map(|n| n.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    if cfg!(windows) {
+        // Git Bash only sources /etc/profile (PATH, MSYS setup) as a login shell.
+        return if name == "bash" || name == "sh" {
+            vec!["--login", "-i"]
+        } else {
+            Vec::new()
+        };
+    }
+    // Like Terminal.app: a login shell reads ~/.zprofile (Homebrew
+    // `shellenv`, …), which a Finder-launched app does not inherit.
+    if cfg!(target_os = "macos") {
+        vec!["-l"]
+    } else {
+        Vec::new()
+    }
+}
+
+fn find_on_path(name: &str) -> Option<PathBuf> {
+    let paths = std::env::var_os("PATH")?;
+    std::env::split_paths(&paths)
+        .map(|dir| dir.join(name))
+        .find(|p| p.is_file())
+}
+
+/// Shells found on this machine, for the "Terminal shell" picker.
+pub fn available_shells() -> Vec<ShellChoice> {
+    let mut found: Vec<ShellChoice> = Vec::new();
+    let mut add = |label: &str, path: PathBuf| {
+        let program = path.to_string_lossy().into_owned();
+        if path.is_file() && !found.iter().any(|s| s.program == program) {
+            found.push(ShellChoice {
+                label: label.to_string(),
+                program,
+            });
+        }
+    };
+    if cfg!(windows) {
+        let var = |k: &str| std::env::var_os(k).map(PathBuf::from);
+        let mut git_roots: Vec<PathBuf> = ["ProgramFiles", "ProgramFiles(x86)"]
+            .iter()
+            .filter_map(|k| var(k))
+            .map(|p| p.join("Git"))
+            .collect();
+        git_roots.extend(var("LOCALAPPDATA").map(|p| p.join("Programs").join("Git")));
+        // `git.exe` is in `<Git>\cmd`; covers custom install folders.
+        if let Some(git) = find_on_path("git.exe") {
+            git_roots.extend(git.parent().and_then(Path::parent).map(Path::to_path_buf));
+        }
+        for root in git_roots {
+            add("Git Bash", root.join("bin").join("bash.exe"));
+        }
+        for (label, name) in [
+            ("PowerShell 7", "pwsh.exe"),
+            ("Windows PowerShell", "powershell.exe"),
+            ("Command Prompt", "cmd.exe"),
+            ("WSL", "wsl.exe"),
+        ] {
+            if let Some(path) = find_on_path(name) {
+                add(label, path);
+            }
+        }
+        if let Some(root) = var("SystemRoot") {
+            let system32 = root.join("System32");
+            add("Command Prompt", system32.join("cmd.exe"));
+            add("WSL", system32.join("wsl.exe"));
+            add(
+                "Windows PowerShell",
+                system32
+                    .join("WindowsPowerShell")
+                    .join("v1.0")
+                    .join("powershell.exe"),
+            );
+        }
+    } else {
+        let listed = std::fs::read_to_string("/etc/shells").unwrap_or_default();
+        let current = std::env::var("SHELL").ok();
+        for line in listed.lines().map(str::trim) {
+            if !line.is_empty() && !line.starts_with('#') {
+                add(&shell_label(line), PathBuf::from(line));
+            }
+        }
+        if let Some(shell) = current {
+            add(&shell_label(&shell), PathBuf::from(shell));
+        }
+    }
+    found
+}
+
+fn shell_label(path: &str) -> String {
+    Path::new(path)
+        .file_name()
+        .map_or_else(|| path.to_string(), |n| n.to_string_lossy().into_owned())
+}
+
 /// Preferred cwd for a new session: first workspace folder, else home.
 pub fn default_cwd(workspace_folders: &[PathBuf]) -> PathBuf {
     workspace_folders
@@ -247,7 +368,7 @@ mod tests {
             env: Vec::new(),
         };
         let (session, mut writer, _reader) =
-            PtySession::spawn(Path::new("/tmp"), Some(&shell), &[], 80, 24).unwrap();
+            PtySession::spawn(Path::new("/tmp"), Some(&shell), &[], None, 80, 24).unwrap();
         assert!(!session.has_foreground_process(), "idle shell prompt");
         writer.write_all(b"sleep 30\n").unwrap();
         let mut busy = false;
@@ -280,6 +401,43 @@ mod tests {
     fn default_cwd_falls_back_without_folders() {
         let cwd = default_cwd(&[]);
         assert!(!cwd.as_os_str().is_empty());
+    }
+
+    #[test]
+    fn interactive_shell_falls_back_when_missing_or_unset() {
+        assert_eq!(interactive_shell(None), default_shell());
+        assert_eq!(interactive_shell(Some("  ")), default_shell());
+        assert_eq!(
+            interactive_shell(Some("/no/such/shell")),
+            default_shell(),
+            "a stale path must not break new tabs"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn configured_shell_runs_in_new_tab() {
+        let (_session, mut writer, mut reader) =
+            PtySession::spawn(Path::new("/tmp"), None, &[], Some("/bin/sh"), 80, 24).unwrap();
+        writer.write_all(b"echo shell=$0\n").unwrap();
+        let mut seen = String::new();
+        let mut buf = [0u8; 256];
+        while !seen.contains("shell=/bin/sh") && seen.len() < 4096 {
+            let n = reader.read(&mut buf).unwrap();
+            if n == 0 {
+                break;
+            }
+            seen.push_str(&String::from_utf8_lossy(&buf[..n]));
+        }
+        assert!(seen.contains("shell=/bin/sh"), "got {seen:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn available_shells_lists_existing_programs() {
+        let shells = available_shells();
+        assert!(!shells.is_empty());
+        assert!(shells.iter().all(|s| Path::new(&s.program).is_file()));
     }
 
     #[test]

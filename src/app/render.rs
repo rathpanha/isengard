@@ -1388,6 +1388,7 @@ impl Render for IsengardApp {
             .on_action(cx.listener(Self::on_show_git))
             .on_action(cx.listener(Self::on_toggle_terminal))
             .on_action(cx.listener(Self::on_new_terminal))
+            .on_action(cx.listener(Self::on_choose_terminal_shell))
             .on_action(cx.listener(Self::on_terminal_tabs_changed))
             .on_action(cx.listener(Self::on_close_terminal_tab))
             .on_action(cx.listener(Self::on_toggle_agent_panel))

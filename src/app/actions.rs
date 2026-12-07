@@ -32,6 +32,8 @@ actions!(
         ShowGit,
         ToggleTerminal,
         NewTerminal,
+        /// Pick the shell new terminal tabs run (dialog).
+        ChooseTerminalShell,
         /// Show/hide the right-hand Agent panel (`⌘⇧B` / `Ctrl+Shift+B`).
         ToggleAgentPanel,
         /// New agent chat when the Agent panel has focus (`⌘N` / `Ctrl+N`).
@@ -247,6 +249,11 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &NewTerminal, cx| {
         with_active_app(cx, |app, window, cx| {
             app.on_new_terminal(&NewTerminal, window, cx);
+        });
+    });
+    cx.on_action(|_: &ChooseTerminalShell, cx| {
+        with_active_app(cx, |app, window, cx| {
+            app.on_choose_terminal_shell(&ChooseTerminalShell, window, cx);
         });
     });
     cx.on_action(|_: &ToggleAgentPanel, cx| {

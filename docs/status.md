@@ -403,7 +403,10 @@ What works today:
   options, debugger.
 - **Terminal:** multi-tab bottom panel while a folder/workspace is open (not
   on welcome). Toggle show/hide (`Ctrl+\``); New Terminal (`Ctrl+Shift+\`` /
-  header `+`) always adds a tab. Multi-root asks for root only when creating
+  header `+`) always adds a tab. The header gear (left) picks the shell new tabs run
+  (global `terminal_shell` in `config.json`; empty = `$SHELL` / `ComSpec`;
+  interactive tabs only — services keep their own shell; Windows shell
+  detection untested). Multi-root asks for root only when creating
   a session, not when restoring a minimized panel. Tab cwds, visibility,
   and height persist per workspace session (fresh shells on restore — no
   scrollback); drag tabs within the strip to reorder. Mouse drag selects
