@@ -29,7 +29,9 @@ mod watched;
 pub use bridge::remember_diagnostics;
 pub use bridge::{diagnostics_stamp, has_diagnostic_on_line, install_tab_accepts_completion};
 pub use client::LspClient;
-pub use edits::{apply_text_edits, replace_edit, workspace_edit_file_edits};
+pub use edits::{
+    apply_text_edits, bottom_up, replace_edit, tabs_to_spaces, workspace_edit_file_edits,
+};
 pub use host::{
     AttachOutcome, CatalogServer, LspEvent, LspHost, MissingServerOffer, ServerDisplayStatus,
     apply_diagnostics, path_for_diagnostics,

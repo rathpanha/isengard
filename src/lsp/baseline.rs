@@ -540,3 +540,171 @@ fn jdtls_baseline_on_a_real_maven_project() {
         "java.project.import did not reload the changed pom"
     );
 }
+
+/// Real jdtls: "Add constructor" quick fix, then format-on-save the way the
+/// editor does it (full-text `didChange`, then `textDocument/formatting` with
+/// the editor's tab size). Prints every intermediate text.
+///
+/// ```text
+/// cargo test -- --ignored --nocapture jdtls_baseline_generate_constructor
+/// ```
+#[test]
+#[ignore]
+fn jdtls_baseline_generate_constructor_then_format() {
+    use lsp_types::request::{CodeActionRequest, CodeActionResolveRequest, Formatting};
+    use lsp_types::{
+        CodeActionContext, CodeActionOrCommand, CodeActionParams, DocumentFormattingParams,
+        FormattingOptions, Position, Range, TextDocumentIdentifier,
+    };
+    let root = std::env::temp_dir().join("isengard-jdtls-format");
+    let _ = std::fs::remove_dir_all(&root);
+    let pkg = root.join("src/main/java/a");
+    std::fs::create_dir_all(&pkg).unwrap();
+    std::fs::write(
+        root.join("pom.xml"),
+        "<project xmlns=\"http://maven.apache.org/POM/4.0.0\"><modelVersion>4.0.0</modelVersion>\
+         <groupId>x</groupId><artifactId>fmt</artifactId><version>1</version>\
+         <properties><maven.compiler.source>21</maven.compiler.source>\
+         <maven.compiler.target>21</maven.compiler.target>\
+         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding></properties></project>",
+    )
+    .unwrap();
+    std::fs::write(
+        pkg.join("GlobalException.java"),
+        "package a;\n\npublic class GlobalException extends RuntimeException {\n  public GlobalException(int status, String message) {\n    super(message);\n  }\n}\n",
+    )
+    .unwrap();
+    let file = pkg.join("PasswordMismatchException.java");
+    let original =
+        "package a;\n\npublic class PasswordMismatchException extends GlobalException {\n\n}\n";
+    std::fs::write(&file, original).unwrap();
+
+    let jdks = crate::jdk::scan(&[]);
+    let launch = JavaLaunch::from_jdks(&jdks, jdks.first(), None).expect("a JDK 21+");
+    let mut spec = registry::resolve(Language::Java, &LspSettings::default()).unwrap();
+    launch.apply(&mut spec, &root, super::install::is_app_local("jdtls"));
+    let mut init = initialize_params(std::slice::from_ref(&root), &spec.command).unwrap();
+    init.initialization_options = Some(launch.init_options());
+    let report = Arc::new(Mutex::new(Report {
+        start: Some(Instant::now()),
+        ..Default::default()
+    }));
+    let (client, incoming) = LspClient::start(&spec, init).expect("jdtls must start");
+    let client = Arc::new(client);
+    let folders = json!([{ "uri": path_to_uri(&root).unwrap(), "name": "root" }]);
+    {
+        let (client, report) = (client.clone(), report.clone());
+        std::thread::spawn(move || {
+            while let Ok(msg) = incoming.recv() {
+                handle(&client, &report, &folders, msg);
+            }
+        });
+    }
+    let deadline = Instant::now() + READY_TIMEOUT;
+    while !report.lock().unwrap().ready && Instant::now() < deadline && client.is_alive() {
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    eprintln!("ready: {}", report.lock().unwrap().ready);
+
+    let uri = path_to_uri(&file).unwrap();
+    client
+        .notify(
+            "textDocument/didOpen",
+            json!({"textDocument": {
+                "uri": uri, "languageId": "java", "version": 1, "text": original}}),
+        )
+        .unwrap();
+    let key = uri.to_string();
+    let deadline = Instant::now() + DIAGNOSTICS_TIMEOUT;
+    let diagnostics = loop {
+        let found = report
+            .lock()
+            .unwrap()
+            .raw_diagnostics
+            .get(&key)
+            .filter(|d| !d.is_empty())
+            .cloned();
+        if let Some(found) = found {
+            break found;
+        }
+        assert!(Instant::now() < deadline, "no diagnostics for the file");
+        std::thread::sleep(Duration::from_millis(300));
+    };
+    eprintln!("diagnostics: {diagnostics:#?}");
+    let diags: Vec<lsp_types::Diagnostic> = diagnostics
+        .iter()
+        .filter_map(|d| serde_json::from_value(d.clone()).ok())
+        .collect();
+    let range = diags[0].range;
+    let actions = client
+        .request::<CodeActionRequest>(CodeActionParams {
+            text_document: TextDocumentIdentifier { uri: uri.clone() },
+            range,
+            context: CodeActionContext {
+                diagnostics: diags,
+                ..Default::default()
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .unwrap()
+        .unwrap_or_default();
+    for a in &actions {
+        if let CodeActionOrCommand::CodeAction(a) = a {
+            eprintln!("action: {}", a.title);
+        }
+    }
+    let Some(CodeActionOrCommand::CodeAction(mut action)) = actions.into_iter().find(|a| {
+        matches!(a, CodeActionOrCommand::CodeAction(c) if c.title.to_lowercase().contains("constructor"))
+    }) else {
+        panic!("no constructor quick fix offered");
+    };
+    if action.edit.is_none() {
+        action = client.request::<CodeActionResolveRequest>(action).unwrap();
+    }
+    let edit = action.edit.expect("an edit");
+    eprintln!("workspace edit: {edit:#?}");
+    let files = crate::lsp::workspace_edit_file_edits(&edit).unwrap();
+    let (_, edits) = files
+        .iter()
+        .find(|(p, _)| p == &file)
+        .expect("edit for the file");
+    let generated = crate::lsp::apply_text_edits(original, edits);
+    eprintln!("--- after the quick fix ---\n{}", show(&generated));
+
+    // The editor sends the whole buffer, then asks for formatting.
+    client
+        .notify(
+            "textDocument/didChange",
+            json!({"textDocument": {"uri": uri, "version": 2},
+                   "contentChanges": [{"text": generated}]}),
+        )
+        .unwrap();
+    for (tab_size, insert_spaces) in [(2u32, true), (4, true)] {
+        let edits = client
+            .request::<Formatting>(DocumentFormattingParams {
+                text_document: TextDocumentIdentifier { uri: uri.clone() },
+                options: FormattingOptions {
+                    tab_size,
+                    insert_spaces,
+                    ..Default::default()
+                },
+                work_done_progress_params: Default::default(),
+            })
+            .unwrap()
+            .unwrap_or_default();
+        eprintln!("--- formatting edits (tabSize {tab_size}) ---\n{edits:#?}");
+        let formatted = crate::lsp::apply_text_edits(&generated, &edits);
+        eprintln!(
+            "--- after formatting (tabSize {tab_size}) ---\n{}",
+            show(&formatted)
+        );
+        let _ = (Position::new(0, 0), Range::default());
+    }
+    client.shutdown();
+}
+
+/// The text with tabs / line ends made visible.
+fn show(text: &str) -> String {
+    text.replace('\t', "→   ").replace('\r', "␍")
+}

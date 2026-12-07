@@ -428,15 +428,25 @@ impl IsengardApp {
         }
         let mut touched = false;
         for (path, edits) in files {
-            if let Some(state) = self
+            if let Some((state, indent)) = self
                 .tabs
                 .iter()
                 .find(|t| t.path == path)
-                .and_then(|t| t.editor_state())
-                .cloned()
+                .and_then(|t| Some((t.editor_state()?.clone(), t.indent())))
             {
+                // Code the server writes uses its own indent (jdtls: tabs);
+                // follow the file, or the configured size when it has none.
+                let (tab_size, hard_tabs) = indent.map_or(
+                    (self.effective_config().tab_size.max(1) as usize, false),
+                    |i| (i.tab_size, i.hard_tabs),
+                );
+                let edits = if hard_tabs {
+                    edits
+                } else {
+                    crate::lsp::tabs_to_spaces(&edits, tab_size)
+                };
                 state.update(cx, |state, cx| {
-                    state.apply_lsp_edits(&edits, window, cx);
+                    state.apply_lsp_edits(&crate::lsp::bottom_up(&edits), window, cx);
                 });
                 // Keep the language server in sync with the buffer.
                 let text = state.read(cx).value().to_string();
@@ -752,7 +762,7 @@ impl IsengardApp {
         };
         if !edits.is_empty() {
             state.update(cx, |state, cx| {
-                state.apply_lsp_edits(&edits, window, cx);
+                state.apply_lsp_edits(&crate::lsp::bottom_up(&edits), window, cx);
             });
             let new_text = state.read(cx).value().to_string();
             self.lsp.did_change(&path, &new_text);
@@ -919,7 +929,7 @@ impl IsengardApp {
             Ok(Some(edits)) if edits.is_empty() => {}
             Ok(Some(edits)) => {
                 state.update(cx, |state, cx| {
-                    state.apply_lsp_edits(&edits, window, cx);
+                    state.apply_lsp_edits(&crate::lsp::bottom_up(&edits), window, cx);
                 });
                 let new_text = state.read(cx).value().to_string();
                 self.lsp.did_change(&path, &new_text);

@@ -35,6 +35,50 @@ pub fn apply_text_edits(text: &str, edits: &[TextEdit]) -> String {
     rope.to_string()
 }
 
+/// `edits` in the order to hand to Kit's `apply_lsp_edits`. It applies them one
+/// after another, each resolved against the text the previous one left, while
+/// every LSP edit refers to the *original* text: top-down, each edit moves the
+/// later ones and the text comes out cut and shifted. Last position first keeps
+/// the earlier ones valid; edits at the same position keep their order.
+pub fn bottom_up(edits: &[TextEdit]) -> Vec<TextEdit> {
+    let mut indexed: Vec<(usize, &TextEdit)> = edits.iter().enumerate().collect();
+    indexed.sort_by(|(ia, a), (ib, b)| {
+        b.range
+            .start
+            .cmp(&a.range.start)
+            .then(b.range.end.cmp(&a.range.end))
+            .then(ib.cmp(ia))
+    });
+    indexed.into_iter().map(|(_, e)| e.clone()).collect()
+}
+
+/// Servers format inserted code their own way (jdtls: Eclipse's default,
+/// tabs). Turn the tabs that start a line of inserted text into `tab_size`
+/// spaces, for files indented with spaces.
+pub fn tabs_to_spaces(edits: &[TextEdit], tab_size: usize) -> Vec<TextEdit> {
+    edits
+        .iter()
+        .map(|edit| {
+            let mut out = String::with_capacity(edit.new_text.len());
+            for (i, line) in edit.new_text.split_inclusive('\n').enumerate() {
+                // The first line continues text that is already in the file.
+                let at_line_start = i > 0 || edit.range.start.character == 0;
+                if at_line_start {
+                    let tabs = line.chars().take_while(|c| *c == '\t').count();
+                    out.push_str(&" ".repeat(tabs * tab_size));
+                    out.push_str(&line[tabs..]);
+                } else {
+                    out.push_str(line);
+                }
+            }
+            TextEdit {
+                range: edit.range,
+                new_text: out,
+            }
+        })
+        .collect()
+}
+
 /// One edit turning `old` into `new`, trimmed to the differing lines so the
 /// cursor and scroll outside them stay put. `None` when they are equal.
 pub fn replace_edit(old: &str, new: &str) -> Option<TextEdit> {
@@ -188,6 +232,53 @@ mod tests {
             &[edit(0, 0, 0, 5, "HELLO"), edit(1, 0, 1, 5, "WORLD")],
         );
         assert_eq!(out, "HELLO\nWORLD\n");
+    }
+
+    #[test]
+    fn bottom_up_keeps_every_edit_on_the_original_text() {
+        // What jdtls sends for a format: several edits, top to bottom.
+        let text = "class A {\n\tint a;\n\tint b;\n}\n";
+        let edits = [
+            edit(1, 0, 1, 1, "  "),
+            edit(2, 0, 2, 1, "  "),
+            edit(1, 6, 1, 6, " // x"),
+        ];
+        let want = apply_text_edits(text, &edits);
+        // Kit applies them one by one in the order given.
+        let mut rope = text.to_owned();
+        for e in bottom_up(&edits) {
+            rope = apply_text_edits(&rope, &[e]);
+        }
+        assert_eq!(rope, want);
+        assert_eq!(want, "class A {\n  int a // x;\n  int b;\n}\n");
+        // Top-down is what corrupted the buffer.
+        let mut wrong = text.to_owned();
+        for e in &edits {
+            wrong = apply_text_edits(&wrong, std::slice::from_ref(e));
+        }
+        assert_ne!(wrong, want);
+    }
+
+    #[test]
+    fn same_position_inserts_keep_their_order() {
+        let edits = [edit(0, 0, 0, 0, "a"), edit(0, 0, 0, 0, "b")];
+        let mut text = String::new();
+        for e in bottom_up(&edits) {
+            text = apply_text_edits(&text, &[e]);
+        }
+        assert_eq!(text, "ab");
+    }
+
+    #[test]
+    fn inserted_tabs_become_spaces_only_at_line_starts() {
+        let e = edit(2, 64, 2, 64, "\n\n\tpublic A() {\n\t\tsuper();\n\t}");
+        assert_eq!(
+            tabs_to_spaces(&[e], 2)[0].new_text,
+            "\n\n  public A() {\n    super();\n  }"
+        );
+        // Mid-line insert: its first line is not a line start.
+        let mid = edit(0, 5, 0, 5, "\tx\n\ty");
+        assert_eq!(tabs_to_spaces(&[mid], 4)[0].new_text, "\tx\n    y");
     }
 
     #[test]

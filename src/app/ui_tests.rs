@@ -6982,3 +6982,80 @@ fn closing_the_tab_kills_what_the_service_left_behind(cx: &mut TestAppContext) {
     }
     assert!(!process_running(child), "closing the tab ended the orphan");
 }
+
+/// The edit jdtls sends for "Add constructor" inserts Eclipse-style tabs; the
+/// editor must write its own indent (spaces, 2 by default).
+#[gpui_kit::test]
+fn a_generated_constructor_follows_the_editor_indent(cx: &mut TestAppContext) {
+    use lsp_types::{Position, Range, TextEdit, WorkspaceEdit};
+    let h = Harness::new(cx);
+    let original = "package a;\n\npublic class P extends G {\n\n}\n";
+    let path = h.file("P.java", original);
+    h.open(&path, cx);
+    let edit = WorkspaceEdit {
+        changes: Some(
+            [(
+                crate::lsp::uri::path_to_uri(&path).unwrap(),
+                vec![TextEdit {
+                    range: Range::new(Position::new(2, 26), Position::new(2, 26)),
+                    new_text: "\n\n\tpublic P(int status) {\n\t\tsuper(status);\n\t}".into(),
+                }],
+            )]
+            .into(),
+        ),
+        ..Default::default()
+    };
+    h.with_app(cx, |app, window, cx| {
+        app.apply_workspace_edit(edit, window, cx)
+    });
+    let text = h.with_app(cx, |app, _, cx| {
+        let tab = app.tabs.iter().find(|t| t.path == path).expect("tab");
+        tab.editor_state().unwrap().read(cx).value().to_string()
+    });
+    assert_eq!(
+        text,
+        "package a;\n\npublic class P extends G {\n\n  public P(int status) {\n    super(status);\n  }\n\n}\n"
+    );
+}
+
+/// jdtls answers a format with several edits, all against the original text
+/// (taken from a real run). Applied one after another in that order they cut
+/// and shift the text; the buffer must end up as the server meant.
+#[gpui_kit::test]
+fn several_format_edits_land_on_the_original_text(cx: &mut TestAppContext) {
+    use lsp_types::{Position, Range, TextEdit, WorkspaceEdit};
+    let h = Harness::new(cx);
+    let original = "package a;\n\npublic class P extends G {\n\n\tpublic P(int status, String message) {\n\t\tsuper(status, message);\n\t\t//TODO Auto-generated constructor stub\n\t}\n\n}\n";
+    let path = h.file("P.java", original);
+    h.open(&path, cx);
+    let e = |sl, sc, el, ec, text: &str| TextEdit {
+        range: Range::new(Position::new(sl, sc), Position::new(el, ec)),
+        new_text: text.into(),
+    };
+    let edits = vec![
+        e(2, 26, 4, 1, "\n\n  "),
+        e(4, 39, 5, 2, "\n    "),
+        e(5, 25, 6, 2, "\n    "),
+        e(6, 4, 6, 4, " "),
+        e(6, 40, 7, 1, "\n  "),
+    ];
+    let want = crate::lsp::apply_text_edits(original, &edits);
+    let edit = WorkspaceEdit {
+        changes: Some([(crate::lsp::uri::path_to_uri(&path).unwrap(), edits)].into()),
+        ..Default::default()
+    };
+    h.with_app(cx, |app, window, cx| {
+        app.apply_workspace_edit(edit, window, cx)
+    });
+    let text = h.with_app(cx, |app, _, cx| {
+        let tab = app.tabs.iter().find(|t| t.path == path).expect("tab");
+        tab.editor_state().unwrap().read(cx).value().to_string()
+    });
+    assert_eq!(text, want);
+    assert!(
+        text.contains(
+            "  public P(int status, String message) {\n    super(status, message);\n    // TODO"
+        ),
+        "{text}"
+    );
+}
