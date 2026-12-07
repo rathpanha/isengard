@@ -259,6 +259,7 @@ mod tests {
                     cpu: 3.,
                     procs: 1,
                     top: None,
+                    pids: Vec::new(),
                 },
                 Row {
                     bucket: Bucket::Shell(1),
@@ -266,6 +267,7 @@ mod tests {
                     cpu: 9.,
                     procs: 3,
                     top: Some("node (next)".into()),
+                    pids: Vec::new(),
                 },
             ],
         };

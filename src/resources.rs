@@ -37,7 +37,15 @@ pub struct ProcInfo {
     pub mem: u64,
     /// Percent of one core (can exceed 100).
     pub cpu: f32,
+    /// Process start time (seconds since the epoch): with the pid it tells a
+    /// process from a later one that reused the pid.
+    pub start: u64,
+    /// Exited but not yet reaped: gone as far as a port is concerned.
+    pub zombie: bool,
 }
+
+/// A process we may have to end later: its pid and start time.
+pub type Pid = (u32, u64);
 
 /// A process whose whole subtree belongs to `bucket`.
 #[derive(Debug, Clone)]
@@ -54,6 +62,8 @@ pub struct Row {
     pub procs: usize,
     /// The biggest non-shell process, e.g. `node (next)` or `java`.
     pub top: Option<String>,
+    /// Every process counted in this row.
+    pub pids: Vec<Pid>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -186,6 +196,7 @@ pub fn attribute(table: &[ProcInfo], me: u32, roots: &[Root]) -> Usage {
                 cpu: 0.,
                 procs: 0,
                 top: None,
+                pids: Vec::new(),
             });
             rows.len() - 1
         });
@@ -193,6 +204,9 @@ pub fn attribute(table: &[ProcInfo], me: u32, roots: &[Root]) -> Usage {
         row.mem += p.mem;
         row.cpu += p.cpu;
         row.procs += 1;
+        if !is_daemon(p) {
+            row.pids.push((p.pid, p.start));
+        }
         if *bucket != Bucket::Editor
             && !is_shell(&p.name)
             && top_mem.get(bucket).is_none_or(|best| p.mem >= *best)
@@ -202,6 +216,53 @@ pub fn attribute(table: &[ProcInfo], me: u32, roots: &[Root]) -> Usage {
         }
     }
     Usage { rows }
+}
+
+/// Build daemons are meant to outlive the task that started them (the next
+/// build reuses them), so they are never part of "what to stop".
+fn is_daemon(p: &ProcInfo) -> bool {
+    [
+        "org.gradle.launcher.daemon",
+        "org.mvndaemon.mvnd.daemon",
+        "KotlinCompileDaemon",
+    ]
+    .iter()
+    .any(|k| p.cmd.contains(k))
+}
+
+/// `root` and everything below it, except build daemons.
+pub fn descendants(table: &[ProcInfo], root: u32) -> Vec<Pid> {
+    let mut children: HashMap<u32, Vec<&ProcInfo>> = HashMap::new();
+    for p in table {
+        children.entry(p.ppid).or_default().push(p);
+    }
+    let mut out: Vec<Pid> = Vec::new();
+    let mut stack = vec![root];
+    while let Some(pid) = stack.pop() {
+        if out.iter().any(|(seen, _)| *seen == pid) {
+            continue;
+        }
+        if let Some(p) = table.iter().find(|p| p.pid == pid) {
+            if is_daemon(p) {
+                continue;
+            }
+            out.push((p.pid, p.start));
+        }
+        stack.extend(children.get(&pid).into_iter().flatten().map(|c| c.pid));
+    }
+    out
+}
+
+/// Which of `pids` still run (same pid *and* start time, not a zombie).
+pub fn alive(table: &[ProcInfo], pids: &[Pid]) -> Vec<Pid> {
+    pids.iter()
+        .copied()
+        .filter(|(pid, start)| {
+            table
+                .iter()
+                .any(|p| p.pid == *pid && p.start == *start && !p.zombie)
+        })
+        .collect()
 }
 
 /// Reads the OS process table. CPU % needs two reads, so the first sample shows 0.
@@ -240,8 +301,20 @@ impl Sampler {
                     .join(" "),
                 mem: p.memory(),
                 cpu: p.cpu_usage(),
+                start: p.start_time(),
+                zombie: p.status() == sysinfo::ProcessStatus::Zombie,
             })
             .collect()
+    }
+
+    /// `root` and its descendants right now.
+    pub fn descendants_of(&mut self, root: u32) -> Vec<Pid> {
+        descendants(&self.table(), root)
+    }
+
+    /// The subset of `pids` that still run.
+    pub fn alive(&mut self, pids: &[Pid]) -> Vec<Pid> {
+        alive(&self.table(), pids)
     }
 
     pub fn sample(&mut self, roots: &[Root]) -> Usage {
@@ -280,6 +353,8 @@ mod tests {
             cmd: cmd.into(),
             mem: mem_mb * MB,
             cpu,
+            start: u64::from(pid) * 10,
+            zombie: false,
         }
     }
 
@@ -384,6 +459,45 @@ mod tests {
         );
         let row = usage.row(&Bucket::Shell(1)).unwrap();
         assert_eq!((row.mem / MB, row.top.as_deref()), (6, None));
+    }
+
+    #[test]
+    fn descendants_follow_parent_links_only() {
+        let all = descendants(&table(), 300);
+        let mut pids: Vec<u32> = all.iter().map(|(pid, _)| *pid).collect();
+        pids.sort_unstable();
+        assert_eq!(pids, [300, 301, 302, 303]);
+        assert!(descendants(&table(), 4242).is_empty());
+    }
+
+    #[test]
+    fn build_daemons_are_not_part_of_the_tree() {
+        let mut t = table();
+        t.push(p(
+            210,
+            200,
+            "java",
+            "java org.gradle.launcher.daemon.bootstrap.GradleDaemon 8.5",
+            400,
+            0.,
+        ));
+        t.push(p(211, 210, "java", "java worker", 100, 0.));
+        let pids: Vec<u32> = descendants(&t, 200).iter().map(|(p, _)| *p).collect();
+        assert!(!pids.contains(&210) && !pids.contains(&211));
+        assert!(pids.contains(&202));
+    }
+
+    #[test]
+    fn a_reused_pid_or_a_zombie_is_not_alive() {
+        let mut t = table();
+        let tree = descendants(&t, 200);
+        assert_eq!(alive(&t, &tree).len(), 3);
+        // pid 201 now belongs to a newer process; 202 exited but is unreaped.
+        t.iter_mut().find(|p| p.pid == 201).unwrap().start += 1;
+        t.iter_mut().find(|p| p.pid == 202).unwrap().zombie = true;
+        assert_eq!(alive(&t, &tree), vec![(200, 2000)]);
+        t.retain(|p| p.pid != 200);
+        assert!(alive(&t, &tree).is_empty());
     }
 
     #[test]

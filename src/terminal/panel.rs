@@ -14,7 +14,7 @@ use serde::Deserialize;
 
 use crate::editor::document;
 use crate::editor::tabs::reorder_for_drop_before;
-use crate::resources::{Bucket, Root, Usage, fmt_bytes, fmt_cpu};
+use crate::resources::{Bucket, Pid, Root, Sampler, Usage, fmt_bytes, fmt_cpu};
 use crate::terminal::colors::ColorPalette;
 use crate::terminal::pty::{PtySession, TerminalCommand};
 use crate::terminal::view::{TerminalConfig, TerminalView};
@@ -36,6 +36,10 @@ struct TerminalTab {
     /// Kept so the PTY stays alive for the life of the tab.
     _session: PtySession,
 }
+
+/// How long a service gets to shut down after Ctrl+C before it is killed
+/// (a Spring app with graceful shutdown needs a few seconds).
+const STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// A tab shows its memory only above this size (a bare shell is ~5 MB).
 const TAB_LABEL_MIN_BYTES: u64 = 50 * 1024 * 1024;
@@ -78,6 +82,9 @@ struct TaskState {
     stopping: bool,
     /// …and the service starts again afterwards.
     restart: bool,
+    /// Every process seen under the tab's shell (samples + a snapshot at Stop).
+    /// The shell may exit while its children keep the port.
+    tree: Vec<Pid>,
 }
 
 impl TaskState {
@@ -171,17 +178,27 @@ impl TerminalTab {
     /// Dropping a tab stops the program it is running (servers must not keep
     /// their port). Off the UI thread: the stop waits up to ~1s for a graceful exit.
     fn stop_in_background(self) {
-        if !self.is_busy() {
+        // A finished task can still have left children holding its port.
+        let tree = self
+            .task
+            .as_ref()
+            .map(|t| t.tree.clone())
+            .unwrap_or_default();
+        let busy = self.is_busy();
+        if !busy && tree.is_empty() {
             return;
         }
         let is_task = self.task.is_some();
         let mut session = self._session;
         std::thread::spawn(move || {
-            if is_task {
-                session.terminate_task();
-            } else {
-                session.terminate();
+            if busy {
+                if is_task {
+                    session.terminate_task();
+                } else {
+                    session.terminate();
+                }
             }
+            crate::terminal::pty::kill_pids(&tree);
         });
     }
 }
@@ -206,6 +223,8 @@ pub struct TerminalPanel {
     shell: Option<String>,
     /// Latest RAM / CPU sample (labels on the tabs, Run menu).
     usage: Usage,
+    /// Process-table reader for the stop checks (kept: creating one is slow).
+    sampler: std::sync::Arc<parking_lot::Mutex<Sampler>>,
     /// Window of the last task tab: stopped tabs close themselves through it.
     window: Option<AnyWindowHandle>,
     /// Width of the vertical tab list (resizable; kept while the app runs).
@@ -222,6 +241,7 @@ impl TerminalPanel {
             shell_env: Vec::new(),
             shell: None,
             usage: Usage::default(),
+            sampler: std::sync::Arc::new(parking_lot::Mutex::new(Sampler::new())),
             window: None,
             tabs_width: 168.,
         }
@@ -261,6 +281,19 @@ impl TerminalPanel {
     /// Store the latest sample (tab labels, Run menu).
     pub fn set_usage(&mut self, usage: Usage, cx: &mut Context<Self>) {
         let changed = usage.signature() != self.usage.signature();
+        for tab in &mut self.tabs {
+            let Some(task) = tab.task.as_mut() else {
+                continue;
+            };
+            for pid in usage
+                .row(&Bucket::Task(tab.id))
+                .map_or(&[][..], |row| &row.pids)
+            {
+                if !task.tree.contains(pid) {
+                    task.tree.push(*pid);
+                }
+            }
+        }
         self.usage = usage;
         if changed {
             cx.notify();
@@ -308,9 +341,11 @@ impl TerminalPanel {
             .collect()
     }
 
-    /// Stop one task: Ctrl+C now, and the tab closes once the program exits.
-    /// `restart` makes the app start the service again afterwards. Asking
-    /// again while it is stopping does not send a second Ctrl+C.
+    /// Stop one task: Ctrl+C right after the tree is noted, and the tab closes
+    /// once the shell **and** everything it started has exited. Whatever is
+    /// still alive after [`STOP_GRACE`] is killed. `restart` makes the app start
+    /// the service again afterwards. Asking again while it is stopping does not
+    /// send a second Ctrl+C.
     pub fn stop_task(&mut self, id: usize, restart: bool, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else {
             return;
@@ -321,14 +356,37 @@ impl TerminalPanel {
         task.restart |= restart;
         if !task.stopping {
             task.stopping = true;
-            tab.view.update(cx, |view, _| view.interrupt());
-            // Windows has no SIGKILL step: a service that ignores Ctrl+C (or a
-            // batch prompt nobody answered) would hang the Stop button for good.
-            #[cfg(windows)]
+            let root = tab._session.pid();
+            let sampler = self.sampler.clone();
             cx.spawn(async move |this, cx| {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_secs(10))
+                // Note what runs under the shell first: once the shell exits
+                // its children are orphans and cannot be found by parent.
+                let seen = cx
+                    .background_executor()
+                    .spawn(async move {
+                        root.map(|r| sampler.lock().descendants_of(r))
+                            .unwrap_or_default()
+                    })
                     .await;
+                let sent = this.update(cx, |this, cx| {
+                    let Some(tab) = this.tabs.iter_mut().find(|t| t.id == id) else {
+                        return;
+                    };
+                    if let Some(task) = tab.task.as_mut() {
+                        for pid in seen {
+                            if !task.tree.contains(&pid) {
+                                task.tree.push(pid);
+                            }
+                        }
+                    }
+                    tab.view.update(cx, |view, _| view.interrupt());
+                });
+                if sent.is_err() {
+                    return;
+                }
+                // A service that ignores Ctrl+C (or a batch prompt nobody
+                // answered) would otherwise hang the Stop button for good.
+                cx.background_executor().timer(STOP_GRACE).await;
                 this.update(cx, |this, cx| this.force_stop_task(id, cx))
                     .ok();
             })
@@ -337,52 +395,97 @@ impl TerminalPanel {
         cx.notify();
     }
 
-    /// Kill the whole process tree of a task that is still "stopping".
-    #[cfg(windows)]
+    /// Kill what is left of a task that is still "stopping", then close it.
     fn force_stop_task(&mut self, id: usize, cx: &mut Context<Self>) {
-        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id)
-            && tab.task.as_ref().is_some_and(|t| t.running && t.stopping)
-        {
-            tab._session.kill_tree();
-            tab._session.kill_shell();
-            // The exit watcher closes the tab once the shell is gone; if even
-            // that does not happen, close it anyway so Stop never hangs.
-            cx.spawn(async move |this, cx| {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_secs(3))
-                    .await;
-                this.update(cx, |this, cx| this.set_task_closed(id, cx))
-                    .ok();
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else {
+            return;
+        };
+        let Some(task) = tab.task.as_ref().filter(|t| t.running && t.stopping) else {
+            return;
+        };
+        let mut pids = task.tree.clone();
+        pids.extend(tab._session.pid().and_then(|pid| {
+            // Start time of the shell, from the sampled tree when known.
+            task.tree.iter().find(|(p, _)| *p == pid).copied()
+        }));
+        tab._session.kill_shell();
+        let title = tab.title.clone();
+        cx.spawn(async move |this, cx| {
+            let left = cx
+                .background_executor()
+                .spawn(async move { crate::terminal::pty::kill_pids(&pids) })
+                .await;
+            this.update(cx, |this, cx| {
+                if !left.is_empty() {
+                    log::warn!("terminal: {title}: still running after kill: {left:?}");
+                    if let Some(handle) = this.window {
+                        let pids: Vec<String> = left.iter().map(|(p, _)| p.to_string()).collect();
+                        let text = format!("{title}: could not end process {}", pids.join(", "));
+                        _ = handle.update(cx, move |_, window, cx| {
+                            crate::ui::components::notify_warning(text, window, cx)
+                        });
+                    }
+                }
+                // Close the tab even then, so Stop never hangs.
+                this.set_task_closed(id, cx);
             })
-            .detach();
-        }
+            .ok();
+        })
+        .detach();
     }
 
-    /// Windows: ConPTY output never reaches EOF while the pseudo console is
-    /// open, so poll the shell process to notice that a task has ended.
-    #[cfg(windows)]
+    /// Notice that a task has ended. The pty output is no guide: it stays open
+    /// on Windows (ConPTY) and while any child holds the terminal on Unix. A
+    /// task is over when its shell has exited; after a Stop also when nothing it
+    /// started is left, so a restart finds the port free.
     fn watch_task_exit(&self, id: usize, cx: &mut Context<Self>) {
+        enum Check {
+            Over,
+            Waiting,
+            ShellGone,
+            ShellGoneStopping(Vec<Pid>),
+        }
+        let sampler = self.sampler.clone();
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(300))
                     .await;
-                let Ok(done) = this.update(cx, |this, cx| {
+                let Ok(check) = this.update(cx, |this, _| {
                     let Some(tab) = this.tabs.iter_mut().find(|t| t.id == id) else {
-                        return true;
+                        return Check::Over;
                     };
-                    if !tab.task.as_ref().is_some_and(|t| t.running) {
-                        return true;
+                    let Some(task) = tab.task.as_ref().filter(|t| t.running) else {
+                        return Check::Over;
+                    };
+                    let stopping = task.stopping;
+                    let tree = task.tree.clone();
+                    if !tab._session.has_exited() {
+                        Check::Waiting
+                    } else if stopping {
+                        Check::ShellGoneStopping(tree)
+                    } else {
+                        Check::ShellGone
                     }
-                    if tab._session.has_exited() {
-                        this.set_task_closed(id, cx);
-                        return true;
-                    }
-                    false
                 }) else {
                     break;
                 };
-                if done {
+                let ended = match check {
+                    Check::Over => break,
+                    Check::Waiting => false,
+                    Check::ShellGone => true,
+                    Check::ShellGoneStopping(tree) => {
+                        let sampler = sampler.clone();
+                        let left = cx
+                            .background_executor()
+                            .spawn(async move { sampler.lock().alive(&tree) })
+                            .await;
+                        left.is_empty()
+                    }
+                };
+                if ended {
+                    this.update(cx, |this, cx| this.set_task_closed(id, cx))
+                        .ok();
                     break;
                 }
             }
@@ -439,7 +542,7 @@ impl TerminalPanel {
         let Some(task) = self.task_mut(id) else {
             return;
         };
-        // Two signals can report one exit (reader EOF, Windows exit watcher).
+        // The force kill and the exit watcher can both report one exit.
         if !task.running {
             return;
         }
@@ -490,13 +593,17 @@ impl TerminalPanel {
 
     /// Stop every tab's running program (called on quit).
     pub fn terminate_all(&mut self) {
+        let mut left: Vec<Pid> = Vec::new();
         for tab in &mut self.tabs {
-            if tab.task.is_some() {
+            if let Some(task) = &tab.task {
+                left.extend(task.tree.iter().copied());
                 tab._session.terminate_task();
             } else {
                 tab._session.terminate();
             }
         }
+        // Children the shells left behind must not keep their ports either.
+        crate::terminal::pty::kill_pids(&left);
     }
 
     pub fn focus_handle(&self, cx: &App) -> Option<FocusHandle> {
@@ -657,14 +764,12 @@ impl TerminalPanel {
             started: std::time::Instant::now(),
             stopping: false,
             restart: false,
+            tree: Vec::new(),
         });
         self.window = Some(window.window_handle());
         let id = tab.id;
         self.push_active(tab, window, cx);
-        #[cfg(windows)]
         self.watch_task_exit(id, cx);
-        #[cfg(not(windows))]
-        let _ = id;
         // The "starting" indicator ends by itself when no readiness shows up.
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(STARTUP_GRACE).await;
@@ -834,7 +939,7 @@ impl TerminalPanel {
                 });
             let view = if task {
                 // Task tabs report the port the program announces and when it ends.
-                let (out_panel, closed_panel) = (panel.clone(), panel);
+                let out_panel = panel;
                 let mut tail = String::new();
                 let (mut ready_sent, mut port_found) = (false, false);
                 // After "ready" keep looking for a port for a while only.
@@ -863,9 +968,8 @@ impl TerminalPanel {
                             tail.drain(..cut);
                         }
                     },
-                    move |cx| {
-                        _ = closed_panel.update(cx, |p, cx| p.set_task_closed(id, cx));
-                    },
+                    // The end of the output is no signal (see `watch_task_exit`).
+                    |_| {},
                 )
             } else {
                 view

@@ -6837,6 +6837,7 @@ fn footer_shows_ram_and_cpu_with_a_breakdown(cx: &mut TestAppContext) {
         cpu,
         procs: 1,
         top: top.map(String::from),
+        pids: Vec::new(),
     };
     h.with_app(cx, |app, _, cx| {
         app.set_usage(
@@ -6866,4 +6867,118 @@ fn footer_shows_ram_and_cpu_with_a_breakdown(cx: &mut TestAppContext) {
             &("Total".to_string(), "1.8 GB".to_string())
         );
     });
+}
+
+/// A service whose `mvnw` leaves a child behind that ignores INT / TERM and
+/// has its own session (no process-group kill reaches it): the port-holding
+/// orphan.
+#[cfg(unix)]
+fn service_with_orphan(h: &Harness, name: &str) -> PathBuf {
+    let module = maven_project(
+        h,
+        &format!("ws/{name}"),
+        "trap 'exit 0' INT TERM\n( trap '' INT TERM HUP; exec setsid sleep 300 ) </dev/null >/dev/null 2>&1 &\necho $! > child.pid\necho 'Tomcat started on port 8099 (http)'\necho up > up.txt\nwhile true; do sleep 0.1; done",
+    );
+    std::fs::write(
+        module.join("pom.xml"),
+        "<artifactId>spring-boot-starter</artifactId>",
+    )
+    .unwrap();
+    std::fs::create_dir_all(module.join("src/main/java")).unwrap();
+    std::fs::write(
+        module.join("src/main/java/App.java"),
+        format!(
+            "@SpringBootApplication\nclass {name}App {{ public static void main(String[] a) {{}} }}"
+        ),
+    )
+    .unwrap();
+    module
+}
+
+/// Runs (a zombie is gone, as far as a port is concerned).
+#[cfg(unix)]
+fn process_running(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .ok()
+        .and_then(|stat| {
+            stat.rsplit(')')
+                .next()
+                .and_then(|rest| rest.trim().chars().next())
+        })
+        .is_some_and(|state| state != 'Z')
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn stop_waits_for_the_children_and_then_kills_them(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    h.folder("ws");
+    let a = service_with_orphan(&h, "alpha");
+    open_services(&h, 1, cx);
+    h.with_app(cx, |app, window, cx| app.run_java_service(0, window, cx));
+    wait_for(&a.join("up.txt"));
+    let child: u32 = wait_for(&a.join("child.pid")).trim().parse().unwrap();
+    wait_for_running(&h, 1, cx);
+    assert!(process_running(child));
+    let id = running_tasks(&h, cx)[0].id;
+
+    h.with_app(cx, |app, _, cx| app.stop_java_task(id, cx));
+    // The script exits at once, but its child still holds the "port": the
+    // tab must stay (stopping) while it lives, not report a finished service.
+    for _ in 0..5 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert!(
+        process_running(child),
+        "child is still alive before the grace period"
+    );
+    assert_eq!(running_tasks(&h, cx).len(), 1, "still counts as running");
+
+    // After the grace period the tree is killed and the tab closes.
+    for _ in 0..40 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        if running_tasks(&h, cx).is_empty() {
+            break;
+        }
+    }
+    assert!(running_tasks(&h, cx).is_empty(), "stopped after the kill");
+    assert!(!process_running(child), "the orphan was killed");
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn closing_the_tab_kills_what_the_service_left_behind(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    h.folder("ws");
+    let a = service_with_orphan(&h, "alpha");
+    open_services(&h, 1, cx);
+    h.with_app(cx, |app, window, cx| app.run_java_service(0, window, cx));
+    wait_for(&a.join("up.txt"));
+    let child: u32 = wait_for(&a.join("child.pid")).trim().parse().unwrap();
+    wait_for_running(&h, 1, cx);
+    let id = running_tasks(&h, cx)[0].id;
+    // The RAM sampler notes the tree every 2 s (off in tests): do it by hand.
+    h.with_app(cx, |app, _, cx| {
+        let roots = app.terminal.read(cx).usage_roots();
+        let usage = crate::resources::Sampler::new().sample(&roots);
+        app.terminal
+            .update(cx, |term, cx| term.set_usage(usage, cx));
+    });
+    h.with_app(cx, |app, window, cx| {
+        app.terminal
+            .update(cx, |term, cx| term.close_tab(id, window, cx));
+    });
+    for _ in 0..60 {
+        if !process_running(child) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    assert!(!process_running(child), "closing the tab ended the orphan");
 }

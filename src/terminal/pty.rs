@@ -182,8 +182,8 @@ impl PtySession {
 
     /// The shell / program has exited. On Windows the ConPTY output pipe stays
     /// open until the pseudo console is closed, so the reader never sees EOF;
-    /// this is how a stopped service is noticed there.
-    #[cfg_attr(not(windows), allow(dead_code))]
+    /// and a program that leaves children behind keeps the pty open on Unix.
+    /// Polling the shell is how a stopped service is noticed.
     pub fn has_exited(&mut self) -> bool {
         !matches!(self._child.try_wait(), Ok(None))
     }
@@ -203,8 +203,7 @@ impl PtySession {
         }
     }
 
-    /// Windows: end the shell process itself (after [`Self::kill_tree`]).
-    #[cfg(windows)]
+    /// End the shell process itself.
     pub fn kill_shell(&mut self) {
         let _ = self._child.kill();
     }
@@ -212,6 +211,57 @@ impl PtySession {
     pub fn master_handle(&self) -> Arc<Mutex<Box<dyn MasterPty + Send>>> {
         self.master.clone()
     }
+}
+
+/// End every process of `pids` that still runs (same pid *and* start time, so
+/// a pid reused since is left alone): SIGTERM (Windows: `taskkill /F`), a few
+/// seconds, then SIGKILL. Blocks for up to ~4 s: call it off the UI thread.
+/// Returns the processes that survived.
+pub fn kill_pids(pids: &[crate::resources::Pid]) -> Vec<crate::resources::Pid> {
+    use std::time::Duration;
+    let mut sampler = crate::resources::Sampler::new();
+    let mut live = sampler.alive(pids);
+    if live.is_empty() {
+        return live;
+    }
+    let wait = |sampler: &mut crate::resources::Sampler,
+                live: &mut Vec<crate::resources::Pid>,
+                polls: u32| {
+        for _ in 0..polls {
+            std::thread::sleep(Duration::from_millis(200));
+            *live = sampler.alive(live);
+            if live.is_empty() {
+                break;
+            }
+        }
+    };
+    #[cfg(unix)]
+    {
+        // SAFETY: plain signal syscalls on pids that were just checked to be
+        // the processes we remembered.
+        for (pid, _) in &live {
+            unsafe { libc::kill(*pid as libc::pid_t, libc::SIGTERM) };
+        }
+        wait(&mut sampler, &mut live, 15);
+        for (pid, _) in &live {
+            unsafe { libc::kill(*pid as libc::pid_t, libc::SIGKILL) };
+        }
+        wait(&mut sampler, &mut live, 5);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        // Per pid, not only the shell with `/T`: once `cmd` has exited its
+        // children are orphans and a tree kill from `cmd` finds nothing.
+        for (pid, _) in &live {
+            let _ = std::process::Command::new("taskkill")
+                .args(["/PID", &pid.to_string(), "/T", "/F"])
+                .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+                .status();
+        }
+        wait(&mut sampler, &mut live, 15);
+    }
+    live
 }
 
 /// `$SHELL` on Unix; `ComSpec` then `powershell` on Windows.
