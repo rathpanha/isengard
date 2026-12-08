@@ -578,16 +578,26 @@ Add a row here whenever a new shared component is created.
   Reload (`RotateCw`, spinner while loading — the control that started the
   work), each with a tooltip, disabled (not hidden) when there is nothing to do;
   a Kit `Input` address bar filling the rest; and, once something was blocked,
-  a ghost `ShieldCheck` + count ("Ads and trackers blocked"). The page sits
+  a ghost `ShieldCheck` + count ("Ads and trackers blocked"). Between Reload
+  and the address bar sits a ghost `Search` button ("Search with <engine>")
+  whose dropdown lists the engines with a check on the current one. **Pinned
+  tabs** are icon-only: a row of ghost `Button` tiles (favicon only, selected
+  while active, title as tooltip) above the list, no × / `PinOff`; right-clicking
+  any tab offers Pin / Unpin and Close tab.
+  **Page menu:** a normal Kit popup (`PopupMenu`, built in `BrowserView` — not
+  Chromium's) opened at the click, items run in the window that clicked;
+  groups (editing / selection, link, image, navigation, page) are separated by
+  one separator; unavailable entries (Forward with no history) are disabled,
+  not hidden. The page's cursor follows Chromium's. The page sits
   flush under the toolbar with no border or padding. **Tab list:** while the
   Browser is open the sidebar body (below the strip, whose Browser button is the
-  selected one) is a vertical list of `ListItem` rows: globe icon (Kit
-  `Spinner` while loading) + truncated title ("New tab" for a blank page) + an
+  selected one) is a vertical list of `ListItem` rows: page favicon (16px; Kit `Globe` until
+  one arrives; Kit `Spinner` while loading) + truncated title ("New tab" for a blank page) + an
   `xsmall` ghost `Close` button ("Close tab"); the active tab is the selected
   row. The label is the click target and the × a sibling, never nested (a
   button inside a clickable row never received its click). After the rows comes
   a **New tab** row (`Plus`, `Kbd` hint `Ctrl` `T` via `welcome::shortcut_keys`).
-  Lucide icons outside Kit's default set (`ShieldCheck`) must be listed in
+  Lucide icons outside Kit's default set (`ShieldCheck`, `Pin`, `PinOff`) must be listed in
   `ExtraIcons` in `main.rs`, or the button shows its label only; before a page exists the
   body shows muted centred text ("Starting the browser engine…", or why the
   engine is unavailable). The address bar follows the page unless text is being

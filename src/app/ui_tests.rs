@@ -7098,6 +7098,8 @@ fn browser_tab_opens_over_the_editor_and_follows_the_host(cx: &mut TestAppContex
                 can_back: true,
                 can_forward: false,
                 loading: false,
+                pinned: false,
+                favicon: String::new(),
             };
             view.handle(
                 Msg::Event(Event::Tabs {
@@ -7155,4 +7157,75 @@ fn browser_tab_opens_over_the_editor_and_follows_the_host(cx: &mut TestAppContex
     assert!(h.has("browser-reload", cx));
     h.click("sidebar-browser", cx);
     assert!(!h.has("browser-reload", cx));
+}
+
+#[gpui_kit::test]
+fn browser_tabs_pin_and_the_page_menu_runs_its_entries(cx: &mut TestAppContext) {
+    use crate::browser::Msg;
+    use browser_proto::{Event, MenuAction, MenuEntry, TabInfo};
+
+    let h = Harness::new(cx);
+    let root = h.dir.path().to_path_buf();
+    h.open_folder(&root, cx);
+    h.click("sidebar-browser", cx);
+
+    // A pinned tab is listed (first) next to a normal one; the search-engine
+    // picker sits in the toolbar.
+    h.with_app(cx, |app, window, cx| {
+        let browser = app.browser.clone().expect("browser view");
+        browser.update(cx, |view, cx| {
+            let tabs = vec![
+                TabInfo {
+                    id: 1,
+                    url: "https://a.test/".into(),
+                    pinned: true,
+                    ..Default::default()
+                },
+                TabInfo {
+                    id: 2,
+                    url: "https://b.test/".into(),
+                    ..Default::default()
+                },
+            ];
+            view.handle(Msg::Event(Event::Tabs { tabs, active: 2 }), window, cx);
+        });
+    });
+    assert!(h.has("browser-tab-1", cx) && h.has("browser-tab-2", cx));
+    // A pinned tab is an icon tile: no close / unpin button, unlike a normal row.
+    assert!(!h.has("browser-tab-close-1", cx));
+    assert!(h.has("browser-tab-close-2", cx));
+    assert!(h.has("browser-engine", cx));
+    let pinned: Vec<bool> = h.with_app(cx, |app, _, cx| {
+        let view = app.browser.clone().expect("browser view");
+        view.read(cx).tabs().iter().map(|t| t.pinned).collect()
+    });
+    assert_eq!(pinned, [true, false]);
+
+    // The host sends right-click entries; picking one runs it in this window.
+    let entries = vec![
+        MenuEntry::Item {
+            label: "Copy link address".into(),
+            action: MenuAction::CopyText {
+                text: "https://a.test/x".into(),
+            },
+            enabled: true,
+        },
+        MenuEntry::Separator,
+        MenuEntry::Item {
+            label: "Back".into(),
+            action: MenuAction::Back,
+            enabled: false,
+        },
+    ];
+    h.with_app(cx, |app, window, cx| {
+        let browser = app.browser.clone().expect("browser view");
+        browser.update(cx, |view, cx| {
+            view.handle(Msg::Event(Event::ContextMenu { entries }), window, cx);
+            assert!(view.menu_open());
+            view.run_menu(0, window, cx);
+            assert!(!view.menu_open(), "picking closes the menu");
+        });
+    });
+    let copied = cx.read(|cx| cx.read_from_clipboard().and_then(|c| c.text()));
+    assert_eq!(copied.as_deref(), Some("https://a.test/x"));
 }

@@ -446,7 +446,23 @@ What works today:
   showing). Tabs live in the shared host, so every window lists the same ones;
   closing the last tab opens a blank one; a page that asks for a new window
   gets a new tab. Picking Explorer / Source Control / Search leaves the Browser
-  (the page and tabs stay in the host). See [architecture.md](architecture.md)
+  (the page and tabs stay in the host). **Cursor:** the page's cursor is
+  followed (hand over links, I-beam over text, resize / grab / not-allowed…).
+  **Pinned tabs:** right-click a tab → Pin / Unpin (or the pin button that
+  replaces × on a pinned row); pinned tabs sort first, show a pin icon, have no
+  close button, and their addresses are remembered (`pinned.json` in the host's
+  data dir) and reopened when the host starts. **Search engine:** the magnifier
+  button left of the address bar picks DuckDuckGo (default), Brave Search,
+  Startpage, Ecosia, Qwant, Google or Bing; saved as `browser.search_engine` in
+  `config.json`, a `browser.search_url` (with `%s`) plus `"search_engine":
+  "custom"` adds your own. **Right-click menu** (drawn by Isengard from what
+  Chromium reports under the pointer): link — open in new tab, copy address,
+  save as…; image — open in new tab, copy image, copy address, save as…;
+  selected text — Copy; editable field — Cut / Copy / Paste / Select all; always
+  — Back / Forward / Reload, Select all, View page source. Save-as asks for a
+  place with the system dialog and downloads with the page's session (original
+  bytes); a link the page itself downloads goes to `~/Downloads` (numbered if the
+  name exists); both toast "Saved <name>". See [architecture.md](architecture.md)
   for how to build the host.
   **Verified on Linux only** (XWayland: load, address bar, back / forward,
   reload, typing, wheel, two windows sharing one page, 25 requests blocked
@@ -454,8 +470,9 @@ What works today:
   separate binary that links ~300 MB of libcef and is built by hand; without it
   the view says "Browser engine not installed". Not done: Windows / macOS (host
   speaks Unix sockets; macOS needs CEF helper bundles), tab favicons /
-  drag-to-reorder / pinning / restore after the host exits, bookmarks, history,
-  downloads, find-in-page, context menu, cursor shapes, file pickers /
+  drag-to-reorder / restoring unpinned tabs after the host exits, bookmarks,
+  history, a downloads list / progress, find-in-page, Inspect / Print /
+  Translate in the right-click menu, spell-check suggestions, file pickers /
   permission prompts, HiDPI scaling (page is rendered at 1x), cosmetic ad
   filtering (hiding leftover empty slots), per-site cookie / blocker controls,
   the sandbox (`no_sandbox`), and packaging (bundle or on-demand install).

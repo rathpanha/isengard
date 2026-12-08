@@ -4,10 +4,13 @@
 //! window disconnects.
 mod adblock;
 
-use browser_proto::{Button, Command, Event, TabInfo, decode, encode, frame};
+use browser_proto::{
+    Button, Command, CursorKind, EditOp, Event, MenuAction, MenuEntry, TabInfo, decode, encode, frame,
+};
 use cef::*;
 use memmap2::MmapMut;
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -25,7 +28,8 @@ struct Meta {
 }
 
 struct Shared {
-    clients: Mutex<Vec<UnixStream>>,
+    /// `(window id, socket)`.
+    clients: Mutex<Vec<(u64, UnixStream)>>,
     meta: Mutex<Meta>,
     last_frame: Mutex<Option<Event>>,
     frame: Mutex<MmapMut>,
@@ -54,6 +58,54 @@ thread_local! {
     static TABS: RefCell<Vec<Tab>> = const { RefCell::new(Vec::new()) };
 }
 
+thread_local! {
+    /// For each browser being created: should it start pinned?
+    static PENDING_PINS: RefCell<VecDeque<bool>> = const { RefCell::new(VecDeque::new()) };
+}
+
+fn saved_pins() -> Vec<String> {
+    std::fs::read_to_string(browser_proto::pinned_path())
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+/// Remember the pinned tabs' addresses for the next start.
+fn save_pins() {
+    if CLOSING.load(Ordering::Relaxed) {
+        return; // browsers closing at shutdown must not empty the list
+    }
+    let urls: Vec<String> = shared()
+        .meta
+        .lock()
+        .unwrap()
+        .tabs
+        .iter()
+        .filter(|t| t.pinned && !t.url.is_empty() && t.url != "about:blank")
+        .map(|t| t.url.clone())
+        .collect();
+    if urls != saved_pins() {
+        let _ = std::fs::write(
+            browser_proto::pinned_path(),
+            serde_json::to_string(&urls).unwrap_or_default(),
+        );
+    }
+}
+
+/// Pinned tabs come first; (un)pinning moves a tab to the edge of that block.
+fn set_pinned(id: u32, pinned: bool) {
+    {
+        let mut m = shared().meta.lock().unwrap();
+        let Some(ix) = m.tabs.iter().position(|t| t.id == id) else { return };
+        let mut tab = m.tabs.remove(ix);
+        tab.pinned = pinned;
+        let at = m.tabs.iter().take_while(|t| t.pinned).count();
+        m.tabs.insert(at, tab);
+    }
+    save_pins();
+    broadcast_tabs();
+}
+
 /// Our tab id for a CEF browser.
 fn tab_id(browser: &Browser) -> Option<u32> {
     let ident = browser.identifier();
@@ -80,11 +132,19 @@ fn broadcast_tabs() {
 /// Update one tab's facts and tell the windows.
 fn update_tab(browser: Option<&mut Browser>, change: impl FnOnce(&mut TabInfo)) {
     let Some(id) = browser.as_deref().and_then(tab_id) else { return };
-    {
+    update_tab_by_id(id, change);
+}
+
+fn update_tab_by_id(id: u32, change: impl FnOnce(&mut TabInfo)) {
+    let pinned = {
         let mut m = shared().meta.lock().unwrap();
-        if let Some(info) = m.tabs.iter_mut().find(|t| t.id == id) {
+        m.tabs.iter_mut().find(|t| t.id == id).is_some_and(|info| {
             change(info);
-        }
+            info.pinned
+        })
+    };
+    if pinned {
+        save_pins();
     }
     broadcast_tabs();
 }
@@ -110,6 +170,11 @@ fn activate(id: u32) {
 }
 
 fn create_tab(url: &str) {
+    create_tab_pinned(url, false);
+}
+
+fn create_tab_pinned(url: &str, pinned: bool) {
+    PENDING_PINS.with(|p| p.borrow_mut().push_back(pinned));
     let window_info = WindowInfo::default().set_as_windowless(0);
     let settings = BrowserSettings {
         size: std::mem::size_of::<BrowserSettings>(),
@@ -122,6 +187,8 @@ fn create_tab(url: &str) {
         HostDisplay::new(),
         HostLife::new(),
         HostRequest::new(),
+        HostMenu::new(),
+        HostDownloads::new(),
     );
     browser_host_create_browser(
         Some(&window_info),
@@ -139,8 +206,28 @@ fn broadcast(event: &Event) {
         .clients
         .lock()
         .unwrap()
-        .retain_mut(|c| c.write_all(line.as_bytes()).is_ok());
+        .retain_mut(|(_, c)| c.write_all(line.as_bytes()).is_ok());
 }
+
+static NEXT_CLIENT: AtomicU64 = AtomicU64::new(1);
+/// The window whose command is running; menus and copies answer to it alone.
+static CURRENT_CLIENT: AtomicU64 = AtomicU64::new(0);
+
+fn send_to(id: u64, event: &Event) {
+    let line = encode(event);
+    for (cid, c) in shared().clients.lock().unwrap().iter_mut() {
+        if *cid == id {
+            let _ = c.write_all(line.as_bytes());
+        }
+    }
+}
+
+fn send_current(event: &Event) {
+    send_to(CURRENT_CLIENT.load(Ordering::Relaxed), event);
+}
+
+/// `(url, path, window)` for downloads the user already chose a place for.
+static SAVES: Mutex<Vec<(String, String, u64)>> = Mutex::new(Vec::new());
 
 fn cef_str(s: &CefString) -> String {
     s.to_string()
@@ -199,6 +286,10 @@ wrap_browser_process_handler! {
                     eprintln!("could not block third-party cookies: {err}");
                 }
             }
+            // Pinned tabs come back; a blank tab is the one you land on.
+            for url in saved_pins() {
+                create_tab_pinned(&url, true);
+            }
             create_tab(HOME_URL);
         }
     }
@@ -213,8 +304,12 @@ wrap_client! {
         display: DisplayHandler,
         life: LifeSpanHandler,
         request: RequestHandler,
+        menu: ContextMenuHandler,
+        downloads: DownloadHandler,
     }
     impl Client {
+        fn context_menu_handler(&self) -> Option<ContextMenuHandler> { Some(self.menu.clone()) }
+        fn download_handler(&self) -> Option<DownloadHandler> { Some(self.downloads.clone()) }
         fn render_handler(&self) -> Option<RenderHandler> { Some(self.render.clone()) }
         fn load_handler(&self) -> Option<LoadHandler> { Some(self.load.clone()) }
         fn display_handler(&self) -> Option<DisplayHandler> { Some(self.display.clone()) }
@@ -232,7 +327,16 @@ wrap_life_span_handler! {
                 let mut m = shared().meta.lock().unwrap();
                 m.next_id += 1;
                 let id = m.next_id;
-                m.tabs.push(TabInfo { id, ..Default::default() });
+                let pinned = PENDING_PINS
+                    .with(|p| p.borrow_mut().pop_front())
+                    .unwrap_or(false);
+                let tab = TabInfo { id, pinned, ..Default::default() };
+                let at = if pinned {
+                    m.tabs.iter().take_while(|t| t.pinned).count()
+                } else {
+                    m.tabs.len()
+                };
+                m.tabs.insert(at, tab);
                 id
             };
             TABS.with(|t| t.borrow_mut().push(Tab { id, browser: b.clone() }));
@@ -250,6 +354,7 @@ wrap_life_span_handler! {
                 let next = m.tabs.get(at.min(m.tabs.len().saturating_sub(1))).map(|t| t.id);
                 (m.active == id, next)
             };
+            save_pins();
             match next {
                 Some(next) if was_active => activate(next),
                 Some(_) => broadcast_tabs(),
@@ -357,8 +462,41 @@ wrap_display_handler! {
                 && f.is_main() != 0
             {
                 let url = cef_str(url);
-                update_tab(b, |s| s.url = url);
+                update_tab(b, |s| {
+                    // A new site must not show the old site's icon while its own loads.
+                    if url_host(&s.url) != url_host(&url) {
+                        s.favicon.clear();
+                    }
+                    s.url = url;
+                });
             }
+        }
+        fn on_cursor_change(
+            &self,
+            browser: Option<&mut Browser>,
+            _cursor: ::std::os::raw::c_ulong,
+            type_: CursorType,
+            _custom: Option<&CursorInfo>,
+        ) -> ::std::os::raw::c_int {
+            if browser.as_deref().and_then(tab_id) == Some(active_id()) {
+                broadcast(&Event::Cursor { kind: cursor_kind(type_) });
+            }
+            1
+        }
+        fn on_favicon_urlchange(&self, b: Option<&mut Browser>, icon_urls: Option<&mut CefStringList>) {
+            let (Some(b), Some(icon_urls)) = (b, icon_urls) else { return };
+            let Some(id) = tab_id(b) else { return };
+            let Some(url) = std::mem::take(icon_urls).into_iter().next() else {
+                update_tab_by_id(id, |s| s.favicon.clear());
+                return;
+            };
+            let browser = b.clone();
+            on_ui(move || {
+                if let Some(host) = browser.host() {
+                    let mut cb = FaviconFetch::new(id, url.clone());
+                    host.download_image(Some(&CefString::from(url.as_str())), 1, 32, 0, Some(&mut cb));
+                }
+            });
         }
         fn on_title_change(&self, b: Option<&mut Browser>, title: Option<&CefString>) {
             if let Some(t) = title {
@@ -436,6 +574,262 @@ wrap_resource_request_handler! {
     }
 }
 
+fn cursor_kind(t: CursorType) -> CursorKind {
+    match t {
+        CursorType::HAND => CursorKind::Hand,
+        CursorType::IBEAM | CursorType::VERTICALTEXT => CursorKind::Text,
+        CursorType::CROSS => CursorKind::Cross,
+        CursorType::EASTRESIZE
+        | CursorType::WESTRESIZE
+        | CursorType::EASTWESTRESIZE
+        | CursorType::COLUMNRESIZE => CursorKind::ResizeH,
+        CursorType::NORTHRESIZE
+        | CursorType::SOUTHRESIZE
+        | CursorType::NORTHSOUTHRESIZE
+        | CursorType::ROWRESIZE => CursorKind::ResizeV,
+        CursorType::NORTHEASTRESIZE
+        | CursorType::SOUTHWESTRESIZE
+        | CursorType::NORTHEASTSOUTHWESTRESIZE => CursorKind::ResizeNesw,
+        CursorType::NORTHWESTRESIZE
+        | CursorType::SOUTHEASTRESIZE
+        | CursorType::NORTHWESTSOUTHEASTRESIZE => CursorKind::ResizeNwse,
+        CursorType::MOVE => CursorKind::Move,
+        CursorType::NOTALLOWED | CursorType::NODROP => CursorKind::NotAllowed,
+        CursorType::GRAB => CursorKind::Grab,
+        CursorType::GRABBING => CursorKind::Grabbing,
+        CursorType::WAIT | CursorType::PROGRESS => CursorKind::Wait,
+        _ => CursorKind::Arrow,
+    }
+}
+
+// ---- context menu ----------------------------------------------------------
+
+fn userfree(s: CefStringUserfree) -> String {
+    cef_str(&CefString::from(&s))
+}
+
+fn item(label: &str, action: MenuAction, enabled: bool) -> MenuEntry {
+    MenuEntry::Item { label: label.into(), action, enabled }
+}
+
+wrap_context_menu_handler! {
+    struct HostMenu;
+    impl ContextMenuHandler {
+        // The window draws the menu, so CEF's own is cancelled; what is under
+        // the pointer is sent as a list of entries to the window that clicked.
+        fn run_context_menu(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            params: Option<&mut ContextMenuParams>,
+            _model: Option<&mut MenuModel>,
+            callback: Option<&mut RunContextMenuCallback>,
+        ) -> ::std::os::raw::c_int {
+            let (Some(params), Some(callback)) = (params, callback) else { return 0 };
+            let link = userfree(params.link_url());
+            let source = userfree(params.source_url());
+            let selection = userfree(params.selection_text());
+            let page = userfree(params.page_url());
+            let editable = params.is_editable() != 0;
+            let is_image = params.media_type() == ContextMenuMediaType::IMAGE && !source.is_empty();
+            callback.cancel();
+
+            let (can_back, can_forward) = {
+                let m = shared().meta.lock().unwrap();
+                m.tabs
+                    .iter()
+                    .find(|t| t.id == m.active)
+                    .map(|t| (t.can_back, t.can_forward))
+                    .unwrap_or_default()
+            };
+            let mut e: Vec<MenuEntry> = Vec::new();
+            let group = |entries: Vec<MenuEntry>, e: &mut Vec<MenuEntry>| {
+                if entries.is_empty() {
+                    return;
+                }
+                if !e.is_empty() {
+                    e.push(MenuEntry::Separator);
+                }
+                e.extend(entries);
+            };
+            if editable {
+                group(vec![
+                    item("Cut", MenuAction::Edit { op: EditOp::Cut }, true),
+                    item("Copy", MenuAction::Edit { op: EditOp::Copy }, true),
+                    item("Paste", MenuAction::Edit { op: EditOp::Paste }, true),
+                    item("Select all", MenuAction::Edit { op: EditOp::SelectAll }, true),
+                ], &mut e);
+            } else if !selection.is_empty() {
+                group(vec![item("Copy", MenuAction::CopyText { text: selection }, true)], &mut e);
+            }
+            if !link.is_empty() {
+                group(vec![
+                    item("Open link in new tab", MenuAction::OpenInNewTab { url: link.clone() }, true),
+                    item("Copy link address", MenuAction::CopyText { text: link.clone() }, true),
+                    item("Save link as…", MenuAction::SaveAs { url: link }, true),
+                ], &mut e);
+            }
+            if is_image {
+                group(vec![
+                    item("Open image in new tab", MenuAction::OpenInNewTab { url: source.clone() }, true),
+                    item("Copy image", MenuAction::CopyImage { url: source.clone() }, true),
+                    item("Copy image address", MenuAction::CopyText { text: source.clone() }, true),
+                    item("Save image as…", MenuAction::SaveAs { url: source }, true),
+                ], &mut e);
+            }
+            group(vec![
+                item("Back", MenuAction::Back, can_back),
+                item("Forward", MenuAction::Forward, can_forward),
+                item("Reload", MenuAction::Reload, true),
+            ], &mut e);
+            let mut page_items = Vec::new();
+            if !editable {
+                page_items.push(item("Select all", MenuAction::Edit { op: EditOp::SelectAll }, true));
+            }
+            if !page.is_empty() && !page.starts_with("view-source:") {
+                page_items.push(item(
+                    "View page source",
+                    MenuAction::OpenInNewTab { url: format!("view-source:{page}") },
+                    true,
+                ));
+            }
+            group(page_items, &mut e);
+            send_current(&Event::ContextMenu { entries: e });
+            1
+        }
+    }
+}
+
+// ---- downloads and image copy ---------------------------------------------
+
+/// `~/Downloads/<name>`, or `name (2)` … when that exists.
+fn download_path(name: &str) -> String {
+    let dir = dirs::download_dir().unwrap_or_else(std::env::temp_dir);
+    let name = if name.is_empty() { "download" } else { name };
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((s, e)) if !s.is_empty() => (s.to_string(), format!(".{e}")),
+        _ => (name.to_string(), String::new()),
+    };
+    let mut path = dir.join(name);
+    let mut n = 2;
+    while path.exists() {
+        path = dir.join(format!("{stem} ({n}){ext}"));
+        n += 1;
+    }
+    path.to_string_lossy().into_owned()
+}
+
+wrap_download_handler! {
+    struct HostDownloads;
+    impl DownloadHandler {
+        fn can_download(
+            &self,
+            _browser: Option<&mut Browser>,
+            _url: Option<&CefString>,
+            _method: Option<&CefString>,
+        ) -> ::std::os::raw::c_int {
+            1
+        }
+
+        fn on_before_download(
+            &self,
+            _browser: Option<&mut Browser>,
+            item: Option<&mut DownloadItem>,
+            suggested: Option<&CefString>,
+            callback: Option<&mut BeforeDownloadCallback>,
+        ) -> ::std::os::raw::c_int {
+            let (Some(item), Some(callback)) = (item, callback) else { return 0 };
+            let url = userfree(item.url());
+            let chosen = {
+                let mut saves = SAVES.lock().unwrap();
+                saves.iter().position(|(u, _, _)| *u == url).map(|i| saves.remove(i))
+            };
+            // A save the user placed goes there; a page's own download goes to Downloads.
+            let path = match chosen {
+                Some((_, path, _)) => path,
+                None => download_path(&suggested.map(cef_str).unwrap_or_default()),
+            };
+            callback.cont(Some(&CefString::from(path.as_str())), 0);
+            1
+        }
+
+        fn on_download_updated(
+            &self,
+            _browser: Option<&mut Browser>,
+            item: Option<&mut DownloadItem>,
+            _callback: Option<&mut DownloadItemCallback>,
+        ) {
+            if let Some(item) = item
+                && item.is_complete() != 0
+            {
+                send_current(&Event::Saved { path: userfree(item.full_path()) });
+            }
+        }
+    }
+}
+
+/// `host` part of an address ("" when there is none).
+fn url_host(url: &str) -> &str {
+    url.split_once("://")
+        .map(|(_, rest)| rest.split(['/', '?', '#']).next().unwrap_or(""))
+        .unwrap_or("")
+}
+
+wrap_download_image_callback! {
+    struct FaviconFetch {
+        tab: u32,
+        url: String,
+    }
+    impl DownloadImageCallback {
+        fn on_download_image_finished(
+            &self,
+            _url: Option<&CefString>,
+            _status: ::std::os::raw::c_int,
+            image: Option<&mut Image>,
+        ) {
+            let (mut w, mut h) = (0, 0);
+            let png = image.and_then(|i| i.as_png(1.0, 1, Some(&mut w), Some(&mut h)));
+            let path = png.and_then(|png| {
+                let mut bytes = vec![0u8; png.size()];
+                png.data(Some(&mut bytes), 0);
+                // Named by the icon's address, so a changed icon is a new file and
+                // the window's image cache never shows a stale one.
+                let mut hasher = std::hash::DefaultHasher::new();
+                std::hash::Hash::hash(&self.url, &mut hasher);
+                let path = browser_proto::favicon_dir()
+                    .join(format!("{:016x}.png", std::hash::Hasher::finish(&hasher)));
+                std::fs::write(&path, bytes).ok()?;
+                Some(path.to_string_lossy().into_owned())
+            });
+            update_tab_by_id(self.tab, |s| s.favicon = path.unwrap_or_default());
+        }
+    }
+}
+
+wrap_download_image_callback! {
+    struct ImageCopy {
+        window: u64,
+    }
+    impl DownloadImageCallback {
+        fn on_download_image_finished(
+            &self,
+            _url: Option<&CefString>,
+            _status: ::std::os::raw::c_int,
+            image: Option<&mut Image>,
+        ) {
+            let Some(image) = image else { return };
+            let (mut w, mut h) = (0, 0);
+            let Some(png) = image.as_png(1.0, 1, Some(&mut w), Some(&mut h)) else { return };
+            let mut bytes = vec![0u8; png.size()];
+            png.data(Some(&mut bytes), 0);
+            let path = browser_proto::data_dir().join("clip.png");
+            if std::fs::write(&path, bytes).is_ok() {
+                send_to(self.window, &Event::CopyImage { path: path.to_string_lossy().into_owned() });
+            }
+        }
+    }
+}
+
 // ---- commands from the windows --------------------------------------------
 
 type Job = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
@@ -475,6 +869,10 @@ fn apply(cmd: Command) {
             }
             return;
         }
+        Command::PinTab { id, pinned } => {
+            set_pinned(*id, *pinned);
+            return;
+        }
         Command::CloseTab { id } => {
             // CEF calls `on_before_close` from inside `close_browser`, which
             // edits TABS: no borrow may be held across the call.
@@ -497,7 +895,28 @@ fn apply(cmd: Command) {
         let Some(browser) = browser.as_ref() else { return };
         let Some(host) = browser.host() else { return };
         match cmd {
-            Command::NewTab { .. } | Command::SelectTab { .. } | Command::CloseTab { .. } => {}
+            Command::NewTab { .. }
+            | Command::SelectTab { .. }
+            | Command::CloseTab { .. }
+            | Command::PinTab { .. } => {}
+            Command::Save { url, path } => {
+                SAVES.lock().unwrap().push((url.clone(), path, CURRENT_CLIENT.load(Ordering::Relaxed)));
+                host.start_download(Some(&CefString::from(url.as_str())));
+            }
+            Command::CopyImage { url } => {
+                let mut cb = ImageCopy::new(CURRENT_CLIENT.load(Ordering::Relaxed));
+                host.download_image(Some(&CefString::from(url.as_str())), 0, 0, 0, Some(&mut cb));
+            }
+            Command::Edit { op } => {
+                if let Some(frame) = browser.focused_frame() {
+                    match op {
+                        EditOp::Cut => frame.cut(),
+                        EditOp::Copy => frame.copy(),
+                        EditOp::Paste => frame.paste(),
+                        EditOp::SelectAll => frame.select_all(),
+                    }
+                }
+            }
             Command::Navigate { url } => {
                 if let Some(f) = browser.main_frame() {
                     f.load_url(Some(&CefString::from(url.as_str())));
@@ -573,11 +992,15 @@ fn serve(listener: UnixListener) {
             encode(&Event::Blocked { count: sh.blocked.load(Ordering::Relaxed) }).as_bytes(),
         );
         let _ = writer.set_write_timeout(Some(Duration::from_secs(2)));
-        sh.clients.lock().unwrap().push(writer);
+        let id = NEXT_CLIENT.fetch_add(1, Ordering::Relaxed);
+        sh.clients.lock().unwrap().push((id, writer));
         std::thread::spawn(move || {
             for line in BufReader::new(stream).lines().map_while(Result::ok) {
                 if let Some(cmd) = decode::<Command>(&line) {
-                    on_ui(move || apply(cmd));
+                    on_ui(move || {
+                        CURRENT_CLIENT.store(id, Ordering::Relaxed);
+                        apply(cmd);
+                    });
                 }
             }
             on_ui(|| {});
@@ -591,10 +1014,10 @@ fn reap_when_empty() {
     std::thread::sleep(Duration::from_secs(8));
     let sh = shared();
     let mut clients = sh.clients.lock().unwrap();
-    clients.retain(|c| c.peer_addr().is_ok() && c.take_error().ok().flatten().is_none());
+    clients.retain(|(_, c)| c.peer_addr().is_ok() && c.take_error().ok().flatten().is_none());
     // A dead peer only shows up on write; probe with an empty-ish event.
     let probe = encode(&Event::Blocked { count: sh.blocked.load(Ordering::Relaxed) });
-    clients.retain_mut(|c| c.write_all(probe.as_bytes()).is_ok());
+    clients.retain_mut(|(_, c)| c.write_all(probe.as_bytes()).is_ok());
     if clients.is_empty() {
         drop(clients);
         CLOSING.store(true, Ordering::Relaxed);
@@ -655,6 +1078,7 @@ fn main() {
 
     let profile = browser_proto::data_dir().join("profile");
     let _ = std::fs::create_dir_all(&profile);
+    let _ = std::fs::create_dir_all(browser_proto::favicon_dir());
     // Resources sit beside the executable (the build copies them there; a
     // packaged host ships them the same way).
     let cef_dir = std::env::current_exe()

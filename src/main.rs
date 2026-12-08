@@ -52,6 +52,8 @@ gpui_kit::assets::icon_assets!(
         FolderTree,
         Search,
         ShieldCheck,
+        Pin,
+        PinOff,
         GitBranch,
         CaseSensitive,
         WholeWord,

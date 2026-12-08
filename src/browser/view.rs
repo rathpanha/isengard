@@ -4,20 +4,35 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use browser_proto::{Button as Btn, Command, Event, TabInfo, mods};
+use browser_proto::{
+    Button as Btn, Command, CursorKind, Event, MenuAction, MenuEntry, TabInfo, mods,
+};
 use gpui_kit::assets::IconName as LucideIcon;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputEvent, InputState},
+    menu::{DropdownMenu as _, PopupMenu},
     v_flex,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
+use serde::Deserialize;
 
 use super::client::{self, Conn, Msg};
-use super::url::normalize;
+use super::url::{self, ENGINES, normalize};
 use crate::theme;
+use crate::ui::components::{notify_error, notify_success};
+
+/// A pick from the page's right-click menu (index into the entries the host sent).
+#[derive(Action, Clone, PartialEq, Deserialize)]
+#[action(namespace = isengard, no_json)]
+pub struct BrowserMenuPick(pub usize);
+
+/// Use this search engine (a built-in id or `custom`) from now on.
+#[derive(Action, Clone, PartialEq, Deserialize)]
+#[action(namespace = isengard, no_json)]
+pub struct SetBrowserSearchEngine(pub String);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Status {
@@ -26,6 +41,12 @@ pub enum Status {
     Connecting,
     Ready,
     Unavailable(String),
+}
+
+struct OpenMenu {
+    entries: Vec<MenuEntry>,
+    popup: Entity<PopupMenu>,
+    _dismiss: Subscription,
 }
 
 pub struct BrowserView {
@@ -42,6 +63,16 @@ pub struct BrowserView {
     bounds: Rc<Cell<Bounds<Pixels>>>,
     /// Last page size this window told the host (so paint only sends changes).
     sent_size: Rc<Cell<(u32, u32)>>,
+    /// The cursor the page asked for.
+    cursor: CursorKind,
+    /// Chosen search engine id and the custom URL template (see `url`).
+    engine: String,
+    custom_search: String,
+    /// The page's right-click menu while it is open: what each entry does,
+    /// the popup, where it opens, and the dismiss subscription.
+    menu: Option<OpenMenu>,
+    /// Where the last right-click landed (window coordinates).
+    menu_at: Point<Pixels>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -70,6 +101,11 @@ impl BrowserView {
             conn: None,
             bounds: Rc::new(Cell::new(Bounds::default())),
             sent_size: Rc::new(Cell::new((0, 0))),
+            cursor: CursorKind::Arrow,
+            engine: String::new(),
+            custom_search: String::new(),
+            menu: None,
+            menu_at: Point::default(),
             _subscriptions: vec![sub],
         }
     }
@@ -77,6 +113,11 @@ impl BrowserView {
     #[cfg(test)]
     pub fn address_text(&self, cx: &App) -> String {
         self.address.read(cx).value().to_string()
+    }
+
+    #[cfg(test)]
+    pub fn menu_open(&self) -> bool {
+        self.menu.is_some()
     }
 
     pub fn page(&self) -> &TabInfo {
@@ -102,6 +143,17 @@ impl BrowserView {
 
     pub fn close_tab(&mut self, id: u32) {
         self.send(Command::CloseTab { id });
+    }
+
+    pub fn pin_tab(&mut self, id: u32, pinned: bool) {
+        self.send(Command::PinTab { id, pinned });
+    }
+
+    /// Search with this engine (an id from `url::ENGINES`, or `custom`).
+    pub fn set_search(&mut self, engine: &str, custom: &str, cx: &mut Context<Self>) {
+        self.engine = engine.to_string();
+        self.custom_search = custom.to_string();
+        cx.notify();
     }
 
     pub fn focus_address(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -186,6 +238,23 @@ impl BrowserView {
                 }
             }
             Msg::Event(Event::Blocked { count }) => self.blocked = count,
+            Msg::Event(Event::Cursor { kind }) => self.cursor = kind,
+            Msg::Event(Event::ContextMenu { entries }) => self.open_menu(entries, window, cx),
+            Msg::Event(Event::CopyImage { path }) => match std::fs::read(&path) {
+                Ok(bytes) => {
+                    let image = Image::from_bytes(ImageFormat::Png, bytes);
+                    cx.write_to_clipboard(ClipboardItem::new_image(&image));
+                    notify_success("Image copied", window, cx);
+                }
+                Err(e) => notify_error(format!("Could not copy the image: {e}"), window, cx),
+            },
+            Msg::Event(Event::Saved { path }) => {
+                let name = std::path::Path::new(&path)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or(path);
+                notify_success(format!("Saved {name}"), window, cx);
+            }
             Msg::Event(Event::Frame { .. }) => {}
             Msg::Frame(image) => {
                 if let Some(old) = self.frame.replace(image) {
@@ -208,7 +277,10 @@ impl BrowserView {
     }
 
     pub fn navigate(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(url) = normalize(text) else { return };
+        let template = url::search_template(&self.engine, &self.custom_search);
+        let Some(url) = normalize(text, &template) else {
+            return;
+        };
         self.send(Command::Navigate { url });
         self.focus.focus(window, cx);
     }
@@ -266,6 +338,9 @@ impl BrowserView {
             MouseButton::Right => Btn::Right,
             _ => Btn::Middle,
         };
+        if event.button == MouseButton::Right {
+            self.menu_at = event.position;
+        }
         self.send(Command::Focus { focused: true });
         self.send(Command::MouseButton {
             x,
@@ -274,6 +349,83 @@ impl BrowserView {
             down: true,
             clicks: event.click_count as i32,
         });
+    }
+
+    /// Show the page's right-click menu (entries come from the host).
+    fn open_menu(&mut self, entries: Vec<MenuEntry>, window: &mut Window, cx: &mut Context<Self>) {
+        if entries.is_empty() {
+            return;
+        }
+        let focus = self.focus.clone();
+        let shown = entries.clone();
+        let popup = PopupMenu::build(window, cx, move |mut menu, _, _| {
+            // Picks go to the page (inside this view), not to whatever has focus.
+            menu = menu.action_context(focus.clone());
+            for (ix, entry) in shown.iter().enumerate() {
+                menu = match entry {
+                    MenuEntry::Separator => menu.separator(),
+                    MenuEntry::Item { label, enabled, .. } => menu.menu_with_disabled(
+                        label.clone(),
+                        Box::new(BrowserMenuPick(ix)),
+                        !*enabled,
+                    ),
+                };
+            }
+            menu
+        });
+        let dismiss = cx.subscribe_in(&popup, window, |this, _, _: &DismissEvent, window, cx| {
+            this.menu = None;
+            this.focus.focus(window, cx);
+            cx.notify();
+        });
+        self.menu = Some(OpenMenu {
+            entries,
+            popup,
+            _dismiss: dismiss,
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn run_menu(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(open) = self.menu.take() else { return };
+        let Some(MenuEntry::Item { action, .. }) = open.entries.get(ix).cloned() else {
+            return;
+        };
+        match action {
+            MenuAction::Back => self.send(Command::Back),
+            MenuAction::Forward => self.send(Command::Forward),
+            MenuAction::Reload => self.send(Command::Reload),
+            MenuAction::OpenInNewTab { url } => self.send(Command::NewTab { url: Some(url) }),
+            MenuAction::CopyText { text } => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+            }
+            MenuAction::CopyImage { url } => self.send(Command::CopyImage { url }),
+            MenuAction::SaveAs { url } => self.save_as(url, window, cx),
+            MenuAction::Edit { op } => self.send(Command::Edit { op }),
+        }
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Ask where to put it, then have the host download it (with the page's
+    /// session, so logged-in files work).
+    fn save_as(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
+        let name = file_name_of(&url);
+        let dir = dirs::download_dir()
+            .or_else(dirs::home_dir)
+            .unwrap_or_else(std::env::temp_dir);
+        let chosen = cx.prompt_for_new_path(&dir, Some(&name));
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(path))) = chosen.await {
+                let _ = this.update(cx, |this, _| {
+                    this.send(Command::Save {
+                        url,
+                        path: path.to_string_lossy().into_owned(),
+                    });
+                });
+            }
+        })
+        .detach();
     }
 
     fn mouse_release(&mut self, event: &MouseUpEvent) {
@@ -290,6 +442,31 @@ impl BrowserView {
             down: false,
             clicks: event.click_count as i32,
         });
+    }
+}
+
+/// A sensible file name for saving `url`.
+fn file_name_of(url: &str) -> String {
+    let path = url.split(['?', '#']).next().unwrap_or(url);
+    match path.rsplit('/').next() {
+        Some(name) if !name.is_empty() && !name.contains(':') => name.to_string(),
+        _ => "download".to_string(),
+    }
+}
+
+fn cursor_style(kind: CursorKind) -> CursorStyle {
+    match kind {
+        CursorKind::Arrow | CursorKind::Wait => CursorStyle::Arrow,
+        CursorKind::Hand => CursorStyle::PointingHand,
+        CursorKind::Text => CursorStyle::IBeam,
+        CursorKind::Cross => CursorStyle::Crosshair,
+        CursorKind::ResizeH => CursorStyle::ResizeLeftRight,
+        CursorKind::ResizeV => CursorStyle::ResizeUpDown,
+        CursorKind::ResizeNesw => CursorStyle::ResizeUpRightDownLeft,
+        CursorKind::ResizeNwse => CursorStyle::ResizeUpLeftDownRight,
+        CursorKind::Move | CursorKind::Grabbing => CursorStyle::ClosedHand,
+        CursorKind::Grab => CursorStyle::OpenHand,
+        CursorKind::NotAllowed => CursorStyle::OperationNotAllowed,
     }
 }
 
@@ -341,6 +518,9 @@ fn key_mods(m: &Modifiers) -> u32 {
 impl Render for BrowserView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
+        let engine_id = self.engine.clone();
+        let custom = self.custom_search.clone();
+        let engine_name = url::search_name(&engine_id, &custom);
         let view = cx.entity().downgrade();
         let ready = self.status == Status::Ready;
         let can_back = ready && self.state.can_back;
@@ -389,6 +569,40 @@ impl Render for BrowserView {
                     .on_click(cx.listener(|this, _, _, _| this.send(Command::Reload))),
             )
             .child(
+                Button::new("browser-engine")
+                    .ghost()
+                    .small()
+                    .cursor_pointer()
+                    .icon(LucideIcon::Search)
+                    .tooltip(format!("Search with {engine_name}"))
+                    .dropdown_menu({
+                        let chosen = if ENGINES.iter().any(|e| e.id == engine_id) {
+                            engine_id.clone()
+                        } else if engine_id == url::CUSTOM && custom.contains("%s") {
+                            url::CUSTOM.to_string()
+                        } else {
+                            ENGINES[0].id.to_string()
+                        };
+                        move |mut menu, _, _| {
+                            for e in ENGINES {
+                                menu = menu.menu_with_check(
+                                    e.name,
+                                    e.id == chosen,
+                                    Box::new(SetBrowserSearchEngine(e.id.to_string())),
+                                );
+                            }
+                            if custom.contains("%s") {
+                                menu = menu.menu_with_check(
+                                    url::search_name(url::CUSTOM, &custom),
+                                    chosen == url::CUSTOM,
+                                    Box::new(SetBrowserSearchEngine(url::CUSTOM.to_string())),
+                                );
+                            }
+                            menu
+                        }
+                    }),
+            )
+            .child(
                 div()
                     .flex_1()
                     .min_w_0()
@@ -417,7 +631,7 @@ impl Render for BrowserView {
                     .size_full()
                     .relative()
                     .overflow_hidden()
-                    .cursor_default()
+                    .cursor(cursor_style(self.cursor))
                     .child(img(frame.clone()).size_full())
                     .child(
                         // Measures where the page sits; sends the size to the
@@ -549,11 +763,24 @@ impl Render for BrowserView {
             }
         };
 
+        let menu = self.menu.as_ref().map(|open| open.popup.clone());
+        let at = self.menu_at;
         v_flex()
             .id("browser-view")
             .size_full()
             .min_w_0()
             .bg(theme.background)
+            .on_action(cx.listener(|this, pick: &BrowserMenuPick, window, cx| {
+                this.run_menu(pick.0, window, cx);
+            }))
+            .when_some(menu, |this, popup| {
+                this.child(deferred(
+                    anchored()
+                        .position(at)
+                        .snap_to_window_with_margin(px(8.))
+                        .child(popup),
+                ))
+            })
             .child(toolbar)
             .child(div().flex_1().min_h_0().child(body))
     }

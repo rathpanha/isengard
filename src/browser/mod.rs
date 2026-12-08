@@ -5,7 +5,7 @@ mod client;
 mod url;
 mod view;
 
-pub use view::BrowserView;
+pub use view::{BrowserView, SetBrowserSearchEngine};
 
 #[cfg(test)]
 pub use client::Msg;

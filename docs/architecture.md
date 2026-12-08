@@ -73,6 +73,22 @@ window B ─┼──▶ Navigate / Back / Forward / Reload / Resize / Mouse* / 
              16-byte header: seq u64, width u32, height u32; seq written last)
 ```
 
+Window-specific answers: every client has an id; commands run with
+`CURRENT_CLIENT` set, and `send_current` / `send_to` reply to that window alone
+(context menu entries, copied image, "Saved"). Other events (`Tabs`, `Cursor`,
+`Blocked`, frames) go to everyone. Right-click: CEF's `run_context_menu` is
+answered by cancelling its own menu and sending `Event::ContextMenu` — entries
+(`MenuEntry` / `MenuAction`) computed from the `ContextMenuParams`; the window
+draws them with `PopupMenu` and runs the pick (clipboard text and the save
+dialog are the window's; image copy and downloads the host's:
+`download_image` → `clip.png` → `Event::CopyImage`; `start_download` with the
+path remembered in `SAVES`, picked up in `on_before_download`). `can_download`
+must return 1 or every download is refused. Favicons: the host downloads the page icon (`on_favicon_urlchange` → `download_image`, posted via `on_ui`) to `favicons/<hash>.png` and sends the path in `TabInfo.favicon`. Pinned tabs: `TabInfo.pinned`,
+sorted first, saved to `pinned.json` (not while closing, or shutdown would
+empty it). `as_png` needs real width / height out-parameters (`None` returns
+nothing). The page's cursor comes from `on_cursor_change` → `Event::Cursor`.
+`config.json` `browser` holds `search_engine` / `search_url` (`config::BrowserSettings`).
+
 Tabs: the host keeps a list of browsers (`TABS`, UI thread only) and a
 shared `Meta` (tab infos + active id) that every window is sent whole as
 `Event::Tabs` after any change. Commands `NewTab` / `SelectTab` / `CloseTab`
@@ -132,7 +148,7 @@ the user toolchain.
 | `dirs::data_dir()/isengard/agents/claude/` | Claude ACP adapter (`bun add --cwd`) |
 | `dirs::data_dir()/isengard/agents/cursor/` | Cursor Agent CLI (pinned lab tarball; `agent.command = "cursor-agent"`) |
 | `dirs::data_dir()/isengard/runtime/bun-cache/` | Bun install cache (not `~/.bun/install/cache`) |
-| `dirs::data_dir()/isengard/browser/` | Shared browser host: `profile/` (Chromium cookies / cache), `filters/` (EasyList, EasyPrivacy), `host.sock`, `frame.bgra` |
+| `dirs::data_dir()/isengard/browser/` | Shared browser host: `profile/` (Chromium cookies / cache), `filters/` (EasyList, EasyPrivacy), `pinned.json`, `host.sock`, `frame.bgra`, `clip.png` (image being copied) |
 | `<folder>/.isengard-workspace` | Multi-root workspace JSON (optional) |
 
 ### Subsystems at a glance

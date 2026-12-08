@@ -275,6 +275,20 @@ pub struct RunConfig {
     pub args: String,
 }
 
+/// In-app Browser settings (`browser` in `config.json`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BrowserSettings {
+    /// A built-in engine id (`duckduckgo`, `brave`, …) or `custom`. Empty →
+    /// DuckDuckGo.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub search_engine: String,
+    /// The `custom` engine: a URL with `%s` where the query goes, e.g.
+    /// `https://example.org/search?q=%s`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub search_url: String,
+}
+
 /// JDKs are found on the user's machine, never installed by Isengard.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -595,6 +609,9 @@ pub struct AppConfig {
     /// Java tooling — see [`JavaSettings`].
     #[serde(default, skip_serializing_if = "is_default")]
     pub java: JavaSettings,
+    /// In-app Browser — see [`BrowserSettings`].
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub browser: BrowserSettings,
     /// Automatic update checks — see [`UpdateSettings`].
     #[serde(default)]
     pub updates: UpdateSettings,
@@ -689,6 +706,7 @@ impl Default for AppConfig {
             agent_prefs: AgentPrefs::default(),
             lsp: LspSettings::default(),
             java: JavaSettings::default(),
+            browser: BrowserSettings::default(),
             updates: UpdateSettings::default(),
             window_width: DEFAULT_WINDOW_WIDTH,
             window_height: DEFAULT_WINDOW_HEIGHT,

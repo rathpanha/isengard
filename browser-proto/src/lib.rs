@@ -19,6 +19,8 @@ pub enum Command {
     NewTab { url: Option<String> },
     CloseTab { id: u32 },
     SelectTab { id: u32 },
+    /// Pinned tabs stay first, keep their address across restarts and have no close button.
+    PinTab { id: u32, pinned: bool },
     /// The remaining commands act on the active tab.
     Navigate { url: String },
     Back,
@@ -32,6 +34,59 @@ pub enum Command {
     /// `text` is the typed character(s); `code` is a Windows virtual key code.
     Key { code: i32, text: Option<String>, down: bool, mods: u32 },
     Focus { focused: bool },
+    /// Download `url` to `path` (the window already asked the user).
+    Save { url: String, path: String },
+    /// Fetch an image with the browser's session; answered by `Event::CopyImage`.
+    CopyImage { url: String },
+    /// Edit commands for the focused frame of the active tab.
+    Edit { op: EditOp },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EditOp {
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+}
+
+/// The mouse cursor the page asks for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CursorKind {
+    #[default]
+    Arrow,
+    Hand,
+    Text,
+    Cross,
+    ResizeH,
+    ResizeV,
+    ResizeNesw,
+    ResizeNwse,
+    Move,
+    NotAllowed,
+    Grab,
+    Grabbing,
+    Wait,
+}
+
+/// What a context-menu entry does when picked (run by the window).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MenuAction {
+    Back,
+    Forward,
+    Reload,
+    OpenInNewTab { url: String },
+    CopyText { text: String },
+    CopyImage { url: String },
+    /// Ask where to save, then `Command::Save`.
+    SaveAs { url: String },
+    Edit { op: EditOp },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MenuEntry {
+    Separator,
+    Item { label: String, action: MenuAction, enabled: bool },
 }
 
 /// Modifier bits carried in [`Command::Key::mods`] (CEF `EVENTFLAG_*` values).
@@ -50,6 +105,13 @@ pub enum Event {
     Tabs { tabs: Vec<TabInfo>, active: u32 },
     /// Requests the host blocked since it started.
     Blocked { count: u64 },
+    Cursor { kind: CursorKind },
+    /// Sent only to the window that right-clicked.
+    ContextMenu { entries: Vec<MenuEntry> },
+    /// Sent only to the window that asked: a PNG of the image to put on the clipboard.
+    CopyImage { path: String },
+    /// A download finished (to the window that started it).
+    Saved { path: String },
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,6 +122,11 @@ pub struct TabInfo {
     pub can_back: bool,
     pub can_forward: bool,
     pub loading: bool,
+    #[serde(default)]
+    pub pinned: bool,
+    /// PNG of the page's icon on disk (under [`favicon_dir`]); empty when it has none.
+    #[serde(default)]
+    pub favicon: String,
 }
 
 pub fn encode<T: Serialize>(msg: &T) -> String {
@@ -80,8 +147,17 @@ pub fn data_dir() -> PathBuf {
         .join("browser")
 }
 
+/// Page icons the host downloaded, one PNG per icon address.
+pub fn favicon_dir() -> PathBuf {
+    data_dir().join("favicons")
+}
+
 /// Unix socket the host listens on (loopback TCP port file on Windows is a
 /// later step — the host is Linux-verified only).
+pub fn pinned_path() -> PathBuf {
+    data_dir().join("pinned.json")
+}
+
 pub fn socket_path() -> PathBuf {
     data_dir().join("host.sock")
 }
@@ -140,10 +216,25 @@ mod tests {
                 can_back: true,
                 can_forward: false,
                 loading: true,
+                pinned: true,
+                favicon: "/tmp/a.png".into(),
             }],
             active: 2,
         };
         assert_eq!(decode::<Event>(&encode(&ev)), Some(ev));
+        let menu = Event::ContextMenu {
+            entries: vec![
+                MenuEntry::Item {
+                    label: "Copy link address".into(),
+                    action: MenuAction::CopyText { text: "https://a.b".into() },
+                    enabled: true,
+                },
+                MenuEntry::Separator,
+            ],
+        };
+        assert_eq!(decode::<Event>(&encode(&menu)), Some(menu));
+        let cursor = Event::Cursor { kind: CursorKind::Hand };
+        assert_eq!(decode::<Event>(&encode(&cursor)), Some(cursor));
         assert_eq!(decode::<Event>("garbage"), None);
     }
 
