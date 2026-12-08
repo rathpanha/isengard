@@ -7195,6 +7195,19 @@ fn browser_tabs_pin_and_the_page_menu_runs_its_entries(cx: &mut TestAppContext) 
     assert!(!h.has("browser-tab-close-1", cx));
     assert!(h.has("browser-tab-close-2", cx));
     assert!(h.has("browser-engine", cx));
+    // Blocked requests: the shield appears with the count, the host's per-host list is kept.
+    h.with_app(cx, |app, window, cx| {
+        let browser = app.browser.clone().expect("browser view");
+        browser.update(cx, |view, cx| {
+            view.handle(Msg::Event(Event::Blocked { count: 3 }), window, cx);
+            let entries = vec![browser_proto::BlockedEntry {
+                host: "ads.test".into(),
+                count: 3,
+            }];
+            view.handle(Msg::Event(Event::BlockedList { entries }), window, cx);
+        });
+    });
+    assert!(h.has("browser-blocked", cx));
     let pinned: Vec<bool> = h.with_app(cx, |app, _, cx| {
         let view = app.browser.clone().expect("browser view");
         view.read(cx).tabs().iter().map(|t| t.pinned).collect()

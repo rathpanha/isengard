@@ -5,7 +5,7 @@
 mod adblock;
 
 use browser_proto::{
-    Button, Command, CursorKind, EditOp, Event, MenuAction, MenuEntry, TabInfo, decode, encode, frame,
+    BlockedEntry, Button, Command, CursorKind, EditOp, Event, MenuAction, MenuEntry, TabInfo, decode, encode, frame,
 };
 use cef::*;
 use memmap2::MmapMut;
@@ -227,6 +227,30 @@ fn send_current(event: &Event) {
 }
 
 /// `(url, path, window)` for downloads the user already chose a place for.
+/// Blocked requests per host, since the host started.
+static BLOCKED_HOSTS: Mutex<Vec<(String, u64)>> = Mutex::new(Vec::new());
+
+fn note_blocked(url: &str) {
+    let host = url_host(url).to_string();
+    let mut hosts = BLOCKED_HOSTS.lock().unwrap();
+    match hosts.iter_mut().find(|(h, _)| *h == host) {
+        Some((_, n)) => *n += 1,
+        None => hosts.push((host, 1)),
+    }
+}
+
+fn blocked_entries() -> Vec<BlockedEntry> {
+    let mut entries: Vec<BlockedEntry> = BLOCKED_HOSTS
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(host, count)| BlockedEntry { host: host.clone(), count: *count })
+        .collect();
+    entries.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.host.cmp(&b.host)));
+    entries.truncate(100);
+    entries
+}
+
 static SAVES: Mutex<Vec<(String, String, u64)>> = Mutex::new(Vec::new());
 
 fn cef_str(s: &CefString) -> String {
@@ -565,6 +589,7 @@ wrap_resource_request_handler! {
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| url.clone());
             if adblock::should_block(&url, &source, adblock_kind(kind)) {
+                note_blocked(&url);
                 let count = shared().blocked.fetch_add(1, Ordering::Relaxed) + 1;
                 broadcast(&Event::Blocked { count });
                 return ReturnValue::CANCEL;
@@ -873,6 +898,10 @@ fn apply(cmd: Command) {
             set_pinned(*id, *pinned);
             return;
         }
+        Command::BlockedList => {
+            send_current(&Event::BlockedList { entries: blocked_entries() });
+            return;
+        }
         Command::CloseTab { id } => {
             // CEF calls `on_before_close` from inside `close_browser`, which
             // edits TABS: no borrow may be held across the call.
@@ -898,7 +927,8 @@ fn apply(cmd: Command) {
             Command::NewTab { .. }
             | Command::SelectTab { .. }
             | Command::CloseTab { .. }
-            | Command::PinTab { .. } => {}
+            | Command::PinTab { .. }
+            | Command::BlockedList => {}
             Command::Save { url, path } => {
                 SAVES.lock().unwrap().push((url.clone(), path, CURRENT_CLIENT.load(Ordering::Relaxed)));
                 host.start_download(Some(&CefString::from(url.as_str())));

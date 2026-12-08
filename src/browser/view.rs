@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use browser_proto::{
-    Button as Btn, Command, CursorKind, Event, MenuAction, MenuEntry, TabInfo, mods,
+    BlockedEntry, Button as Btn, Command, CursorKind, Event, MenuAction, MenuEntry, TabInfo, mods,
 };
 use gpui_kit::assets::IconName as LucideIcon;
 use gpui_kit::component::{
@@ -14,6 +14,7 @@ use gpui_kit::component::{
     h_flex,
     input::{Input, InputEvent, InputState},
     menu::{DropdownMenu as _, PopupMenu},
+    popover::{Popover, PopoverState},
     v_flex,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
@@ -57,6 +58,9 @@ pub struct BrowserView {
     state: TabInfo,
     tabs: Vec<TabInfo>,
     blocked: u64,
+    /// What the blocker stopped, per host (asked for while its popover is open).
+    blocked_list: Vec<BlockedEntry>,
+    blocked_open: bool,
     frame: Option<Arc<RenderImage>>,
     conn: Option<Arc<Conn>>,
     /// Where the page is painted this frame (window coordinates).
@@ -97,6 +101,8 @@ impl BrowserView {
             state: TabInfo::default(),
             tabs: Vec::new(),
             blocked: 0,
+            blocked_list: Vec::new(),
+            blocked_open: false,
             frame: None,
             conn: None,
             bounds: Rc::new(Cell::new(Bounds::default())),
@@ -237,7 +243,13 @@ impl BrowserView {
                         .update(cx, |input, cx| input.set_value(url, window, cx));
                 }
             }
-            Msg::Event(Event::Blocked { count }) => self.blocked = count,
+            Msg::Event(Event::Blocked { count }) => {
+                self.blocked = count;
+                if self.blocked_open {
+                    self.send(Command::BlockedList);
+                }
+            }
+            Msg::Event(Event::BlockedList { entries }) => self.blocked_list = entries,
             Msg::Event(Event::Cursor { kind }) => self.cursor = kind,
             Msg::Event(Event::ContextMenu { entries }) => self.open_menu(entries, window, cx),
             Msg::Event(Event::CopyImage { path }) => match std::fs::read(&path) {
@@ -526,6 +538,8 @@ impl Render for BrowserView {
         let can_back = ready && self.state.can_back;
         let can_forward = ready && self.state.can_forward;
 
+        let list = self.blocked_list.clone();
+        let total = self.blocked;
         let toolbar = h_flex()
             .id("browser-toolbar")
             .w_full()
@@ -608,16 +622,65 @@ impl Render for BrowserView {
                     .min_w_0()
                     .child(Input::new(&self.address).id("browser-address").w_full()),
             )
-            .when(self.blocked > 0, |bar| {
-                bar.child(
-                    Button::new("browser-blocked")
-                        .ghost()
-                        .small()
-                        .icon(LucideIcon::ShieldCheck)
-                        .label(self.blocked.to_string())
-                        .tooltip("Ads and trackers blocked"),
-                )
-            });
+            .child(
+                Popover::new("browser-blocked-popover")
+                    .anchor(Anchor::TopRight)
+                    .on_open_change(cx.listener(|this, open, _, cx| {
+                        this.blocked_open = *open;
+                        if *open {
+                            this.send(Command::BlockedList);
+                        }
+                        cx.notify();
+                    }))
+                    .trigger(
+                        Button::new("browser-blocked")
+                            .ghost()
+                            .small()
+                            .compact()
+                            .px_1()
+                            .cursor_pointer()
+                            .icon(LucideIcon::ShieldCheck)
+                            .label(total.to_string())
+                            .tooltip("Ads and trackers blocked"),
+                    )
+                    .content(move |_: &mut PopoverState, _, cx| {
+                        let muted = cx.theme().muted_foreground;
+                        v_flex()
+                            .w(px(320.))
+                            .max_h(px(360.))
+                            .gap_1()
+                            .child(
+                                div()
+                                    .px_2()
+                                    .text_sm()
+                                    .text_color(muted)
+                                    .child(format!("{total} blocked since the browser started")),
+                            )
+                            .child(
+                                v_flex()
+                                    .id("browser-blocked-list")
+                                    .max_h(px(320.))
+                                    .overflow_y_scroll()
+                                    .children(list.iter().map(|e| {
+                                        h_flex()
+                                            .px_2()
+                                            .py_0p5()
+                                            .gap_2()
+                                            .text_sm()
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .truncate()
+                                                    .child(e.host.clone()),
+                                            )
+                                            .child(
+                                                div().text_color(muted).child(e.count.to_string()),
+                                            )
+                                    })),
+                            )
+                    }),
+            );
 
         let body = match (&self.frame, &self.status) {
             (Some(frame), _) => {

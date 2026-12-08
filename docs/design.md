@@ -577,8 +577,8 @@ Add a row here whenever a new shared component is created.
   ghost small icon buttons Back (`ArrowLeft`) / Forward (`ArrowRight`) /
   Reload (`RotateCw`, spinner while loading — the control that started the
   work), each with a tooltip, disabled (not hidden) when there is nothing to do;
-  a Kit `Input` address bar filling the rest; and, once something was blocked,
-  a ghost `ShieldCheck` + count ("Ads and trackers blocked"). Between Reload
+  a Kit `Input` address bar filling the rest; and, always (even at 0),
+  a ghost `ShieldCheck` + count ("Ads and trackers blocked") that opens a Kit `Popover` (320 px, summary line + scrollable host / count rows, muted counts). Between Reload
   and the address bar sits a ghost `Search` button ("Search with <engine>")
   whose dropdown lists the engines with a check on the current one. **Pinned
   tabs** are icon-only: a row of ghost `Button` tiles (favicon only, selected

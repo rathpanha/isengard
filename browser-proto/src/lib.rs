@@ -40,6 +40,8 @@ pub enum Command {
     CopyImage { url: String },
     /// Edit commands for the focused frame of the active tab.
     Edit { op: EditOp },
+    /// Ask what was blocked; answered by `Event::BlockedList`.
+    BlockedList,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,6 +107,8 @@ pub enum Event {
     Tabs { tabs: Vec<TabInfo>, active: u32 },
     /// Requests the host blocked since it started.
     Blocked { count: u64 },
+    /// Sent only to the window that asked: blocked requests per host, most first.
+    BlockedList { entries: Vec<BlockedEntry> },
     Cursor { kind: CursorKind },
     /// Sent only to the window that right-clicked.
     ContextMenu { entries: Vec<MenuEntry> },
@@ -112,6 +116,13 @@ pub enum Event {
     CopyImage { path: String },
     /// A download finished (to the window that started it).
     Saved { path: String },
+}
+
+/// How many requests to one host were blocked.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlockedEntry {
+    pub host: String,
+    pub count: u64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -233,6 +244,12 @@ mod tests {
             ],
         };
         assert_eq!(decode::<Event>(&encode(&menu)), Some(menu));
+        let list = Event::BlockedList {
+            entries: vec![BlockedEntry { host: "ads.example".into(), count: 3 }],
+        };
+        assert_eq!(decode::<Event>(&encode(&list)), Some(list));
+        let ask = Command::BlockedList;
+        assert_eq!(decode::<Command>(&encode(&ask)), Some(ask));
         let cursor = Event::Cursor { kind: CursorKind::Hand };
         assert_eq!(decode::<Event>(&encode(&cursor)), Some(cursor));
         assert_eq!(decode::<Event>("garbage"), None);
