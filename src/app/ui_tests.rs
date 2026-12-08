@@ -7061,3 +7061,98 @@ fn several_format_edits_land_on_the_original_text(cx: &mut TestAppContext) {
         "{text}"
     );
 }
+
+#[gpui_kit::test]
+fn browser_tab_opens_over_the_editor_and_follows_the_host(cx: &mut TestAppContext) {
+    use crate::browser::Msg;
+    use browser_proto::{Event, TabInfo};
+
+    let h = Harness::new(cx);
+    let root = h.dir.path().to_path_buf();
+    let file = root.join("a.txt");
+    std::fs::write(&file, "hello").expect("write");
+    h.open_folder(&root, cx);
+
+    // A tab entry next to Search; the browser is closed until it is clicked.
+    assert!(h.has("sidebar-browser", cx));
+    assert!(!h.has("browser-reload", cx));
+
+    h.click("sidebar-browser", cx);
+    for id in [
+        "browser-back",
+        "browser-forward",
+        "browser-reload",
+        "browser-address",
+    ] {
+        assert!(h.has(id, cx), "{id} missing");
+    }
+
+    // The host reports a page: the address bar and history buttons follow.
+    h.with_app(cx, |app, window, cx| {
+        let browser = app.browser.clone().expect("browser view");
+        browser.update(cx, |view, cx| {
+            let tab = TabInfo {
+                id: 1,
+                url: "https://example.com/".into(),
+                title: "Example".into(),
+                can_back: true,
+                can_forward: false,
+                loading: false,
+            };
+            view.handle(
+                Msg::Event(Event::Tabs {
+                    tabs: vec![tab],
+                    active: 1,
+                }),
+                window,
+                cx,
+            );
+        });
+    });
+    let (url, back) = h.with_app(cx, |app, _, cx| {
+        let view = app.browser.clone().expect("browser view");
+        let view = view.read(cx);
+        (view.address_text(cx), view.page().can_back)
+    });
+    assert_eq!(url, "https://example.com/");
+    assert!(back);
+    // The sidebar shows the vertical tab list while the Browser is open.
+    assert!(h.has("browser-tab-1", cx));
+    assert!(h.has("browser-new-tab", cx));
+
+    // A blank start page leaves the address bar empty (focus off the bar:
+    // text being typed is never overwritten).
+    h.with_app(cx, |app, window, cx| {
+        app.focus_handle.focus(window, cx);
+        let browser = app.browser.clone().expect("browser view");
+        browser.update(cx, |view, cx| {
+            let tab = TabInfo {
+                id: 1,
+                url: "about:blank".into(),
+                ..Default::default()
+            };
+            view.handle(
+                Msg::Event(Event::Tabs {
+                    tabs: vec![tab],
+                    active: 1,
+                }),
+                window,
+                cx,
+            );
+        });
+    });
+    let url = h.with_app(cx, |app, _, cx| {
+        let view = app.browser.clone().expect("browser view");
+        view.read(cx).address_text(cx)
+    });
+    assert_eq!(url, "");
+
+    // Opening a file brings the editor back; the button toggles it too.
+    h.with_app(cx, |app, window, cx| app.open_file(&file, true, window, cx));
+    assert!(!h.has("browser-reload", cx));
+    assert!(!h.has("browser-new-tab", cx));
+    h.click("sidebar-browser", cx);
+    assert!(h.has("browser-reload", cx));
+    h.click("sidebar-browser", cx);
+    assert!(!h.has("browser-reload", cx));
+}

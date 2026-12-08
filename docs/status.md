@@ -425,6 +425,40 @@ What works today:
   Sidebar / `⌘B` / `Ctrl+B` / status-bar icon); width + visibility persist
   per workspace session. Explorer ↔ Search ↔ Source Control via top strip
   (`⌘⇧F` / Find in Files for Search; View > Source Control for Git).
+- **Browser (v1, dev builds only):** a globe button after Search in the sidebar
+  strip (`ShowBrowser`; needs an open folder) replaces the editor area with an
+  in-app browser: back / forward / reload, an address bar (URL, host name or a
+  DuckDuckGo search; a blank page shows an empty bar), a count of blocked
+  requests, and the page itself — mouse, wheel and keyboard go to it. It is
+  Chromium (CEF, off-screen) in **one shared host process**, so every Isengard
+  window shows the same live page, history, logins and scroll position;
+  navigating in one window moves all of them, and the host exits ~8 s after the
+  last window closes. Privacy: EasyList + EasyPrivacy block ads and trackers at
+  the network layer (Brave's `adblock` engine; lists are downloaded on first use
+  and refreshed weekly — nothing is blocked until the first download finishes),
+  third-party cookies blocked, WebRTC leak policy, `Sec-GPC` / `DNT` on every
+  request, no sync / translate / background-update traffic. Persistent profile
+  under `<data dir>/isengard/browser/`. Opening a file or tab leaves browser
+  mode. **Vertical tabs:** while the Browser is open the left panel (under the
+  same strip) lists its tabs — one row each (globe, or a spinner while
+  loading; title, "New tab" for a blank page; × to close), then a **New tab**
+  row with its `Ctrl T` / `⌘T` hint (the shortcut works while the Browser is
+  showing). Tabs live in the shared host, so every window lists the same ones;
+  closing the last tab opens a blank one; a page that asks for a new window
+  gets a new tab. Picking Explorer / Source Control / Search leaves the Browser
+  (the page and tabs stay in the host). See [architecture.md](architecture.md)
+  for how to build the host.
+  **Verified on Linux only** (XWayland: load, address bar, back / forward,
+  reload, typing, wheel, two windows sharing one page, 25 requests blocked
+  loading cnn.com). **Not in releases yet:** the host (`browser-host/`) is a
+  separate binary that links ~300 MB of libcef and is built by hand; without it
+  the view says "Browser engine not installed". Not done: Windows / macOS (host
+  speaks Unix sockets; macOS needs CEF helper bundles), tab favicons /
+  drag-to-reorder / pinning / restore after the host exits, bookmarks, history,
+  downloads, find-in-page, context menu, cursor shapes, file pickers /
+  permission prompts, HiDPI scaling (page is rendered at 1x), cosmetic ad
+  filtering (hiding leftover empty slots), per-site cookie / blocker controls,
+  the sandbox (`no_sandbox`), and packaging (bundle or on-demand install).
 - **Project search:** parallel `ignore` walk + `regex` / `aho-corasick`
   prefilter; cancels in-flight scans on new query; skips `node_modules`/
   `target`/media/binaries and files >1 MiB; open buffers preferred over disk;
@@ -634,6 +668,11 @@ What works today:
   editor font-size zoom.
 
 ## Known issues / TODO
+
+- Browser: the host runs with Chromium's sandbox off (Linux sandbox needs a
+  setuid helper). Page size follows the window you last used; another window
+  shows it stretched until you click or scroll in it. Key mapping covers
+  letters, digits, arrows, edit keys and F1–F12 (no IME, no AltGr layouts).
 
 - Large files (> 256 KB, e.g. `pnpm-lock.yaml`): open as plain highlighted text
   with no language server and no indent guides. Reported to freeze the app;

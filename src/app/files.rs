@@ -10,6 +10,7 @@ impl IsengardApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.browser_open = false;
         if let Some(ix) = self.tabs.position(|t| t.path == path) {
             if permanent {
                 self.pin_tab(ix, cx);
@@ -208,6 +209,7 @@ impl IsengardApp {
     }
 
     pub(super) fn activate_tab(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.browser_open = false;
         if self.tabs.activate(ix) {
             if let Some(path) = self.tabs.active().map(|t| t.path.clone()) {
                 self.file_tree.select_path(&path, cx);

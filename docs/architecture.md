@@ -26,6 +26,7 @@ The README is install and license only. This file is the stack map.
 | Git | System `git` CLI (`src/git/`) | Status, commit, pull/push, conflict sides — no libgit2 |
 | Search | `ignore` + `regex` / `aho-corasick` (`src/search/`) | Project Find & Replace |
 | Watch | `notify` (`src/watch.rs`) | Reload clean tabs; refresh tree + Git |
+| Browser | CEF (Chromium) in a separate host process, `browser-host/` + `browser-proto/` (Linux, dev builds) | Shared in-app browser: off-screen frames over a mapped file, commands over a Unix socket; `adblock` for ads / trackers |
 | Updates | GitHub Releases + minisign / SHA-256 (`src/update.rs`) | In-place / package / MacApp install kinds |
 
 No Tokio in the process model: LSP client, ACP connection, and terminal I/O
@@ -55,6 +56,60 @@ thread). Blocking HTTP for downloads is `ureq`.
                      Bun (app-local → PATH → ~/.bun/bin)
 ```
 
+### Browser host
+
+Chromium cannot live in the editor process: each window is its own process
+(`instance.rs`) and Chromium locks its profile, and linking libcef would stop
+the editor starting without it. So `browser-host/` (binary `isengard-browser`,
+its own crate with its own `[workspace]` and `target/`, **not** part of the
+editor's build or CI) owns CEF; `browser-proto/` is the small crate both sides
+share (JSON messages, frame-file layout).
+
+```text
+window A ─┐   JSON lines over <data dir>/isengard/browser/host.sock    ┌ CEF browser (windowless)
+window B ─┼──▶ Navigate / Back / Forward / Reload / Resize / Mouse* /  │ + adblock engine
+          │    Key / Wheel / Focus            ◀── State / Frame / Blocked ┘
+          └─ read pixels from <data dir>/isengard/browser/frame.bgra (mmap, BGRA,
+             16-byte header: seq u64, width u32, height u32; seq written last)
+```
+
+Tabs: the host keeps a list of browsers (`TABS`, UI thread only) and a
+shared `Meta` (tab infos + active id) that every window is sent whole as
+`Event::Tabs` after any change. Commands `NewTab` / `SelectTab` / `CloseTab`
+manage them; all other commands act on the active tab. Only the active tab
+paints into the frame file (others are `was_hidden`; selecting one repaints it
+with `invalidate`). Never hold the `TABS` borrow across a CEF call:
+`close_browser` runs `on_before_close` synchronously (that panicked once).
+
+The first window to open the Browser tab spawns the host (own process group,
+so it outlives that window); later windows just connect, and a new client is
+sent the current page state and frame. The host binds the socket first and
+exits if another host answers. It quits 8 s after the last client leaves.
+Size: the window that last resized (or was clicked / scrolled) owns the view
+size; the others draw the same frame scaled. `src/browser/` is the editor
+side: `client.rs` (find / spawn / connect, frame file → `RenderImage`),
+`view.rs` (`BrowserView`: toolbar + page + input forwarding), `url.rs`
+(address-bar rules); `app/browser.rs` shows / hides it in the editor area.
+Resource requests go through `ResourceRequestHandler::on_before_resource_load`
+→ `adblock::Engine` (Brave) over EasyList + EasyPrivacy cached in
+`…/browser/filters/`; main-frame navigations are never blocked.
+
+**Build and run (Linux, dev):**
+
+```sh
+cd browser-host
+CEF_PATH=$HOME/.local/share/isengard-dev/cef cargo build   # first build downloads CEF (~300 MB) and needs cmake
+cd .. && cargo run -- /path/to/folder                       # finds browser-host/target/{debug,release}/isengard-browser
+```
+
+`CEF_PATH` keeps the download outside `target/` (so `cargo sweep` does not
+force a re-download). The host build copies `libcef.so`, the `.pak` files and
+`locales/` next to the executable and links with an `$ORIGIN` rpath; CEF's own
+subprocesses re-run the same binary. The editor looks for the host at
+`ISENGARD_BROWSER_HOST`, then beside its own executable, then (debug builds)
+`browser-host/target/…`. `cargo test` in `browser-proto/` and `browser-host/`
+covers the protocol and the ad-block rule check.
+
 ### What ships in the binary vs on disk
 
 | In the app binary | Installed later under app data |
@@ -77,6 +132,7 @@ the user toolchain.
 | `dirs::data_dir()/isengard/agents/claude/` | Claude ACP adapter (`bun add --cwd`) |
 | `dirs::data_dir()/isengard/agents/cursor/` | Cursor Agent CLI (pinned lab tarball; `agent.command = "cursor-agent"`) |
 | `dirs::data_dir()/isengard/runtime/bun-cache/` | Bun install cache (not `~/.bun/install/cache`) |
+| `dirs::data_dir()/isengard/browser/` | Shared browser host: `profile/` (Chromium cookies / cache), `filters/` (EasyList, EasyPrivacy), `host.sock`, `frame.bgra` |
 | `<folder>/.isengard-workspace` | Multi-root workspace JSON (optional) |
 
 ### Subsystems at a glance
@@ -309,11 +365,16 @@ src/
 │   ├── java_menu.rs     Maven / Gradle / Services status-bar popovers (accordion rows)
 │   ├── env_editor.rs    `EnvEditor` table entity + effective env, global dialog, preview, missing-placeholder warning
 │   ├── terminal_cwd.rs  multi-root “Open Terminal in…” picker
+│   ├── browser.rs       show / hide the Browser in the editor area
 │   ├── chrome.rs        sidebar toggle, About, config, quit
 │   ├── update.rs        update / download / password-install / restart dialogs
 │   ├── render.rs        title/sidebar/editor/status-bar paint + `Render`
 │   ├── welcome.rs       welcome screen (start actions + recent folders)
 │   └── ui_tests.rs      headless `#[gpui_kit::test]` coverage (Harness)
+├── browser/             Browser tab (editor side; no CEF here)
+│   ├── client.rs        find / spawn / connect to the host; frame file → image
+│   ├── view.rs          BrowserView: toolbar, page image, input forwarding
+│   └── url.rs           address bar: URL vs host name vs search
 ├── update.rs            release lookup (GitHub API), install-kind detection,
 │                        asset pick, download + minisign/SHA-256 verify,
 │                        in-place / MacApp / WinExe / package install (no UI)
@@ -747,5 +808,5 @@ map. Agent panel: `agent-client-protocol = "=3.4.0"` (feature `process`;
 schema `=1.12.0` comes with it) + `futures = "0.3"`; the Claude adapter is
 pinned in `acp/install.rs` (`CLAUDE_VERSION`). Upgrade both together — the
 3.x API and the adapter change quickly, and docs online often show the
-older 0.x/2.x API. Do not depend on crates.io `gpui-terminal` — it targets a different GPUI;
+older 0.x/2.x API. Browser: `browser-proto` (path crate; `serde`, `dirs`) and `memmap2 = "0.9"` in the editor; the host pins `cef = "158.1.0"` (CEF 158.0.7 / Chromium 158, `cef-dll-sys` downloads the matching build), `adblock = "0.13"` **without** its default `single-thread` feature (the engine must be `Send`), `memmap2`, `ureq`. Upgrade `cef` as a whole and re-check the handler signatures. Do not depend on crates.io `gpui-terminal` — it targets a different GPUI;
 our panel is a local adaptation.

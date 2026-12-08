@@ -5,6 +5,7 @@ mod acp;
 mod agent;
 mod app;
 mod branding;
+mod browser;
 mod config;
 mod editor;
 mod env_vars;
@@ -50,6 +51,7 @@ gpui_kit::assets::icon_assets!(
         FolderPlus,
         FolderTree,
         Search,
+        ShieldCheck,
         GitBranch,
         CaseSensitive,
         WholeWord,

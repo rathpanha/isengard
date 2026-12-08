@@ -17,6 +17,15 @@ Isengard itself is **GPL-3.0-only** — see [LICENSE](../LICENSE) and
 Lucide icons ship with GPUI Kit's default assets ([Lucide](https://lucide.dev))
 and power most of our chrome (buttons, menus, etc.).
 
+## Browser
+
+| Project | Who | License | How we use it |
+| --- | --- | --- | --- |
+| [Chromium Embedded Framework](https://bitbucket.org/chromiumembedded/cef) | Marshall Greenblatt, CEF contributors; [Chromium](https://www.chromium.org) | BSD-3-Clause (+ Chromium's third-party licenses, shipped as `LICENSE.txt` / `CREDITS.html` in the CEF download) | Rendering engine of the Browser tab (off-screen), in `browser-host/` |
+| [`cef`](https://github.com/tauri-apps/cef-rs) / `cef-dll-sys` | Tauri / cef-rs contributors | Apache-2.0 OR MIT | Rust bindings and CEF download for the host |
+| [`adblock`](https://github.com/brave/adblock-rust) | [Brave Software](https://brave.com) | MPL-2.0 | Ad / tracker filter engine in the host |
+| [EasyList](https://easylist.to) / EasyPrivacy | The EasyList authors | GPL-3.0 / CC BY-SA 3.0 | Filter lists, **downloaded at run time** into the app data dir — not bundled |
+
 ## Syntax highlighting
 
 | Project | Who | License | How we use it |

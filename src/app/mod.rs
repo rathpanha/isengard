@@ -24,6 +24,7 @@
 
 mod actions;
 mod agent;
+mod browser;
 mod bun;
 mod chrome;
 mod env_editor;
@@ -137,11 +138,11 @@ pub use actions::{
     About, AddFolderToWorkspace, AddSelectionToAgent, CheckForUpdates, ChooseTerminalShell,
     CloseAllTabs, CloseOtherTabs, CloseTab, CloseTabAt, CloseWorkspace, CopySelectedTreeItem,
     CutSelectedTreeItem, DecreaseFontSize, DeleteSelectedTreeItem, FindInFiles, FormatDocument,
-    IncreaseFontSize, NewAgentChat, NewFile, NewTerminal, NewWorkspace, NextTab, OpenFile,
-    OpenFolder, OpenWorkspace, PasteIntoTreeSelection, PrevTab, Quit, RenameSelectedTreeItem,
-    RenameSymbol, ResetFontSize, RunQuickFix, Save, SaveAll, SaveAs, SaveWorkspaceAs, ShowFileTree,
-    ShowGit, ShowQuickFixes, TerminalTabsChanged, ToggleAgentPanel, TogglePreview, ToggleSidebar,
-    ToggleTerminal,
+    IncreaseFontSize, NewAgentChat, NewBrowserTab, NewFile, NewTerminal, NewWorkspace, NextTab,
+    OpenFile, OpenFolder, OpenWorkspace, PasteIntoTreeSelection, PrevTab, Quit,
+    RenameSelectedTreeItem, RenameSymbol, ResetFontSize, RunQuickFix, Save, SaveAll, SaveAs,
+    SaveWorkspaceAs, ShowBrowser, ShowFileTree, ShowGit, ShowQuickFixes, TerminalTabsChanged,
+    ToggleAgentPanel, TogglePreview, ToggleSidebar, ToggleTerminal,
 };
 
 #[derive(Clone, Copy)]
@@ -232,6 +233,9 @@ pub struct IsengardApp {
     search: Entity<SearchPanel>,
     git: Entity<GitPanel>,
     sidebar_view: SidebarView,
+    /// The Browser replaces the editor area (the sidebar stays). Created on first use.
+    browser: Option<Entity<crate::browser::BrowserView>>,
+    browser_open: bool,
     /// Bumps on each query change so stale background searches are ignored.
     search_generation: u64,
     /// Flipped to abort an in-flight `run_search` when a newer query arrives.
@@ -531,6 +535,8 @@ impl IsengardApp {
             } else {
                 SidebarView::Files
             },
+            browser: None,
+            browser_open: false,
             search_generation: 0,
             search_cancel: Arc::new(AtomicBool::new(false)),
             search_hit_decorations: None,

@@ -190,7 +190,7 @@ pub(super) fn render(app: &IsengardApp, cx: &mut Context<IsengardApp>) -> AnyEle
 }
 
 /// Renders a shortcut as one key cap per key (e.g. `⌘` `O`) so the keys don't run together.
-fn shortcut_keys(binding: &str) -> impl IntoElement {
+pub(super) fn shortcut_keys(binding: &str) -> impl IntoElement {
     let stroke = Keystroke::parse(binding).expect("valid keystroke");
     let m = stroke.modifiers;
     // Same order as the platform's own shortcut display: ⌃⌥⇧⌘ / Ctrl+Alt+Shift+Win.

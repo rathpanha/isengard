@@ -30,6 +30,10 @@ actions!(
         ShowFileTree,
         /// Switch the sidebar to Source Control.
         ShowGit,
+        /// Show / hide the in-app Browser in place of the editor area.
+        ShowBrowser,
+        /// New tab in the Browser (`⌘T` / `Ctrl+T`, only while it is showing).
+        NewBrowserTab,
         ToggleTerminal,
         NewTerminal,
         /// Pick the shell new terminal tabs run (dialog).
@@ -134,6 +138,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("secondary-shift-v", TogglePreview, Some("!Terminal")),
         KeyBinding::new("secondary-b", ToggleSidebar, None),
         KeyBinding::new("secondary-shift-f", FindInFiles, None),
+        KeyBinding::new("secondary-t", NewBrowserTab, None),
         // Root binds Tab to focus traversal; the shell needs it for completion.
         KeyBinding::new("tab", crate::terminal::view::SendTab, Some("Terminal")),
         KeyBinding::new(
@@ -235,6 +240,16 @@ pub fn init(cx: &mut App) {
     });
     cx.on_action(|_: &ShowGit, cx| {
         with_active_app(cx, |app, window, cx| app.on_show_git(&ShowGit, window, cx));
+    });
+    cx.on_action(|_: &ShowBrowser, cx| {
+        with_active_app(cx, |app, window, cx| {
+            app.on_show_browser(&ShowBrowser, window, cx)
+        });
+    });
+    cx.on_action(|_: &NewBrowserTab, cx| {
+        with_active_app(cx, |app, window, cx| {
+            app.on_new_browser_tab(&NewBrowserTab, window, cx)
+        });
     });
     cx.on_action(|_: &ToggleSidebar, cx| {
         with_active_app(cx, |app, window, cx| {

@@ -1,0 +1,19 @@
+[package]
+name = "isengard-browser"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+description = "Shared Chromium (CEF) host for Isengard's Browser tab"
+
+# Standalone: not part of the editor's build, so CI and `cargo test` at the
+# repo root never download or link CEF.
+[workspace]
+
+[dependencies]
+browser-proto = { path = "../browser-proto" }
+cef = "158.1.0"
+adblock = { version = "0.13", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
+memmap2 = "0.9"
+serde_json = "1"
+ureq = "3"
+dirs = "6"

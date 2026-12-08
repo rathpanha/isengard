@@ -81,6 +81,7 @@ impl IsengardApp {
         if self.workspace.is_empty() {
             return;
         }
+        self.browser_open = false;
         self.sidebar_view = SidebarView::Git;
         self.sidebar_visible = true;
         self.persist_session(cx);

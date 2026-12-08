@@ -11,6 +11,7 @@ impl IsengardApp {
         if self.workspace.is_empty() {
             return;
         }
+        self.browser_open = false;
         self.sidebar_view = SidebarView::Search;
         self.sidebar_visible = true;
         self.persist_session(cx);
@@ -28,6 +29,7 @@ impl IsengardApp {
         if self.workspace.is_empty() {
             return;
         }
+        self.browser_open = false;
         self.sidebar_view = SidebarView::Files;
         self.sidebar_visible = true;
         self.persist_session(cx);

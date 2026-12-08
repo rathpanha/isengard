@@ -26,7 +26,7 @@ impl IsengardApp {
                     .small()
                     .icon(LucideIcon::FolderTree)
                     .tooltip("Explorer")
-                    .selected(view == SidebarView::Files)
+                    .selected(view == SidebarView::Files && !self.browser_open)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.on_show_file_tree(&ShowFileTree, window, cx);
                     })),
@@ -38,7 +38,7 @@ impl IsengardApp {
                     .small()
                     .icon(LucideIcon::GitBranch)
                     .tooltip("Source Control")
-                    .selected(view == SidebarView::Git)
+                    .selected(view == SidebarView::Git && !self.browser_open)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.on_show_git(&ShowGit, window, cx);
                     })),
@@ -50,9 +50,21 @@ impl IsengardApp {
                     .small()
                     .icon(LucideIcon::Search)
                     .tooltip("Search")
-                    .selected(view == SidebarView::Search)
+                    .selected(view == SidebarView::Search && !self.browser_open)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.on_find_in_files(&FindInFiles, window, cx);
+                    })),
+            )
+            .child(
+                Button::new("sidebar-browser")
+                    .ghost()
+                    .cursor_pointer()
+                    .small()
+                    .icon(LucideIcon::Globe)
+                    .tooltip("Browser")
+                    .selected(self.browser_open)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.on_show_browser(&ShowBrowser, window, cx);
                     })),
             )
             .into_any_element()
@@ -1200,8 +1212,11 @@ impl IsengardApp {
 
     /// Editor column, optionally stacked with the terminal under it (not under the tree).
     pub(super) fn render_editor_with_terminal(&self, cx: &mut Context<Self>) -> AnyElement {
-        let editor = self.render_editor_area(cx);
-        self.stack_with_terminal(editor, cx)
+        let top = match &self.browser {
+            Some(browser) if self.browser_open => browser.clone().into_any_element(),
+            _ => self.render_editor_area(cx),
+        };
+        self.stack_with_terminal(top, cx)
     }
 
     pub(super) fn stack_with_terminal(
@@ -1270,26 +1285,30 @@ impl Render for IsengardApp {
             welcome::render(self, cx).into_any_element()
         } else if self.file_tree.is_open() && self.sidebar_visible {
             let chrome = self.render_sidebar_chrome(cx);
-            let body = match self.sidebar_view {
-                SidebarView::Files => {
-                    let app = cx.entity().downgrade();
-                    let edit = self
-                        .tree_edit
-                        .as_ref()
-                        .map(|edit| (&edit.target, &edit.input));
-                    self.file_tree.render(
-                        self.workspace.display_name().into(),
-                        edit,
-                        move |path, permanent, window, cx| {
-                            _ = app.update(cx, |this, cx| {
-                                this.open_file(&path, permanent, window, cx)
-                            });
-                        },
-                        cx,
-                    )
+            let body = if self.browser_open {
+                self.render_browser_tabs(cx)
+            } else {
+                match self.sidebar_view {
+                    SidebarView::Files => {
+                        let app = cx.entity().downgrade();
+                        let edit = self
+                            .tree_edit
+                            .as_ref()
+                            .map(|edit| (&edit.target, &edit.input));
+                        self.file_tree.render(
+                            self.workspace.display_name().into(),
+                            edit,
+                            move |path, permanent, window, cx| {
+                                _ = app.update(cx, |this, cx| {
+                                    this.open_file(&path, permanent, window, cx)
+                                });
+                            },
+                            cx,
+                        )
+                    }
+                    SidebarView::Search => self.search.clone().into_any_element(),
+                    SidebarView::Git => self.git.clone().into_any_element(),
                 }
-                SidebarView::Search => self.search.clone().into_any_element(),
-                SidebarView::Git => self.git.clone().into_any_element(),
             };
             let sidebar = v_flex().size_full().min_w_0().child(chrome).child(
                 div()
@@ -1387,6 +1406,8 @@ impl Render for IsengardApp {
             .on_action(cx.listener(Self::on_find_in_files))
             .on_action(cx.listener(Self::on_show_file_tree))
             .on_action(cx.listener(Self::on_show_git))
+            .on_action(cx.listener(Self::on_show_browser))
+            .on_action(cx.listener(Self::on_new_browser_tab))
             .on_action(cx.listener(Self::on_toggle_terminal))
             .on_action(cx.listener(Self::on_new_terminal))
             .on_action(cx.listener(Self::on_choose_terminal_shell))

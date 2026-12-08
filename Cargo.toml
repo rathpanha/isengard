@@ -56,6 +56,9 @@ futures = "0.3"
 base64 = "0.22"
 sha2 = "0.10"
 minisign-verify = "0.2"
+# Browser tab: wire protocol shared with `browser-host/`, and the frame file mapping.
+browser-proto = { path = "browser-proto" }
+memmap2 = "0.9"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Sets the Dock icon at runtime so unbundled builds (`cargo run`) show the logo.

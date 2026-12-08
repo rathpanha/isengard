@@ -569,6 +569,29 @@ Add a row here whenever a new shared component is created.
   binaries / media extensions / well-known build dirs (`node_modules`,
   `target`, …) / files >1 MiB. Caps at 10k matches / 2k files; UI paints at
   most 500 hit rows (shows truncated).
+- **Browser:** the strip is Explorer | Source Control | Search | Browser (Lucide
+  `Globe`, tooltip "Browser", `.small()` ghost, selected while open). It is a
+  *main-area mode*, not a sidebar view — a page needs the width — so it replaces
+  the editor area (terminal split and sidebar stay); the button, or opening a
+  file / tab, goes back. Toolbar row = `PANEL_HEADER_ROW_H`, `px_2`, `gap_1`:
+  ghost small icon buttons Back (`ArrowLeft`) / Forward (`ArrowRight`) /
+  Reload (`RotateCw`, spinner while loading — the control that started the
+  work), each with a tooltip, disabled (not hidden) when there is nothing to do;
+  a Kit `Input` address bar filling the rest; and, once something was blocked,
+  a ghost `ShieldCheck` + count ("Ads and trackers blocked"). The page sits
+  flush under the toolbar with no border or padding. **Tab list:** while the
+  Browser is open the sidebar body (below the strip, whose Browser button is the
+  selected one) is a vertical list of `ListItem` rows: globe icon (Kit
+  `Spinner` while loading) + truncated title ("New tab" for a blank page) + an
+  `xsmall` ghost `Close` button ("Close tab"); the active tab is the selected
+  row. The label is the click target and the × a sibling, never nested (a
+  button inside a clickable row never received its click). After the rows comes
+  a **New tab** row (`Plus`, `Kbd` hint `Ctrl` `T` via `welcome::shortcut_keys`).
+  Lucide icons outside Kit's default set (`ShieldCheck`) must be listed in
+  `ExtraIcons` in `main.rs`, or the button shows its label only; before a page exists the
+  body shows muted centred text ("Starting the browser engine…", or why the
+  engine is unavailable). The address bar follows the page unless text is being
+  typed; a blank page leaves it empty so the placeholder shows.
 - **Source Control (sidebar):** strip order Explorer | Source Control |
   Search. Stacked flush sections (no cards) — one per unique Git worktree
   (shared `.git` → one section); bottom-border separators only *between*

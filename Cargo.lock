@@ -860,6 +860,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "browser-proto"
+version = "0.1.0"
+dependencies = [
+ "dirs 6.0.0",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "bs58"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3872,6 +3881,7 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "block2 0.6.2",
+ "browser-proto",
  "cc",
  "chrono",
  "dirs 6.0.0",
@@ -3886,6 +3896,7 @@ dependencies = [
  "libc",
  "log",
  "lsp-types",
+ "memmap2",
  "minisign-verify",
  "notify",
  "objc2 0.6.5",
