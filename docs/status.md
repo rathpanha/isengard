@@ -403,7 +403,7 @@ What works today:
   options, debugger.
 - **RAM / CPU readout:** footer item (always on, no setting) with a breakdown
   popover; numbers are resident memory (RSS / Working Set) summed over each
-  process subtree, CPU in percent of one core like `top` (first reading is 0).
+  process subtree, CPU as a share of the whole machine (all cores = 100%, unlike `top`'s per-core scale; first reading is 0).
   Shared pages are counted per process, so totals run slightly high. Sampler
   cost ~21 ms per 2 s on a background thread. Linux checked against `/proc`;
   Windows / macOS untested.

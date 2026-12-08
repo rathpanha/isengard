@@ -31,8 +31,8 @@ Ships for **Linux** (`.deb`, `.rpm`, and a binary tarball), **macOS** (universal
   vertical list, with a choice of shell such as Git Bash or PowerShell),
   project search, and Source Control with stacked multi-root repos, all in
   the same window.
-- **See what it costs** — the footer shows the RAM and CPU used by Isengard and
-  everything it started; click for a breakdown per language server, service
+- **See what it costs** — the footer shows the RAM and CPU (as a share of your
+  whole machine) used by Isengard and everything it started; click for a breakdown per language server, service
   and terminal tab (a Next.js dev server, a Spring service, …).
 - **Several windows, one config** — one window per folder (opening it again
   raises the existing one), and `config.json` saves merge instead of

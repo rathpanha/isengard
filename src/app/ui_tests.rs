@@ -6866,6 +6866,8 @@ fn footer_shows_ram_and_cpu_with_a_breakdown(cx: &mut TestAppContext) {
             lines.last().unwrap(),
             &("Total".to_string(), "1.8 GB".to_string())
         );
+        let total = app.usage_lines(cx).pop().unwrap();
+        assert_eq!(total.cpu, "13%");
     });
 }
 

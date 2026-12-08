@@ -141,7 +141,7 @@ pub struct RunningTask {
     /// Resident memory of the tab's whole process tree (`None` before the
     /// first sample).
     pub mem: Option<u64>,
-    /// CPU of that tree in whole percent of one core.
+    /// CPU of that tree in whole percent of the machine.
     pub cpu: Option<u32>,
 }
 

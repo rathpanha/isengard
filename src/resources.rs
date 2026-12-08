@@ -35,7 +35,7 @@ pub struct ProcInfo {
     pub cmd: String,
     /// Resident memory in bytes.
     pub mem: u64,
-    /// Percent of one core (can exceed 100).
+    /// Percent of the whole machine (all cores busy = 100).
     pub cpu: f32,
     /// Process start time (seconds since the epoch): with the pid it tells a
     /// process from a later one that reused the pid.
@@ -88,7 +88,7 @@ impl Usage {
                 (
                     r.bucket.clone(),
                     r.mem / (1024 * 1024),
-                    r.cpu.round() as u32,
+                    (r.cpu * 10.).round() as u32,
                 )
             })
             .collect()
@@ -268,11 +268,16 @@ pub fn alive(table: &[ProcInfo], pids: &[Pid]) -> Vec<Pid> {
 /// Reads the OS process table. CPU % needs two reads, so the first sample shows 0.
 pub struct Sampler {
     sys: System,
+    /// Logical cores: `sysinfo` reports percent of one core, we show the machine.
+    cores: f32,
 }
 
 impl Sampler {
     pub fn new() -> Self {
-        Self { sys: System::new() }
+        Self {
+            sys: System::new(),
+            cores: std::thread::available_parallelism().map_or(1, |n| n.get()) as f32,
+        }
     }
 
     pub fn table(&mut self) -> Vec<ProcInfo> {
@@ -300,7 +305,7 @@ impl Sampler {
                     .collect::<Vec<_>>()
                     .join(" "),
                 mem: p.memory(),
-                cpu: p.cpu_usage(),
+                cpu: p.cpu_usage() / self.cores,
                 start: p.start_time(),
                 zombie: p.status() == sysinfo::ProcessStatus::Zombie,
             })
@@ -334,9 +339,13 @@ pub fn fmt_bytes(bytes: u64) -> String {
     }
 }
 
-/// `14%` (percent of one core, like `top`).
+/// `14%`, `4.5%` (percent of the whole machine; one decimal below 10%).
 pub fn fmt_cpu(cpu: f32) -> String {
-    format!("{}%", cpu.round() as u32)
+    if cpu < 9.95 {
+        format!("{cpu:.1}%")
+    } else {
+        format!("{}%", cpu.round() as u32)
+    }
 }
 
 #[cfg(test)]
@@ -505,6 +514,8 @@ mod tests {
         assert_eq!(fmt_bytes(310 * MB), "310 MB");
         assert_eq!(fmt_bytes(1946 * MB), "1.9 GB");
         assert_eq!(fmt_cpu(13.6), "14%");
+        assert_eq!(fmt_cpu(0.15), "0.2%");
+        assert_eq!(fmt_cpu(4.46), "4.5%");
     }
 
     /// Real processes: our own child shows up under its pid, with memory.
