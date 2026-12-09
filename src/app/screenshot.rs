@@ -205,6 +205,11 @@ impl IsengardApp {
     }
 
     /// Counts down the chosen delay, captures off the UI thread, opens the editor.
+    /// Region capture with the current delay (the tray's "Take Screenshot").
+    pub(super) fn start_region_screenshot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.start_screenshot(Target::Region, window, cx);
+    }
+
     fn start_screenshot(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
         let delay = self.screenshot.delay;
         self.screenshot.open = false;
@@ -238,7 +243,11 @@ impl IsengardApp {
                 })
                 .await;
             this.update_in(cx, |this, window, cx| match captured {
-                Ok(Some(img)) => this.open_screenshot_editor(img, window, cx),
+                Ok(Some(img)) => {
+                    // Started from the tray, the window may be behind others.
+                    window.activate_window();
+                    this.open_screenshot_editor(img, window, cx)
+                }
                 Ok(None) => {}
                 Err(err) => notify_error(format!("Screenshot failed: {err:#}"), window, cx),
             })

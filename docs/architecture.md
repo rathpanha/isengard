@@ -311,10 +311,12 @@ src/
 │   ├── terminal_cwd.rs  multi-root “Open Terminal in…” picker
 │   ├── chrome.rs        sidebar toggle, About, config, quit
 │   ├── update.rs        update / download / password-install / restart dialogs
+│   ├── tray.rs          tray `Command` → app behaviour
 │   ├── screenshot.rs    status-bar camera popover, delayed capture, editor dialog (`ShotEditor`: pen / crop / copy)
 │   ├── render.rs        title/sidebar/editor/status-bar paint + `Render`
 │   ├── welcome.rs       welcome screen (start actions + recent folders)
 │   └── ui_tests.rs      headless `#[gpui_kit::test]` coverage (Harness)
+├── tray.rs              system tray icon + menu → `Command` channel (`tray-icon` macOS / Windows, `ksni` Linux)
 ├── screenshot.rs        screen capture (`xcap`, macOS + Windows; Linux uses the
 │                        xdg-desktop-portal via `ashpd`, region only) + `flatten` / `crop` /
 │                        `to_png` on `RgbaImage`; no GPUI

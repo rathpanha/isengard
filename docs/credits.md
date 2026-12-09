@@ -59,6 +59,9 @@ License: [`assets/icons/material/LICENSE`](../assets/icons/material/LICENSE).
 | --- | --- | --- | --- |
 | [xcap](https://github.com/nashaofu/xcap) | [nashaofu](https://github.com/nashaofu) | Apache-2.0 | Display / window capture for the screenshot tool (macOS, Windows) |
 | [ashpd](https://github.com/bilelmoussaoui/ashpd) | [Bilal Elmoussaoui](https://github.com/bilelmoussaoui) | MIT | xdg-desktop-portal Screenshot dialog for the screenshot tool (Linux) |
+| [tray-icon](https://github.com/tauri-apps/tray-icon) | [Tauri](https://github.com/tauri-apps) | MIT / Apache-2.0 | System tray icon and menu (macOS, Windows) |
+| [ksni](https://github.com/iovxw/ksni) | [iovxw](https://github.com/iovxw) | Apache-2.0 | System tray icon and menu over D-Bus (Linux) |
+| [arboard](https://github.com/1Password/arboard) | [1Password](https://github.com/1Password) | MIT / Apache-2.0 | Clipboard image read for the Windows region screenshot |
 
 ## JS runtime (not linked into the binary)
 

@@ -168,11 +168,14 @@ mod backend {
 
 pub use backend::{capture_display, capture_window, list_displays, list_windows, supported};
 
-/// Rectangle selection is the OS's own UI (macOS, and Linux via the portal).
-// ponytail: Windows could use `ms-screenclip:` (result lands on the clipboard,
-// no file) — needs a Windows machine to build and test.
+/// Rectangle selection is the OS's own UI (macOS `screencapture`, Linux portal,
+/// Windows Snipping Tool).
 pub const fn region_supported() -> bool {
-    cfg!(any(target_os = "macos", target_os = "linux"))
+    cfg!(any(
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "windows"
+    ))
 }
 
 /// Native region capture: macOS `screencapture -i -s` draws its own dimmed
@@ -224,7 +227,33 @@ pub fn capture_region() -> Result<Option<RgbaImage>> {
     Ok(Some(img?.to_rgba8()))
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+/// Windows: Snipping Tool's overlay (`ms-screenclip:`). It hands the result over
+/// on the clipboard only, so wait for a *new* clipboard image; no new image
+/// within the timeout (Esc, or the user gave up) = cancelled.
+// ponytail: not run on a Windows machine yet; upgrade = restore the prior
+// clipboard afterwards and recognise a cancel sooner than the timeout.
+#[cfg(target_os = "windows")]
+pub fn capture_region() -> Result<Option<RgbaImage>> {
+    use std::time::{Duration, Instant};
+    let mut clip = arboard::Clipboard::new()?;
+    let stale = clip.get_image().ok().map(|i| i.bytes.into_owned());
+    std::process::Command::new("explorer.exe")
+        .arg("ms-screenclip:")
+        .spawn()?;
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(300));
+        let Ok(img) = clip.get_image() else { continue };
+        if stale.as_deref() == Some(&*img.bytes) {
+            continue;
+        }
+        let (w, h) = (img.width as u32, img.height as u32);
+        return Ok(RgbaImage::from_raw(w, h, img.bytes.into_owned()));
+    }
+    Ok(None)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 pub fn capture_region() -> Result<Option<RgbaImage>> {
     Err(anyhow::anyhow!(
         "region capture is not supported on this platform yet"

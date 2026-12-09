@@ -608,6 +608,16 @@ What works today:
   reopens via `session/load` (history replays). Verified end to end against
   the real adapter on Linux (read + shell tool turn; load replays and the
   model keeps context; resume does not replay).
+- **System tray:** Isengard registers a tray icon (`src/tray.rs`,
+  `app/tray.rs`) with **Take Screenshot** (Region, current delay, raises the
+  window once the shot is ready), **Show Isengard**, **Open Folder…**, **Check
+  for Updates…**, **Quit Isengard**; on Windows and Linux a left click shows the
+  window. macOS / Windows use `tray-icon`; Linux uses `ksni` (StatusNotifierItem),
+  so stock GNOME shows nothing without the AppIndicator extension (logged, no
+  error). The tray exists only while the app runs — closing the window quits.
+  Checked on Linux: the item registers on the D-Bus watcher with title and the
+  five menu labels; clicking entries and the macOS / Windows backends were not
+  run (Windows type-checked in a scratch crate only).
 - **Screenshot (macOS, Windows, Linux):** camera button on the left of the status bar
   → popover with **Region** (macOS only), **Display** and **Window** rows
   (left-aligned) plus a **Delay**
@@ -623,9 +633,11 @@ What works today:
   selection UI (`screencapture -i -s`, `shot::capture_region`): it dims the
   screen and captures only after you drag, so nothing is frozen and cropped;
   Esc cancels and opens nothing. With a delay, the countdown runs first and
-  the selection UI appears after it. **macOS only** — on Windows the row is
-  hidden (`ms-screenclip:` would work but needs a Windows machine to build and
-  test); the selection UI itself has not been run by hand. **Linux** shows only
+  the selection UI appears after it. On **Windows** the row launches Snipping Tool
+  (`ms-screenclip:`), which returns the shot only on the clipboard, so
+  `capture_region` waits up to 60 s for a *new* clipboard image (`arboard`) and
+  treats none as cancelled — written and type-checked for Windows only, never
+  run on one; the macOS selection UI has not been run by hand either. **Linux** shows only
   **Region → Choose with the system dialog**: it calls the xdg-desktop-portal
   Screenshot API (`ashpd`, interactive) so the desktop's own screen / window /
   region picker appears; Display and Window lists are hidden (Wayland can't

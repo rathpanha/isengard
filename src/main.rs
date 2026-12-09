@@ -28,6 +28,7 @@ mod shell_env;
 #[allow(dead_code, clippy::type_complexity, clippy::manual_range_contains)]
 mod terminal;
 mod theme;
+mod tray;
 mod ui;
 mod update;
 mod watch;
