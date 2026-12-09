@@ -196,7 +196,7 @@ impl IsengardApp {
                     .small()
                     .icon(LucideIcon::Cpu)
                     .label(label)
-                    .tooltip("RAM and CPU used by Isengard and what it runs"),
+                    .tooltip("RAM and CPU (share of all cores) used by Isengard and what it runs"),
             )
             .content(move |_state: &mut PopoverState, _, cx| {
                 let muted = cx.theme().muted_foreground;
