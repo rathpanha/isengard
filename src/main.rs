@@ -272,31 +272,16 @@ fn start_tray(app_menu_bar: Entity<gpui_kit::component::menu::AppMenuBar>, cx: &
         cx.update(|cx| cx.set_quit_mode(QuitMode::Explicit));
         while let Ok(command) = commands.recv_async().await {
             cx.update(|cx| {
-                let open = cx
-                    .windows()
-                    .into_iter()
-                    .find_map(|w| w.downcast::<IsengardApp>());
-                let handle = match open {
-                    Some(handle) => handle,
-                    None if command == tray::Command::Quit => {
-                        cx.quit();
-                        return;
-                    }
-                    None => {
-                        open_main_window(AppConfig::load(), None, app_menu_bar.clone(), cx);
-                        let Some(handle) = cx
-                            .windows()
-                            .into_iter()
-                            .find_map(|w| w.downcast::<IsengardApp>())
-                        else {
-                            return;
-                        };
-                        handle
-                    }
-                };
-                _ = handle.update(cx, |app, window, cx| {
-                    app.run_tray_command(command, window, cx)
-                });
+                if app::run_tray_command_on_active(command, cx) {
+                    return;
+                }
+                // No window left: Quit just exits, anything else opens one first.
+                if command == tray::Command::Quit {
+                    cx.quit();
+                    return;
+                }
+                open_main_window(AppConfig::load(), None, app_menu_bar.clone(), cx);
+                app::run_tray_command_on_active(command, cx);
             });
         }
     })

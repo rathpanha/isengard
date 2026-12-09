@@ -145,6 +145,7 @@ pub use actions::{
     SaveWorkspaceAs, ShowFileTree, ShowGit, ShowQuickFixes, TerminalTabsChanged, ToggleAgentPanel,
     TogglePreview, ToggleSidebar, ToggleTerminal,
 };
+pub use tray::run_tray_command_on_active;
 
 #[derive(Clone, Copy)]
 pub(super) struct WindowGeometrySnapshot {
@@ -319,6 +320,10 @@ pub struct IsengardApp {
     pending_commit_suggest: Option<(PathBuf, Vec<String>, crate::acp::BuiltinAgent)>,
     /// Set once the user chose to quit despite unsaved changes.
     allow_quit: bool,
+    /// The window's close button started this quit: `quit` then closes only
+    /// this window (the process, and its tray, live on). Set by `confirm_close`.
+    close_only: bool,
+    window_handle: AnyWindowHandle,
     /// An update check or download is running (one at a time).
     update_busy: bool,
     /// After the next real quit, start this (freshly updated) binary.
@@ -487,7 +492,12 @@ impl IsengardApp {
                 this.relaunch_exe = None;
                 this.persist_window_geometry(window);
                 this.persist_session(cx);
-                this.confirm_quit(window, cx)
+                let close = this.confirm_quit(window, cx);
+                if close {
+                    // The window goes away but the process may stay (tray).
+                    this.terminal.update(cx, |term, _| term.terminate_all());
+                }
+                close
             })
             .unwrap_or(true)
         });
@@ -581,6 +591,8 @@ impl IsengardApp {
             agent_width: DEFAULT_AGENT_WIDTH,
             pending_commit_suggest: None,
             allow_quit: false,
+            close_only: false,
+            window_handle: window.window_handle(),
             update_busy: false,
             relaunch_exe: None,
             restoring_session: false,

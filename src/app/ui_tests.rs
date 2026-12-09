@@ -7121,3 +7121,30 @@ fn new_java_project_dialog_opens_toggles_tool_and_refuses_an_empty_name(cx: &mut
     h.click("new-java-cancel", cx);
     assert!(!h.has("new-java-create", cx), "Cancel closes the dialog");
 }
+
+#[gpui_kit::test]
+fn closing_the_window_removes_it_without_quitting_the_app(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    assert_eq!(cx.update(|cx| cx.windows().len()), 1);
+    // What the title-bar close button does.
+    h.with_app(cx, |app, window, cx| {
+        if app.confirm_close(window, cx) {
+            app.quit(cx);
+        }
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| cx.windows().len()), 0, "window is gone");
+}
+
+#[gpui_kit::test]
+fn quit_from_the_menu_still_quits_after_a_cancelled_close(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    h.with_app(cx, |app, window, cx| {
+        // A close whose dialog was cancelled leaves the flag set...
+        assert!(app.confirm_close(window, cx));
+        assert!(app.close_only);
+        // ...and the next plain quit request clears it.
+        assert!(app.confirm_quit(window, cx));
+        assert!(!app.close_only);
+    });
+}

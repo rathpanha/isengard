@@ -3,6 +3,24 @@
 use super::*;
 use crate::tray::Command;
 
+/// Runs a tray pick on the newest open Isengard window. `false` when there is
+/// none (every window was closed), so the caller can open one first.
+pub fn run_tray_command_on_active(command: Command, cx: &mut App) -> bool {
+    let Some(entity) = cx
+        .try_global::<super::actions::ActiveIsengard>()
+        .and_then(|g| g.0.upgrade())
+    else {
+        return false;
+    };
+    // Windows hold a `Root`, not the app itself, so go by the app's own handle.
+    let handle = entity.read(cx).window_handle;
+    handle
+        .update(cx, |_, window, cx| {
+            entity.update(cx, |app, cx| app.run_tray_command(command, window, cx))
+        })
+        .is_ok()
+}
+
 impl IsengardApp {
     /// One tray menu pick (the tray itself lives in `main.rs`).
     pub(crate) fn run_tray_command(
@@ -24,7 +42,10 @@ impl IsengardApp {
                 window.activate_window();
                 window.dispatch_action(Box::new(CheckForUpdates), cx);
             }
-            Command::Quit => self.quit(cx),
+            Command::Quit => {
+                self.close_only = false;
+                self.quit(cx)
+            }
         }
     }
 }

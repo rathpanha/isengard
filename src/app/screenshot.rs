@@ -211,6 +211,7 @@ impl IsengardApp {
     }
 
     fn start_screenshot(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
+        log::info!("screenshot: start ({})", target_name(target));
         let delay = self.screenshot.delay;
         self.screenshot.open = false;
         self.screenshot.task = Some(cx.spawn_in(window, async move |this, cx| {
@@ -242,6 +243,13 @@ impl IsengardApp {
                     }
                 })
                 .await;
+            match &captured {
+                Ok(Some(img)) => {
+                    log::info!("screenshot: captured {}x{}", img.width(), img.height())
+                }
+                Ok(None) => log::info!("screenshot: cancelled"),
+                Err(err) => log::warn!("screenshot: failed: {err:#}"),
+            }
             this.update_in(cx, |this, window, cx| match captured {
                 Ok(Some(img)) => {
                     // Started from the tray, the window may be behind others.
@@ -636,5 +644,13 @@ impl Render for ShotEditor {
                     )
                     .child(overlay),
             )
+    }
+}
+
+fn target_name(target: Target) -> &'static str {
+    match target {
+        Target::Display(_) => "display",
+        Target::Window(_) => "window",
+        Target::Region => "region",
     }
 }

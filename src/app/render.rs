@@ -76,7 +76,7 @@ impl IsengardApp {
             // Linux CSD close calls `remove_window()` unless we handle it here
             // (`on_window_should_close` is not invoked for that button).
             .on_close_window(cx.listener(|this, _, window, cx| {
-                if this.confirm_quit(window, cx) {
+                if this.confirm_close(window, cx) {
                     this.quit(cx);
                 }
             }))

@@ -826,7 +826,18 @@ impl IsengardApp {
             cx,
         );
     }
+    /// Window close button: like [`Self::confirm_quit`], but the quit that
+    /// follows (here or after a dialog) only closes this window.
+    pub(super) fn confirm_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.relaunch_exe = None;
+        self.persist_window_geometry(window);
+        let ok = self.confirm_quit(window, cx);
+        self.close_only = true;
+        ok
+    }
+
     pub(super) fn confirm_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.close_only = false;
         if self.allow_quit {
             self.persist_session(cx);
             return true;
@@ -923,6 +934,15 @@ impl IsengardApp {
         // Don't leave servers (and their ports) behind after the window closes.
         self.terminal.update(cx, |term, _| term.terminate_all());
         self.allow_quit = true;
+        if std::mem::take(&mut self.close_only) {
+            // Only this window: with a tray the process stays, without one
+            // GPUI quits when the last window is gone.
+            let handle = self.window_handle;
+            cx.defer(move |cx| {
+                _ = handle.update(cx, |_, window, _| window.remove_window());
+            });
+            return;
+        }
         if let Some(exe) = self.relaunch_exe.take() {
             self.relaunch(&exe);
         }
