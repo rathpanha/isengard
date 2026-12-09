@@ -27,6 +27,8 @@ Ships for **Linux** (`.deb`, `.rpm`, and a binary tarball), **macOS** (universal
   Maven and Gradle tasks, and a Services menu that starts, stops and restarts
   your `main` classes with their own environment variables (secrets masked).
   Quick fixes on `Alt+Enter`, per-type file icons, and Windows-aware Stop.
+  **New Java Project…** on the welcome page starts a Maven or Gradle project
+  (name, group, folder) and opens it.
 - **The rest of the daily loop** — multi-tab terminal (tabs in a resizable
   vertical list, with a choice of shell such as Git Bash or PowerShell),
   project search, and Source Control with stacked multi-root repos, all in
@@ -38,7 +40,9 @@ Ships for **Linux** (`.deb`, `.rpm`, and a binary tarball), **macOS** (universal
   the status bar (Linux uses your desktop's own dialog), mark it up with pen
   and crop, and it is already on the clipboard. The tray icon takes a region
   shot, raises the window or opens a folder without switching to Isengard first
-  (stock GNOME needs the AppIndicator extension to show tray icons).
+  (stock GNOME needs the AppIndicator extension to show tray icons). The tray
+  keeps running after you close the last window, with one icon shared by all
+  open windows.
 - **Several windows, one config** — one window per folder (opening it again
   raises the existing one), and `config.json` saves merge instead of
   overwriting, so chats, tabs, and unsaved text survive many windows.

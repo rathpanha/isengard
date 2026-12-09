@@ -3,6 +3,7 @@
 Newest first. Append **one** bullet per change here only — never duplicate in
 status, architecture, or design. See [README.md](README.md).
 
+- **2026-12-09** — Release prep v0.3.19: New Java Project…, terminal scrollbar, tray that outlives the last window; README bullets (Java, tray) updated; notes `docs/releases/v0.3.19.md`.
 - **2026-12-09** — Fix: New Java Project… did nothing when clicked. The action had only the global handler, which cannot open a window while the click is being dispatched; it now also has the root listener in `render.rs` like the other New / Open actions. The test now clicks the welcome button (it failed before the fix).
 - **2026-12-09** — New Java Project…: welcome-page link / `NewJavaProject` action opens a dialog (Maven or Gradle, name, group, location) that writes a minimal buildable project (`java_project::create_project`, `app/java_project.rs`) and opens it. Verified: unit tests, headless dialog test `new_java_project_dialog_opens_toggles_tool_and_refuses_an_empty_name`, the generated Maven project built (`mvn package`) and ran on JDK 21, jdtls imported it (`ProjectStatus: OK`). **Gradle output not built** (no Gradle installed; download was refused) and the real window / Create click was not driven (no input driver on Wayland).
 - **2026-12-09** — One tray icon across instances: `tray::claim` file lock; other instances retry every 5 s and take over when the owner quits. `cargo check` clean; two-instance run not completed.
