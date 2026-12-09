@@ -165,6 +165,44 @@ mod backend {
 
 pub use backend::{capture_display, capture_window, list_displays, list_windows, supported};
 
+/// Rectangle selection is the OS's own UI (macOS only for now).
+// ponytail: Windows could use `ms-screenclip:` (result lands on the clipboard,
+// no file) — needs a Windows machine to build and test.
+pub const fn region_supported() -> bool {
+    cfg!(target_os = "macos")
+}
+
+/// Native region capture: macOS `screencapture -i -s` draws its own dimmed
+/// crosshair and captures only after the drag ends — no frozen shot to crop.
+/// Blocks until the user finishes; `None` = cancelled (Esc leaves no file).
+#[cfg(target_os = "macos")]
+pub fn capture_region() -> Result<Option<RgbaImage>> {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let path = std::env::temp_dir().join(format!(
+        "isengard-region-{}-{nanos}.png",
+        std::process::id()
+    ));
+    std::process::Command::new("/usr/sbin/screencapture")
+        .args(["-i", "-s", "-x"])
+        .arg(&path)
+        .status()?;
+    if !path.exists() {
+        return Ok(None);
+    }
+    let img = image::open(&path);
+    _ = std::fs::remove_file(&path);
+    Ok(Some(img?.to_rgba8()))
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn capture_region() -> Result<Option<RgbaImage>> {
+    Err(anyhow::anyhow!(
+        "region capture is not supported on this platform yet"
+    ))
+}
+
 /// Stamps every stroke onto `img` (filled discs along each segment).
 pub fn flatten(img: &mut RgbaImage, strokes: &[Stroke]) {
     for s in strokes {

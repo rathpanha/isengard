@@ -609,7 +609,8 @@ What works today:
   the real adapter on Linux (read + shell tool turn; load replays and the
   model keeps context; resume does not replay).
 - **Screenshot (macOS, Windows):** camera button on the left of the status bar
-  → popover with **Display** and **Window** rows (left-aligned) plus a **Delay**
+  → popover with **Region** (macOS only), **Display** and **Window** rows
+  (left-aligned) plus a **Delay**
   (None / 3s / 5s / 10s, kept in memory only). During a delay the button shows
   the seconds left; clicking it cancels. After the capture a **Screenshot**
   dialog opens with **Pen** (fixed red, drag to draw), **Undo** (last stroke),
@@ -618,8 +619,13 @@ What works today:
   finished, Undo, Apply crop); the PNG encode runs off the UI thread and a
   newer edit supersedes an older one still encoding. The footer **Copy** button
   (next to Close) is a manual copy that also applies a pending crop selection,
-  then closes the dialog. There is no separate "draw a region" mode:
-  capture a display, then Crop. Menu rows are `java_menu::menu_row` (Kit's label `Button` centres its text).
+  then closes the dialog. **Region → Draw a rectangle** is the OS's own
+  selection UI (`screencapture -i -s`, `shot::capture_region`): it dims the
+  screen and captures only after you drag, so nothing is frozen and cropped;
+  Esc cancels and opens nothing. With a delay, the countdown runs first and
+  the selection UI appears after it. **macOS only** — on Windows the row is
+  hidden (`ms-screenclip:` would work but needs a Windows machine to build and
+  test); the selection UI itself has not been run by hand. Menu rows are `java_menu::menu_row` (Kit's label `Button` centres its text).
 On macOS Window rows only list apps with a Dock icon (the Dock, Notification
 Center, Control Center etc. are background apps and are left out) and skip
 minimized, tiny and untitled

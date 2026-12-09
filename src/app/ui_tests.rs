@@ -7067,6 +7067,11 @@ fn screenshot_menu_sets_delay_and_editor_copies_an_image(cx: &mut TestAppContext
     if crate::screenshot::supported() {
         h.click("status-screenshot", cx);
         h.click("shot-delay-3", cx);
+        assert_eq!(
+            h.has("shot-region", cx),
+            crate::screenshot::region_supported(),
+            "Region row only where the OS provides the selection UI"
+        );
         assert_eq!(h.with_app(cx, |app, _, _| app.screenshot.delay), 3);
     }
 

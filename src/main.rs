@@ -107,6 +107,7 @@ gpui_kit::assets::icon_assets!(
         // Screenshot tool (status-bar camera, popover rows, editor toolbar).
         Camera,
         X,         // Cancel the countdown
+        Scan,      // Region row
         Monitor,   // Display rows
         AppWindow, // Window rows
         Pen,       // Editor: pen tool
@@ -248,6 +249,7 @@ mod asset_tests {
             "sparkles",
             "camera",
             "x",
+            "scan",
             "monitor",
             "app-window",
             "pen",

@@ -22,6 +22,8 @@ const PEN_RGBA: [u8; 4] = [0xE5, 0x39, 0x35, 0xFF];
 enum Target {
     Display(u32),
     Window(u32),
+    /// Rectangle drawn in the OS's own selection UI.
+    Region,
 }
 
 /// Menu + capture state on `IsengardApp`.
@@ -105,10 +107,19 @@ impl IsengardApp {
                             _ = app
                                 .update(cx, |this, cx| this.start_screenshot(target, window, cx));
                         })
+                        .test_support()
                 };
                 v_flex()
                     .w(px(300.))
                     .gap_1()
+                    .when(shot::region_supported(), |col| {
+                        col.child(heading("Region")).child(row(
+                            "shot-region".into(),
+                            LucideIcon::Scan,
+                            "Draw a rectangle".into(),
+                            Target::Region,
+                        ))
+                    })
                     .child(heading("Display"))
                     .children(displays.iter().map(|d| {
                         row(
@@ -210,13 +221,16 @@ impl IsengardApp {
             let captured = cx
                 .background_spawn(async move {
                     match target {
-                        Target::Display(id) => shot::capture_display(id),
-                        Target::Window(id) => shot::capture_window(id),
+                        Target::Display(id) => shot::capture_display(id).map(Some),
+                        Target::Window(id) => shot::capture_window(id).map(Some),
+                        // Blocks while the OS selection UI is up; `None` = Esc.
+                        Target::Region => shot::capture_region(),
                     }
                 })
                 .await;
             this.update_in(cx, |this, window, cx| match captured {
-                Ok(img) => this.open_screenshot_editor(img, window, cx),
+                Ok(Some(img)) => this.open_screenshot_editor(img, window, cx),
+                Ok(None) => {}
                 Err(err) => notify_error(format!("Screenshot failed: {err:#}"), window, cx),
             })
             .ok();
