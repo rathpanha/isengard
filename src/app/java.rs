@@ -22,7 +22,7 @@ struct Restart {
 }
 
 impl IsengardApp {
-    fn ensure_jdks(&mut self) {
+    pub(super) fn ensure_jdks(&mut self) {
         // Tests must not depend on the machine's JDKs.
         if self.jdks_scanned || cfg!(test) {
             return;

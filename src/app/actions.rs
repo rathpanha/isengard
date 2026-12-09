@@ -6,6 +6,8 @@ actions!(
     [
         NewFile,
         NewWorkspace,
+        /// Dialog that creates a Maven or Gradle project and opens it.
+        NewJavaProject,
         OpenFolder,
         OpenFile,
         OpenWorkspace,
@@ -182,6 +184,11 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &NewWorkspace, cx| {
         with_active_app(cx, |app, window, cx| {
             app.on_new_workspace(&NewWorkspace, window, cx);
+        });
+    });
+    cx.on_action(|_: &NewJavaProject, cx| {
+        with_active_app(cx, |app, window, cx| {
+            app.on_new_java_project(&NewJavaProject, window, cx);
         });
     });
     cx.on_action(|_: &OpenFolder, cx| {

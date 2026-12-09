@@ -58,9 +58,15 @@ What works today:
   imports added for old-package siblings the moved file used; a toast says how
   many files changed). It is not semantic: wildcard imports, same-name types in
   other packages and string / reflection uses are not handled — use the language
-  server's rename for in-editor symbol renames. Not done: Spring Boot Gradle
+  server's rename for in-editor symbol renames. **New Java Project…** (welcome
+  page, `NewJavaProject` action): dialog with Maven / Gradle toggle, Name, Group
+  (default `com.example`) and Location (default home, Browse…); writes `pom.xml`
+  or `settings.gradle` + `build.gradle` (Groovy, `application` plugin), JUnit 5,
+  `.gitignore` and a `Main` class directly (no `mvn` / `gradle` run, no Gradle
+  wrapper), compiling for the detected JDK's major (21 if none), then opens the
+  folder (`java_project::create_project`). Not done: Spring Boot Gradle
   module, module-info.java, marking arbitrary folders as source roots, Kotlin
-  templates.
+  templates, Spring / Kotlin starters for new projects.
   Context menu: files Cut / Copy / Paste / Reveal in File Manager (Finder / File Explorer) / Rename /
   Delete; folders New File / New Folder / Cut / Copy / Paste / Reveal / Rename / Delete (multi-root roots also Remove Folder from Workspace; roots can't be cut).
   **Multi-select:** Ctrl/Cmd+click toggles rows (the previously selected row

@@ -305,7 +305,7 @@ src/
 │   ├── watch.rs         watcher pump: reload clean tabs, refresh tree + Git
 │   ├── terminal.rs      bottom PTY panel show/create/cwd
 │   ├── java.rs          JDK picker, Run tasks / services / run configs, start·stop·restart
-│   ├── java_project.rs  tree New ▸ Java type / package / module, copy names, move refactor
+│   ├── java_project.rs  tree New ▸ Java type / package / module, New Java Project dialog, copy names, move refactor
 │   ├── java_menu.rs     Maven / Gradle / Services status-bar popovers (accordion rows)
 │   ├── env_editor.rs    `EnvEditor` table entity + effective env, global dialog, preview, missing-placeholder warning
 │   ├── terminal_cwd.rs  multi-root “Open Terminal in…” picker
@@ -355,7 +355,7 @@ src/
 │   ├── indent.rs        `detect_indent`: per-file tabs / 2 / 4 / 8 (footer, LSP format)
 │   ├── selection_matches.rs  soft-highlight other occurrences of the selection
 │   └── tabs.rs          TabList<T>: order/activate/reorder (unit-tested)
-├── java_project.rs      source roots / packages / module detection, new-type + module
+├── java_project.rs      source roots / packages / module detection, new-type + module + new-project
 │                        templates, text refactor after a move (pure, unit-tested)
 ├── env_vars.rs          EnvVar model, `.env` parse, validate, merge, placeholder scan (pure)
 ├── java_tasks.rs        Maven/Gradle detection, task list, terminal command line

@@ -650,6 +650,88 @@ pub fn add_existing_module(dir: &Path) -> Result<PathBuf, String> {
     Ok(parent)
 }
 
+// ---------------------------------------------------------- new project ---
+
+/// Creates a minimal Maven or Gradle (Groovy DSL) project `name` under
+/// `location`, with a `Main` class in `<group>.<name>`. Nothing is run: the
+/// files are written directly, so no `mvn` / `gradle` or network is needed.
+/// `release` is the Java version to compile for. Returns the project folder.
+pub fn create_project(
+    location: &Path,
+    name: &str,
+    group: &str,
+    tool: ModuleTool,
+    release: u32,
+) -> Result<PathBuf, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Name is required.".into());
+    }
+    if name.starts_with('.') || name.contains(['/', '\\', ' ', '\0', '<', '>', '&', '\'', '"']) {
+        return Err("A project name cannot contain spaces or special characters.".into());
+    }
+    let group = group.trim();
+    parse_package(group).map_err(|e| format!("Group: {e}"))?;
+    if !location.is_dir() {
+        return Err("The location folder does not exist.".into());
+    }
+    let dir = location.join(name);
+    if dir.exists() && std::fs::read_dir(&dir).is_ok_and(|mut d| d.next().is_some()) {
+        return Err(format!("\"{name}\" already exists and is not empty."));
+    }
+    let package = format!("{group}.{}", package_segment(name));
+    let main_dir = dir.join("src/main/java").join(package.replace('.', "/"));
+    let write = |path: PathBuf, text: String| {
+        std::fs::write(&path, text).map_err(|e| {
+            format!(
+                "Could not write {}: {e}",
+                path.file_name().map_or_else(
+                    || path.display().to_string(),
+                    |n| n.to_string_lossy().into_owned(),
+                )
+            )
+        })
+    };
+    for sub in [
+        main_dir.clone(),
+        dir.join("src/main/resources"),
+        dir.join("src/test/java").join(package.replace('.', "/")),
+    ] {
+        std::fs::create_dir_all(&sub).map_err(|e| format!("Could not create folders: {e}"))?;
+    }
+    write(
+        main_dir.join("Main.java"),
+        format!(
+            "package {package};\n\npublic class Main {{\n\n    public static void main(String[] args) {{\n        System.out.println(\"Hello, world!\");\n    }}\n}}\n"
+        ),
+    )?;
+    match tool {
+        ModuleTool::Maven => {
+            write(
+                dir.join("pom.xml"),
+                format!(
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<project xmlns=\"http://maven.apache.org/POM/4.0.0\"\n         xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"\n         xsi:schemaLocation=\"http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd\">\n    <modelVersion>4.0.0</modelVersion>\n\n    <groupId>{group}</groupId>\n    <artifactId>{name}</artifactId>\n    <version>0.1.0-SNAPSHOT</version>\n\n    <properties>\n        <maven.compiler.release>{release}</maven.compiler.release>\n        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>\n    </properties>\n\n    <dependencies>\n        <dependency>\n            <groupId>org.junit.jupiter</groupId>\n            <artifactId>junit-jupiter</artifactId>\n            <version>5.11.4</version>\n            <scope>test</scope>\n        </dependency>\n    </dependencies>\n\n    <build>\n        <plugins>\n            <plugin>\n                <groupId>org.apache.maven.plugins</groupId>\n                <artifactId>maven-surefire-plugin</artifactId>\n                <version>3.5.2</version>\n            </plugin>\n        </plugins>\n    </build>\n</project>\n"
+                ),
+            )?;
+            write(dir.join(".gitignore"), "target/\n".into())?;
+        }
+        ModuleTool::Gradle => {
+            write(
+                dir.join("settings.gradle"),
+                format!("rootProject.name = '{name}'\n"),
+            )?;
+            write(
+                dir.join("build.gradle"),
+                format!(
+                    "plugins {{\n    id 'java'\n    id 'application'\n}}\n\ngroup = '{group}'\nversion = '0.1.0-SNAPSHOT'\n\nrepositories {{\n    mavenCentral()\n}}\n\ndependencies {{\n    testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'\n    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'\n}}\n\ntasks.withType(JavaCompile).configureEach {{\n    options.encoding = 'UTF-8'\n    options.release = {release}\n}}\n\napplication {{\n    mainClass = '{package}.Main'\n}}\n\ntest {{\n    useJUnitPlatform()\n}}\n"
+                ),
+            )?;
+            write(dir.join(".gitignore"), "build/\n.gradle/\n".into())?;
+        }
+    }
+    Ok(dir)
+}
+
 // ------------------------------------------------------------- refactor ---
 
 /// One `.java` file that moved: where it was and where it is now.
@@ -1139,6 +1221,44 @@ mod tests {
         assert!(dir.join("build.gradle").is_file());
         let settings = std::fs::read_to_string(tmp.path().join("settings.gradle")).unwrap();
         assert!(settings.contains("\ninclude 'core'\n"));
+    }
+
+    #[test]
+    fn new_projects_get_build_file_and_main_class() {
+        let tmp = tempfile::tempdir().unwrap();
+        let maven =
+            create_project(tmp.path(), "demo-app", "com.acme", ModuleTool::Maven, 21).unwrap();
+        let pom = std::fs::read_to_string(maven.join("pom.xml")).unwrap();
+        assert!(pom.contains("<artifactId>demo-app</artifactId>"));
+        assert!(pom.contains("<maven.compiler.release>21<"));
+        let main = maven.join("src/main/java/com/acme/demoapp/Main.java");
+        assert!(
+            std::fs::read_to_string(main)
+                .unwrap()
+                .contains("package com.acme.demoapp;")
+        );
+        assert!(maven.join("src/test/java/com/acme/demoapp").is_dir());
+        assert_eq!(module_tool(&maven), Some(ModuleTool::Maven));
+
+        let gradle = create_project(tmp.path(), "svc", "org.x", ModuleTool::Gradle, 17).unwrap();
+        let build = std::fs::read_to_string(gradle.join("build.gradle")).unwrap();
+        assert!(build.contains("mainClass = 'org.x.svc.Main'"));
+        assert!(build.contains("options.release = 17"));
+        assert!(gradle.join("src/main/java/org/x/svc/Main.java").is_file());
+        assert_eq!(module_tool(&gradle), Some(ModuleTool::Gradle));
+    }
+
+    #[test]
+    fn new_project_refuses_bad_input() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path();
+        assert!(create_project(p, "", "com.a", ModuleTool::Maven, 21).is_err());
+        assert!(create_project(p, "a b", "com.a", ModuleTool::Maven, 21).is_err());
+        assert!(create_project(p, "ok", "com..a", ModuleTool::Maven, 21).is_err());
+        assert!(create_project(p, "ok", "com.class", ModuleTool::Maven, 21).is_err());
+        assert!(create_project(&p.join("missing"), "ok", "com.a", ModuleTool::Maven, 21).is_err());
+        create_project(p, "ok", "com.a", ModuleTool::Maven, 21).unwrap();
+        assert!(create_project(p, "ok", "com.a", ModuleTool::Maven, 21).is_err());
     }
 
     #[test]

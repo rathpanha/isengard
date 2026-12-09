@@ -139,11 +139,11 @@ pub use actions::{
     About, AddFolderToWorkspace, AddSelectionToAgent, CheckForUpdates, ChooseTerminalShell,
     CloseAllTabs, CloseOtherTabs, CloseTab, CloseTabAt, CloseWorkspace, CopySelectedTreeItem,
     CutSelectedTreeItem, DecreaseFontSize, DeleteSelectedTreeItem, FindInFiles, FormatDocument,
-    IncreaseFontSize, NewAgentChat, NewFile, NewTerminal, NewWorkspace, NextTab, OpenFile,
-    OpenFolder, OpenWorkspace, PasteIntoTreeSelection, PrevTab, Quit, RenameSelectedTreeItem,
-    RenameSymbol, ResetFontSize, RunQuickFix, Save, SaveAll, SaveAs, SaveWorkspaceAs, ShowFileTree,
-    ShowGit, ShowQuickFixes, TerminalTabsChanged, ToggleAgentPanel, TogglePreview, ToggleSidebar,
-    ToggleTerminal,
+    IncreaseFontSize, NewAgentChat, NewFile, NewJavaProject, NewTerminal, NewWorkspace, NextTab,
+    OpenFile, OpenFolder, OpenWorkspace, PasteIntoTreeSelection, PrevTab, Quit,
+    RenameSelectedTreeItem, RenameSymbol, ResetFontSize, RunQuickFix, Save, SaveAll, SaveAs,
+    SaveWorkspaceAs, ShowFileTree, ShowGit, ShowQuickFixes, TerminalTabsChanged, ToggleAgentPanel,
+    TogglePreview, ToggleSidebar, ToggleTerminal,
 };
 
 #[derive(Clone, Copy)]
