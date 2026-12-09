@@ -107,6 +107,7 @@ gpui_kit::assets::icon_assets!(
         TriangleAlert, // Services menu: restart required
         Lightbulb,     // Editor: quick-fix bulb + code-action popup (quick fix)
         Code,          // Code-action popup: source actions
+        Smartphone,    // Browser toolbar: mobile view
     ]
 );
 
@@ -236,8 +237,8 @@ mod asset_tests {
     use gpui_kit::AssetSource as _;
 
     #[test]
-    fn code_action_popup_icons_are_embedded() {
-        for name in ["lightbulb", "wrench", "code", "sparkles"] {
+    fn icons_added_for_popups_and_the_browser_are_embedded() {
+        for name in ["lightbulb", "wrench", "code", "sparkles", "smartphone", "close"] {
             let path = format!("icons/{name}.svg");
             assert!(
                 AppAssets.load(&path).unwrap().is_some(),
