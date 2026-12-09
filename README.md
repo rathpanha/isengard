@@ -34,6 +34,11 @@ Ships for **Linux** (`.deb`, `.rpm`, and a binary tarball), **macOS** (universal
 - **See what it costs** — the footer shows the RAM and CPU (as a share of your
   whole machine) used by Isengard and everything it started; click for a breakdown per language server, service
   and terminal tab (a Next.js dev server, a Spring service, …).
+- **Screenshots and a tray icon** — capture a display, window or region from
+  the status bar (Linux uses your desktop's own dialog), mark it up with pen
+  and crop, and it is already on the clipboard. The tray icon takes a region
+  shot, raises the window or opens a folder without switching to Isengard first
+  (stock GNOME needs the AppIndicator extension to show tray icons).
 - **Several windows, one config** — one window per folder (opening it again
   raises the existing one), and `config.json` saves merge instead of
   overwriting, so chats, tabs, and unsaved text survive many windows.
