@@ -311,7 +311,7 @@ src/
 │   ├── terminal_cwd.rs  multi-root “Open Terminal in…” picker
 │   ├── chrome.rs        sidebar toggle, About, config, quit
 │   ├── update.rs        update / download / password-install / restart dialogs
-│   ├── tray.rs          tray `Command` → app behaviour
+│   ├── tray.rs          tray `Command` → window behaviour (tray itself is started in `main.rs`)
 │   ├── screenshot.rs    status-bar camera popover, delayed capture, editor dialog (`ShotEditor`: pen / crop / copy)
 │   ├── render.rs        title/sidebar/editor/status-bar paint + `Render`
 │   ├── welcome.rs       welcome screen (start actions + recent folders)

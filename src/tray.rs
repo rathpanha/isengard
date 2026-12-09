@@ -48,6 +48,22 @@ pub struct Tray {
     _inner: backend::Inner,
 }
 
+/// Claims the one tray icon shared by every running Isengard. The OS drops the
+/// lock when the process dies, so a crash never leaves it stuck. Keep the file
+/// alive for as long as the icon is shown.
+pub fn claim() -> Option<std::fs::File> {
+    let dir = dirs::data_dir()?.join("isengard");
+    std::fs::create_dir_all(&dir).ok()?;
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(dir.join("tray.lock"))
+        .ok()?;
+    file.try_lock().ok()?;
+    Some(file)
+}
+
 /// Shows the tray icon. `None` when the platform has no tray to show it in.
 pub fn start() -> Option<(Tray, flume::Receiver<Command>)> {
     let (tx, rx) = flume::unbounded();

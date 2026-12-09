@@ -3,6 +3,8 @@
 Newest first. Append **one** bullet per change here only — never duplicate in
 status, architecture, or design. See [README.md](README.md).
 
+- **2026-12-09** — One tray icon across instances: `tray::claim` file lock; other instances retry every 5 s and take over when the owner quits. `cargo check` clean; two-instance run not completed.
+- **2026-12-09** — Tray outlives the window: the tray is owned by `main.rs` (`start_tray`), quit mode switches to explicit when a tray exists, and a tray pick with no window opens a new one. `cargo check` clean; tray/headless behaviour not driven on screen (GNOME session, no click run).
 - **2026-12-09** — Terminal scrollbar: Kit `Scrollbar` over the right edge of each terminal tab, driven by the scrollback (`TermScroll` in `terminal/view.rs`); on by default, `config.json` `terminal_scrollbar: false` hides it. Unit-tested handle (thumb position, drag → `display_offset`); not driven on screen.
 - **2026-12-09** — Release prep v0.3.18: version bump, `docs/releases/v0.3.18.md`, README bullet for screenshots and the tray, `status.md` release line; carries the screenshot tool, Linux portal screenshot and system tray.
 - **2026-12-09** — System tray: Take Screenshot (Region on every OS), Show, Open Folder…, Check for Updates…, Quit. New `src/tray.rs` (`tray-icon` on macOS / Windows, `ksni` on Linux) and `src/app/tray.rs`; a tray screenshot raises the window when the capture is ready. Windows Region = Snipping Tool (`ms-screenclip:`) + clipboard poll via `arboard`. Verified on Linux: tray item and menu labels read back over D-Bus, `cargo test` for `tray` / `screenshot`; Windows only type-checked in a scratch crate (`windres` missing for the full app), macOS not built, no menu click run.

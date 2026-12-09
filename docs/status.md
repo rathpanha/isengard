@@ -616,7 +616,7 @@ What works today:
   for Updates…**, **Quit Isengard**; on Windows and Linux a left click shows the
   window. macOS / Windows use `tray-icon`; Linux uses `ksni` (StatusNotifierItem),
   so stock GNOME shows nothing without the AppIndicator extension (logged, no
-  error). The tray exists only while the app runs — closing the window quits.
+  error). The tray belongs to the process (`start_tray` in `main.rs`): closing the last window keeps Isengard running in the tray (when a tray exists; otherwise it quits); a tray pick with no window opens a fresh one, and **Quit** exits. Only one running Isengard shows the icon (`tray::claim`, a file lock in the data dir); the others retry every 5 s and take it over when the owner quits.
   Checked on Linux: the item registers on the D-Bus watcher with title and the
   five menu labels; clicking entries and the macOS / Windows backends were not
   run (Windows type-checked in a scratch crate only).

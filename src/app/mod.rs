@@ -341,8 +341,6 @@ pub struct IsengardApp {
     fs_watch_gen: u64,
     /// Lets a second launch of an already-open folder raise this window.
     instance: Option<crate::instance::Registration>,
-    /// System tray icon; dropping it removes the icon.
-    tray: Option<crate::tray::Tray>,
     /// Open dirty files whose disk text diverged (warned once each).
     disk_conflicts: std::collections::HashSet<PathBuf>,
     _subscriptions: Vec<Subscription>,
@@ -594,7 +592,6 @@ impl IsengardApp {
             fs_watch: None,
             fs_watch_gen: 0,
             instance: None,
-            tray: None,
             disk_conflicts: std::collections::HashSet::new(),
             _subscriptions: vec![
                 tree_subscription,
@@ -617,7 +614,6 @@ impl IsengardApp {
             }));
         app.start_lsp_event_pump(cx);
         app.start_instance_listener(window, cx);
-        app.start_tray(window, cx);
         // Tests feed samples by hand; a real sampler would race the harness.
         #[cfg(not(test))]
         app.start_usage_sampler(cx);

@@ -36,6 +36,7 @@ mod workspace;
 
 use std::borrow::Cow;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use gpui_kit::component::TitleBar;
 use gpui_kit::*;
@@ -203,37 +204,103 @@ fn main() {
             app::init(cx);
             let app_menu_bar = menus::init(cx);
 
-            let (w, h) = config.window_size();
-            let window_size = size(px(w), px(h));
-            let restore_bounds = match (config.window_x, config.window_y) {
-                (Some(x), Some(y)) => Bounds {
-                    origin: point(px(x), px(y)),
-                    size: window_size,
-                },
-                _ => Bounds::centered(None, window_size, cx),
-            };
-            let window_bounds = if config.window_maximized {
-                WindowBounds::Maximized(restore_bounds)
-            } else {
-                WindowBounds::Windowed(restore_bounds)
-            };
-            let options = WindowOptions {
-                window_bounds: Some(window_bounds),
-                window_min_size: Some(size(px(MIN_WINDOW_WIDTH), px(MIN_WINDOW_HEIGHT))),
-                // app_id: Wayland `.desktop` match. icon: X11 `_NET_WM_ICON`
-                // (ignored elsewhere; Windows uses .exe embed, macOS Dock API).
-                app_id: Some(branding::APP_ID.into()),
-                icon: branding::window_icon(),
-                ..TitleBar::window_options()
-            };
-            gpui_kit::open_window(options, cx, |window, cx| {
-                window.set_window_title("Isengard");
-                cx.new(|cx| IsengardApp::new(config, initial_path, app_menu_bar, window, cx))
-            })
-            .expect("failed to open window");
-            log::info!("window opened");
+            open_main_window(config, initial_path, app_menu_bar.clone(), cx);
+            start_tray(app_menu_bar, cx);
             cx.activate(true);
         });
+}
+
+/// Opens an editor window sized / placed from the saved config.
+fn open_main_window(
+    config: AppConfig,
+    initial_path: Option<PathBuf>,
+    app_menu_bar: Entity<gpui_kit::component::menu::AppMenuBar>,
+    cx: &mut App,
+) {
+    let (w, h) = config.window_size();
+    let window_size = size(px(w), px(h));
+    let restore_bounds = match (config.window_x, config.window_y) {
+        (Some(x), Some(y)) => Bounds {
+            origin: point(px(x), px(y)),
+            size: window_size,
+        },
+        _ => Bounds::centered(None, window_size, cx),
+    };
+    let window_bounds = if config.window_maximized {
+        WindowBounds::Maximized(restore_bounds)
+    } else {
+        WindowBounds::Windowed(restore_bounds)
+    };
+    let options = WindowOptions {
+        window_bounds: Some(window_bounds),
+        window_min_size: Some(size(px(MIN_WINDOW_WIDTH), px(MIN_WINDOW_HEIGHT))),
+        // app_id: Wayland `.desktop` match. icon: X11 `_NET_WM_ICON`
+        // (ignored elsewhere; Windows uses .exe embed, macOS Dock API).
+        app_id: Some(branding::APP_ID.into()),
+        icon: branding::window_icon(),
+        ..TitleBar::window_options()
+    };
+    gpui_kit::open_window(options, cx, |window, cx| {
+        window.set_window_title("Isengard");
+        cx.new(|cx| IsengardApp::new(config, initial_path, app_menu_bar, window, cx))
+    })
+    .expect("failed to open window");
+    log::info!("window opened");
+}
+
+/// Shows the tray icon and acts on its menu. The tray belongs to the process,
+/// not a window: closing the last window leaves it running so the tray tools
+/// (screenshot) stay available; a pick with no window opens a fresh one, and
+/// Quit exits. Without a tray the app quits with its last window.
+///
+/// Only one running Isengard shows the icon (`tray::claim`); the others keep
+/// checking, so when the owner quits another one takes the icon over.
+fn start_tray(app_menu_bar: Entity<gpui_kit::component::menu::AppMenuBar>, cx: &mut App) {
+    if cfg!(test) {
+        return;
+    }
+    cx.spawn(async move |cx| {
+        let (_lock, _tray, commands) = loop {
+            if let Some(lock) = tray::claim() {
+                match tray::start() {
+                    Some((tray, commands)) => break (lock, tray, commands),
+                    None => return, // no tray on this desktop; don't retry
+                }
+            }
+            cx.background_executor().timer(Duration::from_secs(5)).await;
+        };
+        cx.update(|cx| cx.set_quit_mode(QuitMode::Explicit));
+        while let Ok(command) = commands.recv_async().await {
+            cx.update(|cx| {
+                let open = cx
+                    .windows()
+                    .into_iter()
+                    .find_map(|w| w.downcast::<IsengardApp>());
+                let handle = match open {
+                    Some(handle) => handle,
+                    None if command == tray::Command::Quit => {
+                        cx.quit();
+                        return;
+                    }
+                    None => {
+                        open_main_window(AppConfig::load(), None, app_menu_bar.clone(), cx);
+                        let Some(handle) = cx
+                            .windows()
+                            .into_iter()
+                            .find_map(|w| w.downcast::<IsengardApp>())
+                        else {
+                            return;
+                        };
+                        handle
+                    }
+                };
+                _ = handle.update(cx, |app, window, cx| {
+                    app.run_tray_command(command, window, cx)
+                });
+            });
+        }
+    })
+    .detach();
 }
 
 #[cfg(test)]

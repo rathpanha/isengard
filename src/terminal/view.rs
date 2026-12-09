@@ -151,10 +151,7 @@ impl ScrollbarHandle for TermScroll {
         };
         Bounds::new(
             l.origin,
-            size(
-                l.cell_width * l.cols as f32,
-                l.cell_height * l.rows as f32,
-            ),
+            size(l.cell_width * l.cols as f32, l.cell_height * l.rows as f32),
         )
     }
 
@@ -168,7 +165,9 @@ impl ScrollbarHandle for TermScroll {
     fn set_offset(&self, offset: Point<Pixels>) {
         let mut term = self.term.lock();
         let history = term.grid().history_size();
-        let above = ((-f32::from(offset.y)) / self.cell_height()).round().max(0.0) as usize;
+        let above = ((-f32::from(offset.y)) / self.cell_height())
+            .round()
+            .max(0.0) as usize;
         let target = history.saturating_sub(above.min(history));
         let current = term.grid().display_offset();
         term.scroll_display(Scroll::Delta(target as i32 - current as i32));
@@ -1538,9 +1537,11 @@ impl Render for TerminalView {
                     .right_0()
                     .bottom_0()
                     .w(px(16.))
-                    .child(Scrollbar::vertical(&handle)
+                    .child(
+                        Scrollbar::vertical(&handle)
                             .viewport_from_layout()
-                            .id("terminal-scrollbar"))
+                            .id("terminal-scrollbar"),
+                    )
             }))
     }
 }
@@ -1579,9 +1580,9 @@ async fn next_bytes(
 #[cfg(test)]
 mod scrollbar_tests {
     use super::{TermHitLayout, TermScroll};
-    use alacritty_terminal::grid::Dimensions as _;
     use crate::terminal::event::GpuiEventProxy;
     use crate::terminal::state::TerminalState;
+    use alacritty_terminal::grid::Dimensions as _;
     use gpui_kit::component::scroll::ScrollbarHandle as _;
     use gpui_kit::{point, px};
     use parking_lot::Mutex;
@@ -1615,7 +1616,10 @@ mod scrollbar_tests {
         assert!(history > 50, "history {history}");
         // Live bottom: offset = whole history scrolled past.
         assert_eq!(f32::from(h.offset().y), -(history as f32) * 10.0);
-        assert_eq!(f32::from(h.content_size().height), (history as f32 + 10.0) * 10.0);
+        assert_eq!(
+            f32::from(h.content_size().height),
+            (history as f32 + 10.0) * 10.0
+        );
 
         // Drag the thumb to the very top.
         h.set_offset(point(px(0.), px(0.)));
