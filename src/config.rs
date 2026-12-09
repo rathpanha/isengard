@@ -582,6 +582,9 @@ pub struct AppConfig {
     /// system default (`$SHELL`; `ComSpec` on Windows). Services ignore it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal_shell: Option<String>,
+    /// Draw a scrollbar in terminal tabs (applies to tabs opened afterwards).
+    #[serde(default = "default_true")]
+    pub terminal_scrollbar: bool,
     /// Agent panel launch command — see [`AgentSettings`].
     #[serde(default)]
     pub agent: AgentSettings,
@@ -685,6 +688,7 @@ impl Default for AppConfig {
             font_size: DEFAULT_EDITOR_FONT_SIZE,
             tab_size: default_tab_size(),
             terminal_shell: None,
+            terminal_scrollbar: true,
             agent: AgentSettings::default(),
             agent_prefs: AgentPrefs::default(),
             lsp: LspSettings::default(),

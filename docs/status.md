@@ -420,7 +420,9 @@ What works today:
   (`⌘C`/`⌘V` or `Ctrl+Shift+C`/`V`, chord wins over Toggle Preview when
   focused); Tab / Shift+Tab go to the shell (not focus traversal); URL hover continuous underline + pointer; Ctrl/Cmd+click opens.
   Scroll the wheel / trackpad or Shift+PageUp/PageDown to browse history
-  (not restored across restarts; no scrollbar yet).
+  (not restored across restarts). A Kit scrollbar overlays the right edge
+  (drag to browse history); `config.json` `terminal_scrollbar: false` hides it
+  (read when a tab opens, so it applies to tabs opened afterwards).
 - **Sidebar:** hide/show without closing the workspace (View > Toggle
   Sidebar / `⌘B` / `Ctrl+B` / status-bar icon); width + visibility persist
   per workspace session. Explorer ↔ Search ↔ Source Control via top strip

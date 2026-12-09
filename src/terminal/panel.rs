@@ -219,6 +219,8 @@ pub struct TerminalPanel {
     next_id: usize,
     /// Extra env for new plain shells (e.g. `JAVA_HOME` of the project JDK).
     shell_env: Vec<(String, String)>,
+    /// Draw a scrollbar in new terminal tabs (`config.json` `terminal_scrollbar`).
+    show_scrollbar: bool,
     /// Program new plain shells run (`None` → system default).
     shell: Option<String>,
     /// Latest RAM / CPU sample (labels on the tabs, Run menu).
@@ -239,6 +241,7 @@ impl TerminalPanel {
             active: 0,
             next_id: 1,
             shell_env: Vec::new(),
+            show_scrollbar: true,
             shell: None,
             usage: Usage::default(),
             sampler: std::sync::Arc::new(parking_lot::Mutex::new(Sampler::new())),
@@ -301,6 +304,10 @@ impl TerminalPanel {
     }
 
     /// Shell for plain tabs opened from now on (existing tabs keep theirs).
+    pub fn set_show_scrollbar(&mut self, show: bool) {
+        self.show_scrollbar = show;
+    }
+
     pub fn set_shell(&mut self, shell: Option<String>) {
         self.shell = shell;
     }
@@ -922,6 +929,7 @@ impl TerminalPanel {
             scrollback: 10_000,
             line_height_multiplier: 1.0,
             padding: Edges::all(px(8.)),
+            show_scrollbar: self.show_scrollbar,
             colors: palette_from_theme(cx),
         };
 

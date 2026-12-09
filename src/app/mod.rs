@@ -509,9 +509,11 @@ impl IsengardApp {
         cx.set_global(actions::ActiveIsengard(cx.weak_entity()));
 
         let terminal_shell = config.terminal_shell.clone();
+        let terminal_scrollbar = config.terminal_scrollbar;
         let terminal = cx.new(|_| {
             let mut panel = TerminalPanel::new(&[]);
             panel.set_shell(terminal_shell);
+            panel.set_show_scrollbar(terminal_scrollbar);
             panel
         });
         let terminal_sub = cx.observe(&terminal, |_, _, cx| cx.notify());

@@ -315,7 +315,9 @@ Add a row here whenever a new shared component is created.
   focused). Successful copy toasts "Copied". Hovering a URL shows a continuous
   underline clear of the glyphs (`font_size` + 5px) + pointer cursor;
   Ctrl/Cmd+click opens `http(s)://` / `www.` / OSC-8 links in the system
-  browser.
+  browser. A Kit `Scrollbar` (16px, flush to the right edge of the terminal (`viewport_from_layout`: the handle's grid bounds stop short of the padding, so the overlay's own box is the viewport), fed by
+  `TermScroll` over the scrollback) is on by default; `terminal_scrollbar`
+  in `config.json` turns it off.
   Tabs are a **vertical list** on the right (default 168px, drag the divider to resize, 100–600px, kept while the app runs; `border_l`; title = folder
   name; drag to reorder, drop target is a top `drag_border`), under a small
   header with `Plus` (new) + `Minus` (minimize). Terminal fills the rest.

@@ -63,6 +63,7 @@ use alacritty_terminal::term::TermMode;
 use alacritty_terminal::term::cell::Flags;
 use gpui_kit::component::input::{Copy as EditCopy, Paste as EditPaste};
 use gpui_kit::component::menu::ContextMenuExt as _;
+use gpui_kit::component::scroll::{Scrollbar, ScrollbarHandle};
 use gpui_kit::{ClipboardItem, Edges, prelude::FluentBuilder as _, *};
 
 use crate::ui::components::notify_success;
@@ -122,6 +123,65 @@ struct TermHitLayout {
     cell_height: Pixels,
     cols: usize,
     rows: usize,
+}
+
+/// Feeds Kit's `Scrollbar` from the alacritty grid: the scrollback above the
+/// screen is the scrollable content, `display_offset` (lines up from the live
+/// bottom) the position.
+#[derive(Clone)]
+struct TermScroll {
+    term: Arc<Mutex<alacritty_terminal::Term<GpuiEventProxy>>>,
+    layout: Arc<Mutex<Option<TermHitLayout>>>,
+}
+
+impl TermScroll {
+    fn cell_height(&self) -> f32 {
+        self.layout
+            .lock()
+            .map(|l| l.cell_height.into())
+            .filter(|h: &f32| *h > 0.0)
+            .unwrap_or(1.0)
+    }
+}
+
+impl ScrollbarHandle for TermScroll {
+    fn viewport_bounds(&self) -> Bounds<Pixels> {
+        let Some(l) = *self.layout.lock() else {
+            return Bounds::default();
+        };
+        Bounds::new(
+            l.origin,
+            size(
+                l.cell_width * l.cols as f32,
+                l.cell_height * l.rows as f32,
+            ),
+        )
+    }
+
+    fn offset(&self) -> Point<Pixels> {
+        let term = self.term.lock();
+        let grid = term.grid();
+        let lines_above = grid.history_size().saturating_sub(grid.display_offset());
+        point(px(0.), px(-(lines_above as f32 * self.cell_height())))
+    }
+
+    fn set_offset(&self, offset: Point<Pixels>) {
+        let mut term = self.term.lock();
+        let history = term.grid().history_size();
+        let above = ((-f32::from(offset.y)) / self.cell_height()).round().max(0.0) as usize;
+        let target = history.saturating_sub(above.min(history));
+        let current = term.grid().display_offset();
+        term.scroll_display(Scroll::Delta(target as i32 - current as i32));
+    }
+
+    fn content_size(&self) -> Size<Pixels> {
+        let history = self.term.lock().grid().history_size();
+        let view = self.viewport_bounds().size;
+        size(
+            view.width,
+            view.height + px(history as f32 * self.cell_height()),
+        )
+    }
 }
 
 /// Hovered hyperlink span for underline + pointer cursor.
@@ -209,6 +269,9 @@ pub struct TerminalConfig {
     /// The padding area renders with the terminal's background color
     pub padding: Edges<Pixels>,
 
+    /// Draw a scrollbar over the right edge (drag to browse the scrollback).
+    pub show_scrollbar: bool,
+
     /// Color palette for terminal colors (16 ANSI colors, 256 extended colors,
     /// foreground, background, and cursor colors)
     pub colors: ColorPalette,
@@ -224,6 +287,7 @@ impl Default for TerminalConfig {
             scrollback: 10000,
             line_height_multiplier: 1.0,
             padding: Edges::all(px(0.0)),
+            show_scrollbar: false,
             colors: ColorPalette::default(),
         }
     }
@@ -1355,9 +1419,14 @@ impl Render for TerminalView {
             .map(|link| link.segments.clone())
             .unwrap_or_default();
         let over_link = self.hovered_link.is_some();
+        let scrollbar = self.config.show_scrollbar.then(|| TermScroll {
+            term: state_arc.clone(),
+            layout: hit_layout.clone(),
+        });
 
         div()
             .id("terminal-view")
+            .relative()
             .key_context("Terminal")
             .size_full()
             .bg(rgb(0x1e1e1e))
@@ -1462,6 +1531,17 @@ impl Render for TerminalView {
                 )
                 .size_full(),
             )
+            .children(scrollbar.map(|handle| {
+                div()
+                    .absolute()
+                    .top_0()
+                    .right_0()
+                    .bottom_0()
+                    .w(px(16.))
+                    .child(Scrollbar::vertical(&handle)
+                            .viewport_from_layout()
+                            .id("terminal-scrollbar"))
+            }))
     }
 }
 
@@ -1493,5 +1573,57 @@ async fn next_bytes(
                     .await
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod scrollbar_tests {
+    use super::{TermHitLayout, TermScroll};
+    use alacritty_terminal::grid::Dimensions as _;
+    use crate::terminal::event::GpuiEventProxy;
+    use crate::terminal::state::TerminalState;
+    use gpui_kit::component::scroll::ScrollbarHandle as _;
+    use gpui_kit::{point, px};
+    use parking_lot::Mutex;
+    use std::sync::Arc;
+    use std::sync::mpsc::channel;
+
+    /// 10 rows, 100 lines of output → scrollback above the screen.
+    fn handle() -> TermScroll {
+        let (tx, _rx) = channel();
+        let mut state = TerminalState::new(80, 10, GpuiEventProxy::new(tx));
+        for i in 0..100 {
+            state.process_bytes(format!("line {i}\r\n").as_bytes());
+        }
+        let layout = TermHitLayout {
+            origin: point(px(0.), px(0.)),
+            cell_width: px(8.),
+            cell_height: px(10.),
+            cols: 80,
+            rows: 10,
+        };
+        TermScroll {
+            term: state.term_arc(),
+            layout: Arc::new(Mutex::new(Some(layout))),
+        }
+    }
+
+    #[test]
+    fn thumb_follows_display_offset_and_drag_scrolls_back() {
+        let h = handle();
+        let history = h.term.lock().grid().history_size();
+        assert!(history > 50, "history {history}");
+        // Live bottom: offset = whole history scrolled past.
+        assert_eq!(f32::from(h.offset().y), -(history as f32) * 10.0);
+        assert_eq!(f32::from(h.content_size().height), (history as f32 + 10.0) * 10.0);
+
+        // Drag the thumb to the very top.
+        h.set_offset(point(px(0.), px(0.)));
+        assert_eq!(h.term.lock().grid().display_offset(), history);
+        assert_eq!(f32::from(h.offset().y), 0.0);
+
+        // And back to 20 lines above the bottom.
+        h.set_offset(point(px(0.), px(-((history - 20) as f32) * 10.0)));
+        assert_eq!(h.term.lock().grid().display_offset(), 20);
     }
 }
