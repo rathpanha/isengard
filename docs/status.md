@@ -459,7 +459,18 @@ What works today:
   Chromium reports under the pointer): link — open in new tab, copy address,
   save as…; image — open in new tab, copy image, copy address, save as…;
   selected text — Copy; editable field — Cut / Copy / Paste / Select all; always
-  — Back / Forward / Reload, Select all, View page source. Save-as asks for a
+  — Back / Forward / Reload, Select all, View page source, Inspect. **DevTools:**
+  Inspect, `F12` or `Ctrl Shift I` docks Chromium's DevTools in a pane to the
+  right of the page (no separate window); drag the divider to resize it, × in
+  its header (or `F12` again) closes it. It follows the active tab (switching
+  tabs closes it) and every window shows it. It is always dark and gray (the
+  frontend's blue palettes are replaced; syntax colours keep theirs).
+  **Mobile view:** the phone button before the shield makes every tab a phone
+  — Android user agent, touch, `pointer: coarse`, viewport meta tag — shown
+  390 px wide and centred; it applies to all tabs and windows until switched
+  off. It does not select the
+  right-clicked element yet, and two tabs with the same address and title may
+  open the wrong tab's DevTools. Save-as asks for a
   place with the system dialog and downloads with the page's session (original
   bytes); a link the page itself downloads goes to `~/Downloads` (numbered if the
   name exists); both toast "Saved <name>". See [architecture.md](architecture.md)

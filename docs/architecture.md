@@ -97,6 +97,25 @@ paints into the frame file (others are `was_hidden`; selecting one repaints it
 with `invalidate`). Never hold the `TABS` borrow across a CEF call:
 `close_browser` runs `on_before_close` synchronously (that panicked once).
 
+DevTools: CEF's `show_dev_tools` cannot render off-screen ("Windowless
+rendering is not supported for this DevTools window", also with Alloy style),
+so the host starts CEF with `remote_debugging_port` set to a free loopback
+port picked per run (`DEBUG_PORT`). `devtools()` looks the active page up in
+`/json/list` (by url + title), then opens `…/devtools/devtools_app.html?ws=…`
+(bundled frontend; `inspector.html` adds a screencast pane) as a second
+windowless browser (`DevClient`, `DEVTOOLS`) painting into `devtools.bgra`
+(`Event::DevToolsFrame`). Window input for it is wrapped in
+`Command::DevToolsInput`. Tab switches close it. After the frontend loads
+(`DevLoad`, `DEVTOOLS_THEME`) the host injects a script that pins its
+`uiTheme` to dark (one reload per run: the port, hence the localStorage
+origin, changes every run) and overrides `--color-ref-{primary,secondary,
+neutral-variant}*` with grays. Mobile view (`Command::Mobile`, `MOBILE`) is
+`Emulation.*` DevTools-protocol calls through `execute_dev_tools_method`
+(`emulate_mobile`: mobile metrics with the real size, user agent + client
+hints, touch, mouse→touch) on every tab, and on tabs created later; the
+window lays the page out 390 px wide so the frame is phone-sized. Any local process can reach
+that port and so the browser's sessions; that is the cost of docking.
+
 The first window to open the Browser tab spawns the host (own process group,
 so it outlives that window); later windows just connect, and a new client is
 sent the current page state and frame. The host binds the socket first and

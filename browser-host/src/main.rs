@@ -37,6 +37,12 @@ struct Shared {
     blocked: AtomicU64,
     width: AtomicU32,
     height: AtomicU32,
+    /// The DevTools pane: its own frame file, size and latest frame.
+    dt_frame: Mutex<MmapMut>,
+    dt_seq: AtomicU64,
+    dt_width: AtomicU32,
+    dt_height: AtomicU32,
+    dt_last: Mutex<Option<Event>>,
 }
 
 static SHARED: OnceLock<Shared> = OnceLock::new();
@@ -56,6 +62,11 @@ struct Tab {
 thread_local! {
     /// The browsers live on CEF's UI thread; commands are posted there.
     static TABS: RefCell<Vec<Tab>> = const { RefCell::new(Vec::new()) };
+}
+
+thread_local! {
+    /// The DevTools browser of the active tab, while open.
+    static DEVTOOLS: RefCell<Option<Browser>> = const { RefCell::new(None) };
 }
 
 thread_local! {
@@ -151,6 +162,10 @@ fn update_tab_by_id(id: u32, change: impl FnOnce(&mut TabInfo)) {
 
 /// Show one tab: the others stop painting; the shown one repaints now.
 fn activate(id: u32) {
+    // DevTools belong to the tab they were opened on.
+    if shared().meta.lock().unwrap().active != id {
+        close_devtools();
+    }
     shared().meta.lock().unwrap().active = id;
     *shared().last_frame.lock().unwrap() = None;
     let tabs: Vec<(u32, Browser)> = TABS.with(|t| {
@@ -171,6 +186,161 @@ fn activate(id: u32) {
 
 fn create_tab(url: &str) {
     create_tab_pinned(url, false);
+}
+
+fn close_devtools() {
+    // `on_before_close` edits DEVTOOLS: no borrow may be held across the call.
+    let tools = DEVTOOLS.with(|d| d.borrow().clone());
+    if let Some(host) = tools.and_then(|b| b.host()) {
+        host.close_browser(1);
+    }
+}
+
+/// CEF's own DevTools window cannot render off-screen, so the DevTools
+/// frontend is served by the browser's remote-debugging port (loopback only,
+/// a different port every run) and shown in a second off-screen browser.
+static DEBUG_PORT: AtomicU32 = AtomicU32::new(0);
+
+/// Pages are shown as a phone would see them (all tabs).
+static MOBILE: AtomicBool = AtomicBool::new(false);
+
+const MOBILE_UA: &str = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36";
+
+/// Run a DevTools-protocol command on one page.
+fn cdp(host: &BrowserHost, method: &str, fill: impl FnOnce(&DictionaryValue)) {
+    let Some(mut params) = dictionary_value_create() else { return };
+    fill(&params);
+    host.execute_dev_tools_method(0, Some(&CefString::from(method)), Some(&mut params));
+}
+
+/// Switch one page between desktop and phone behaviour. The page's own size
+/// is left alone: the window lays the page out phone-wide.
+fn emulate_mobile(host: &BrowserHost, on: bool) {
+    let k = |name: &str| CefString::from(name);
+    if on {
+        cdp(host, "Emulation.setDeviceMetricsOverride", |p| {
+            p.set_int(Some(&k("width")), 0);
+            p.set_int(Some(&k("height")), 0);
+            p.set_int(Some(&k("deviceScaleFactor")), 0);
+            p.set_bool(Some(&k("mobile")), 1);
+        });
+        cdp(host, "Emulation.setUserAgentOverride", |p| {
+            p.set_string(Some(&k("userAgent")), Some(&k(MOBILE_UA)));
+            p.set_string(Some(&k("platform")), Some(&k("Linux armv8l")));
+            if let Some(mut meta) = dictionary_value_create() {
+                meta.set_string(Some(&k("platform")), Some(&k("Android")));
+                meta.set_string(Some(&k("platformVersion")), Some(&k("14")));
+                meta.set_string(Some(&k("architecture")), Some(&k("")));
+                meta.set_string(Some(&k("model")), Some(&k("Pixel 8")));
+                meta.set_bool(Some(&k("mobile")), 1);
+                p.set_dictionary(Some(&k("userAgentMetadata")), Some(&mut meta));
+            }
+        });
+        cdp(host, "Emulation.setTouchEmulationEnabled", |p| {
+            p.set_bool(Some(&k("enabled")), 1);
+            p.set_int(Some(&k("maxTouchPoints")), 5);
+        });
+        cdp(host, "Emulation.setEmitTouchEventsForMouse", |p| {
+            p.set_bool(Some(&k("enabled")), 1);
+            p.set_string(Some(&k("configuration")), Some(&k("mobile")));
+        });
+    } else {
+        cdp(host, "Emulation.clearDeviceMetricsOverride", |_| {});
+        cdp(host, "Emulation.setUserAgentOverride", |p| {
+            p.set_string(Some(&k("userAgent")), Some(&k("")));
+        });
+        cdp(host, "Emulation.setTouchEmulationEnabled", |p| {
+            p.set_bool(Some(&k("enabled")), 0);
+        });
+        cdp(host, "Emulation.setEmitTouchEventsForMouse", |p| {
+            p.set_bool(Some(&k("enabled")), 0);
+        });
+    }
+}
+
+/// The id the debugging server gives the page at `url` (`/json/list`).
+fn debug_target(port: u32, url: &str, title: &str) -> Option<String> {
+    use std::io::Read;
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port as u16)).ok()?;
+    stream.set_read_timeout(Some(Duration::from_secs(3))).ok()?;
+    write!(stream, "GET /json/list HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n").ok()?;
+    // The server may keep the connection open: stop at `Content-Length`.
+    let mut reply = Vec::new();
+    let mut chunk = [0u8; 4096];
+    let body = loop {
+        let n = stream.read(&mut chunk).ok()?;
+        reply.extend_from_slice(&chunk[..n]);
+        let text = String::from_utf8_lossy(&reply).into_owned();
+        if let Some((head, body)) = text.split_once("\r\n\r\n") {
+            let want = head
+                .lines()
+                .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").and_then(|v| v.trim().parse::<usize>().ok()))
+                .unwrap_or(0);
+            if n == 0 || body.len() >= want {
+                break body.to_string();
+            }
+        } else if n == 0 {
+            return None;
+        }
+    };
+    let list: serde_json::Value = serde_json::from_str(&body).ok()?;
+    let pages: Vec<&serde_json::Value> =
+        list.as_array()?.iter().filter(|t| t["type"] == "page").collect();
+    let best = pages
+        .iter()
+        .find(|t| t["url"] == url && t["title"] == title)
+        .or_else(|| pages.iter().find(|t| t["url"] == url))
+        .or_else(|| pages.first())?;
+    best["id"].as_str().map(str::to_string)
+}
+
+/// Open DevTools beside the active tab as a second off-screen browser, or
+/// close them.
+fn devtools(open: bool) {
+    if !open {
+        close_devtools();
+        return;
+    }
+    if DEVTOOLS.with(|d| d.borrow().is_some()) {
+        return;
+    }
+    let port = DEBUG_PORT.load(Ordering::Relaxed);
+    let (url, title) = {
+        let m = shared().meta.lock().unwrap();
+        m.tabs
+            .iter()
+            .find(|t| t.id == m.active)
+            .map(|t| (t.url.clone(), t.title.clone()))
+            .unwrap_or_default()
+    };
+    // The lookup talks to our own server, which answers on the UI thread's
+    // loop: keep it off that thread.
+    std::thread::spawn(move || {
+        let Some(id) = debug_target(port, &url, &title) else { return };
+        let frontend = format!(
+            "http://127.0.0.1:{port}/devtools/devtools_app.html?ws=127.0.0.1:{port}/devtools/page/{id}"
+        );
+        on_ui(move || {
+            if DEVTOOLS.with(|d| d.borrow().is_some()) {
+                return;
+            }
+            let window_info = WindowInfo::default().set_as_windowless(0);
+            let settings = BrowserSettings {
+                size: std::mem::size_of::<BrowserSettings>(),
+                windowless_frame_rate: 60,
+                ..Default::default()
+            };
+            let mut client = DevClient::new(DevRender::new(), DevLife::new(), DevMenu::new(), DevLoad::new());
+            browser_host_create_browser(
+                Some(&window_info),
+                Some(&mut client),
+                Some(&CefString::from(frontend.as_str())),
+                Some(&settings),
+                None,
+                None,
+            );
+        });
+    });
 }
 
 fn create_tab_pinned(url: &str, pinned: bool) {
@@ -342,6 +512,145 @@ wrap_client! {
     }
 }
 
+/// Runs inside the DevTools frontend once it loaded: keeps it on its dark
+/// theme whatever the system says (the app is dark only), and swaps its blue
+/// palettes for grays. DevTools reads `--color-ref-*` before its own defaults.
+const DEVTOOLS_THEME: &str = r#"(() => {
+  if (localStorage.getItem('uiTheme') !== '"dark"') {
+    localStorage.setItem('uiTheme', '"dark"');
+    location.reload();
+    return;
+  }
+  let css = ':root{';
+  for (const n of [0, 10, 15, 20, 25, 30, 35, 40, 50, 60, 70, 80, 90, 95, 99, 100]) {
+    const v = Math.round(n * 2.55);
+    for (const p of ['primary', 'secondary', 'neutral-variant']) {
+      css += `--color-ref-${p}${n}:rgb(${v} ${v} ${v});`;
+    }
+  }
+  const style = document.createElement('style');
+  style.textContent = css + '}';
+  document.documentElement.appendChild(style);
+})();"#;
+
+wrap_load_handler! {
+    struct DevLoad;
+    impl LoadHandler {
+        fn on_load_end(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            _http_status_code: ::std::os::raw::c_int,
+        ) {
+            if let Some(f) = frame
+                && f.is_main() != 0
+            {
+                f.execute_java_script(Some(&CefString::from(DEVTOOLS_THEME)), Some(&CefString::from("isengard://theme")), 0);
+            }
+        }
+    }
+}
+
+wrap_client! {
+    struct DevClient {
+        render: RenderHandler,
+        life: LifeSpanHandler,
+        menu: ContextMenuHandler,
+        load: LoadHandler,
+    }
+    impl Client {
+        fn load_handler(&self) -> Option<LoadHandler> { Some(self.load.clone()) }
+        fn render_handler(&self) -> Option<RenderHandler> { Some(self.render.clone()) }
+        fn life_span_handler(&self) -> Option<LifeSpanHandler> { Some(self.life.clone()) }
+        fn context_menu_handler(&self) -> Option<ContextMenuHandler> { Some(self.menu.clone()) }
+    }
+}
+
+wrap_life_span_handler! {
+    struct DevLife;
+    impl LifeSpanHandler {
+        fn on_after_created(&self, browser: Option<&mut Browser>) {
+            let Some(b) = browser else { return };
+            DEVTOOLS.with(|d| *d.borrow_mut() = Some(b.clone()));
+            if let Some(host) = b.host() {
+                host.was_resized();
+                host.invalidate(PaintElementType::VIEW);
+            }
+            broadcast(&Event::DevTools { open: true });
+        }
+
+        fn on_before_close(&self, _browser: Option<&mut Browser>) {
+            DEVTOOLS.with(|d| *d.borrow_mut() = None);
+            *shared().dt_last.lock().unwrap() = None;
+            broadcast(&Event::DevTools { open: false });
+        }
+    }
+}
+
+// The pane has no native menu; CEF's own would need a window.
+wrap_context_menu_handler! {
+    struct DevMenu;
+    impl ContextMenuHandler {
+        fn run_context_menu(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _params: Option<&mut ContextMenuParams>,
+            _model: Option<&mut MenuModel>,
+            callback: Option<&mut RunContextMenuCallback>,
+        ) -> ::std::os::raw::c_int {
+            if let Some(callback) = callback {
+                callback.cancel();
+            }
+            1
+        }
+    }
+}
+
+wrap_render_handler! {
+    struct DevRender;
+    impl RenderHandler {
+        fn view_rect(&self, _browser: Option<&mut Browser>, rect: Option<&mut Rect>) {
+            if let Some(r) = rect {
+                r.x = 0;
+                r.y = 0;
+                r.width = shared().dt_width.load(Ordering::Relaxed) as i32;
+                r.height = shared().dt_height.load(Ordering::Relaxed) as i32;
+            }
+        }
+
+        fn on_paint(
+            &self,
+            _browser: Option<&mut Browser>,
+            type_: PaintElementType,
+            _dirty_rects: Option<&[Rect]>,
+            buffer: *const u8,
+            width: ::std::os::raw::c_int,
+            height: ::std::os::raw::c_int,
+        ) {
+            if type_ != PaintElementType::VIEW || buffer.is_null() || width <= 0 || height <= 0 {
+                return;
+            }
+            let bytes = width as usize * height as usize * 4;
+            if frame::HEADER + bytes > frame::MAX_BYTES {
+                return;
+            }
+            let sh = shared();
+            let seq = sh.dt_seq.fetch_add(1, Ordering::Relaxed) + 1;
+            {
+                let mut map = sh.dt_frame.lock().unwrap();
+                // SAFETY: CEF hands us `width * height` BGRA pixels.
+                let pixels = unsafe { std::slice::from_raw_parts(buffer, bytes) };
+                map[frame::HEADER..frame::HEADER + bytes].copy_from_slice(pixels);
+                frame::write_header(&mut map, seq, width as u32, height as u32);
+            }
+            let ev = Event::DevToolsFrame { seq, width: width as u32, height: height as u32 };
+            *sh.dt_last.lock().unwrap() = Some(ev.clone());
+            broadcast(&ev);
+        }
+    }
+}
+
 wrap_life_span_handler! {
     struct HostLife;
     impl LifeSpanHandler {
@@ -364,6 +673,11 @@ wrap_life_span_handler! {
                 id
             };
             TABS.with(|t| t.borrow_mut().push(Tab { id, browser: b.clone() }));
+            if MOBILE.load(Ordering::Relaxed)
+                && let Some(host) = b.host()
+            {
+                emulate_mobile(&host, true);
+            }
             // A new tab is always one the user asked for: show it.
             activate(id);
         }
@@ -719,6 +1033,7 @@ wrap_context_menu_handler! {
                 ));
             }
             group(page_items, &mut e);
+            group(vec![item("Inspect", MenuAction::Inspect, true)], &mut e);
             send_current(&Event::ContextMenu { entries: e });
             1
         }
@@ -881,6 +1196,50 @@ fn mouse(x: i32, y: i32) -> MouseEvent {
     MouseEvent { x, y, modifiers: 0 }
 }
 
+/// Pointer, keyboard and focus input for one browser (the page or its DevTools).
+fn input(host: &BrowserHost, cmd: Command) {
+    match cmd {
+        Command::MouseMove { x, y } => host.send_mouse_move_event(Some(&mouse(x, y)), 0),
+        Command::MouseButton { x, y, button, down, clicks } => {
+            let kind = match button {
+                Button::Left => MouseButtonType::LEFT,
+                Button::Middle => MouseButtonType::MIDDLE,
+                Button::Right => MouseButtonType::RIGHT,
+            };
+            host.send_mouse_click_event(Some(&mouse(x, y)), kind, (!down) as i32, clicks);
+        }
+        Command::Wheel { x, y, dx, dy } => {
+            host.send_mouse_wheel_event(Some(&mouse(x, y)), dx, dy)
+        }
+        Command::Key { code, text, down, mods } => {
+            let base = KeyEvent {
+                size: std::mem::size_of::<KeyEvent>(),
+                modifiers: mods,
+                windows_key_code: code,
+                native_key_code: code,
+                ..Default::default()
+            };
+            if down {
+                host.send_key_event(Some(&KeyEvent { type_: KeyEventType::RAWKEYDOWN, ..base.clone() }));
+                if let Some(ch) = text.and_then(|t| t.encode_utf16().next()) {
+                    // A CHAR event carries the character itself as its key code.
+                    host.send_key_event(Some(&KeyEvent {
+                        type_: KeyEventType::CHAR,
+                        windows_key_code: ch as i32,
+                        character: ch,
+                        unmodified_character: ch,
+                        ..base
+                    }));
+                }
+            } else {
+                host.send_key_event(Some(&KeyEvent { type_: KeyEventType::KEYUP, ..base }));
+            }
+        }
+        Command::Focus { focused } => host.set_focus(focused as i32),
+        _ => {}
+    }
+}
+
 fn apply(cmd: Command) {
     // Tab management first; everything else acts on the active tab.
     match &cmd {
@@ -900,6 +1259,38 @@ fn apply(cmd: Command) {
         }
         Command::BlockedList => {
             send_current(&Event::BlockedList { entries: blocked_entries() });
+            return;
+        }
+        Command::DevTools { open } => {
+            devtools(*open);
+            return;
+        }
+        Command::Mobile { on } => {
+            MOBILE.store(*on, Ordering::Relaxed);
+            let hosts: Vec<BrowserHost> = TABS.with(|t| {
+                t.borrow().iter().filter_map(|tab| tab.browser.host()).collect()
+            });
+            for host in hosts {
+                emulate_mobile(&host, *on);
+            }
+            broadcast(&Event::Mobile { on: *on });
+            return;
+        }
+        Command::DevToolsResize { width, height } => {
+            let sh = shared();
+            sh.dt_width.store((*width).clamp(64, 3840), Ordering::Relaxed);
+            sh.dt_height.store((*height).clamp(64, 2160), Ordering::Relaxed);
+            let tools = DEVTOOLS.with(|d| d.borrow().clone());
+            if let Some(host) = tools.and_then(|b| b.host()) {
+                host.was_resized();
+            }
+            return;
+        }
+        Command::DevToolsInput { cmd } => {
+            let tools = DEVTOOLS.with(|d| d.borrow().clone());
+            if let Some(host) = tools.and_then(|b| b.host()) {
+                input(&host, (**cmd).clone());
+            }
             return;
         }
         Command::CloseTab { id } => {
@@ -928,6 +1319,10 @@ fn apply(cmd: Command) {
             | Command::SelectTab { .. }
             | Command::CloseTab { .. }
             | Command::PinTab { .. }
+            | Command::DevTools { .. }
+            | Command::Mobile { .. }
+            | Command::DevToolsResize { .. }
+            | Command::DevToolsInput { .. }
             | Command::BlockedList => {}
             Command::Save { url, path } => {
                 SAVES.lock().unwrap().push((url.clone(), path, CURRENT_CLIENT.load(Ordering::Relaxed)));
@@ -962,43 +1357,11 @@ fn apply(cmd: Command) {
                 // Every tab shares the view size; hidden ones catch up when shown.
                 host.was_resized();
             }
-            Command::MouseMove { x, y } => host.send_mouse_move_event(Some(&mouse(x, y)), 0),
-            Command::MouseButton { x, y, button, down, clicks } => {
-                let kind = match button {
-                    Button::Left => MouseButtonType::LEFT,
-                    Button::Middle => MouseButtonType::MIDDLE,
-                    Button::Right => MouseButtonType::RIGHT,
-                };
-                host.send_mouse_click_event(Some(&mouse(x, y)), kind, (!down) as i32, clicks);
-            }
-            Command::Wheel { x, y, dx, dy } => {
-                host.send_mouse_wheel_event(Some(&mouse(x, y)), dx, dy)
-            }
-            Command::Key { code, text, down, mods } => {
-                let base = KeyEvent {
-                    size: std::mem::size_of::<KeyEvent>(),
-                    modifiers: mods,
-                    windows_key_code: code,
-                    native_key_code: code,
-                    ..Default::default()
-                };
-                if down {
-                    host.send_key_event(Some(&KeyEvent { type_: KeyEventType::RAWKEYDOWN, ..base.clone() }));
-                    if let Some(ch) = text.and_then(|t| t.encode_utf16().next()) {
-                        // A CHAR event carries the character itself as its key code.
-                        host.send_key_event(Some(&KeyEvent {
-                            type_: KeyEventType::CHAR,
-                            windows_key_code: ch as i32,
-                            character: ch,
-                            unmodified_character: ch,
-                            ..base
-                        }));
-                    }
-                } else {
-                    host.send_key_event(Some(&KeyEvent { type_: KeyEventType::KEYUP, ..base }));
-                }
-            }
-            Command::Focus { focused } => host.set_focus(focused as i32),
+            cmd @ (Command::MouseMove { .. }
+            | Command::MouseButton { .. }
+            | Command::Wheel { .. }
+            | Command::Key { .. }
+            | Command::Focus { .. }) => input(&host, cmd),
         }
     }
 }
@@ -1016,6 +1379,13 @@ fn serve(listener: UnixListener) {
         };
         let _ = writer.write_all(encode(&Event::Tabs { tabs, active }).as_bytes());
         if let Some(f) = sh.last_frame.lock().unwrap().clone() {
+            let _ = writer.write_all(encode(&f).as_bytes());
+        }
+        if MOBILE.load(Ordering::Relaxed) {
+            let _ = writer.write_all(encode(&Event::Mobile { on: true }).as_bytes());
+        }
+        if let Some(f) = sh.dt_last.lock().unwrap().clone() {
+            let _ = writer.write_all(encode(&Event::DevTools { open: true }).as_bytes());
             let _ = writer.write_all(encode(&f).as_bytes());
         }
         let _ = writer.write_all(
@@ -1065,8 +1435,7 @@ fn bind() -> Option<UnixListener> {
     UnixListener::bind(&path).ok()
 }
 
-fn open_frame_file() -> MmapMut {
-    let path = browser_proto::frame_path();
+fn open_frame_file(path: std::path::PathBuf) -> MmapMut {
     let file = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -1098,11 +1467,16 @@ fn main() {
         clients: Mutex::new(Vec::new()),
         meta: Mutex::new(Meta::default()),
         last_frame: Mutex::new(None),
-        frame: Mutex::new(open_frame_file()),
+        frame: Mutex::new(open_frame_file(browser_proto::frame_path())),
         seq: AtomicU64::new(0),
         blocked: AtomicU64::new(0),
         width: AtomicU32::new(1024),
         height: AtomicU32::new(768),
+        dt_frame: Mutex::new(open_frame_file(browser_proto::devtools_frame_path())),
+        dt_seq: AtomicU64::new(0),
+        dt_width: AtomicU32::new(600),
+        dt_height: AtomicU32::new(768),
+        dt_last: Mutex::new(None),
     });
     adblock::start();
 
@@ -1118,8 +1492,15 @@ fn main() {
         .map(|dir| dir.to_string_lossy().into_owned())
         .or_else(|| std::env::var("CEF_PATH").ok())
         .unwrap_or_default();
+    // A free loopback port for the DevTools frontend (see `DEBUG_PORT`).
+    let port = std::net::TcpListener::bind(("127.0.0.1", 0))
+        .and_then(|l| l.local_addr())
+        .map(|a| a.port())
+        .unwrap_or(0);
+    DEBUG_PORT.store(port as u32, Ordering::Relaxed);
     let settings = Settings {
         size: std::mem::size_of::<Settings>(),
+        remote_debugging_port: port as i32,
         no_sandbox: 1,
         windowless_rendering_enabled: 1,
         root_cache_path: CefString::from(profile.to_string_lossy().as_ref()),

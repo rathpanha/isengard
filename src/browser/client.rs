@@ -11,6 +11,8 @@ pub enum Msg {
     Event(Event),
     /// A new page image (already copied out of the shared frame file).
     Frame(Arc<RenderImage>),
+    /// A new DevTools image, read the same way.
+    DevToolsFrame(Arc<RenderImage>),
     /// No host could be reached; the text says why.
     Unavailable(String),
     Disconnected,
@@ -118,7 +120,8 @@ mod unix {
             let _ = tx.send(Msg::Connected(Arc::new(Conn {
                 writer: Mutex::new(writer),
             })));
-            let mut frames = FrameFile::default();
+            let mut frames = FrameFile::new(browser_proto::frame_path());
+            let mut tools = FrameFile::new(browser_proto::devtools_frame_path());
             for line in BufReader::new(stream).lines().map_while(Result::ok) {
                 let Some(event) = browser_proto::decode::<Event>(&line) else {
                     continue;
@@ -126,6 +129,10 @@ mod unix {
                 let msg = match event {
                     Event::Frame { .. } => match frames.read() {
                         Some(img) => Msg::Frame(img),
+                        None => continue,
+                    },
+                    Event::DevToolsFrame { .. } => match tools.read() {
+                        Some(img) => Msg::DevToolsFrame(img),
                         None => continue,
                     },
                     other => Msg::Event(other),
@@ -138,16 +145,20 @@ mod unix {
         });
     }
 
-    /// Read-only mapping of the host's frame file.
-    #[derive(Default)]
+    /// Read-only mapping of one of the host's frame files.
     struct FrameFile {
+        path: PathBuf,
         map: Option<memmap2::Mmap>,
     }
 
     impl FrameFile {
+        fn new(path: PathBuf) -> Self {
+            Self { path, map: None }
+        }
+
         fn read(&mut self) -> Option<Arc<RenderImage>> {
             if self.map.is_none() {
-                let file = std::fs::File::open(browser_proto::frame_path()).ok()?;
+                let file = std::fs::File::open(&self.path).ok()?;
                 // SAFETY: the host only rewrites pixels in place; a torn read
                 // shows as one odd frame, never as memory unsafety.
                 self.map = unsafe { memmap2::Mmap::map(&file) }.ok();

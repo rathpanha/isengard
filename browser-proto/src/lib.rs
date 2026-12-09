@@ -42,6 +42,14 @@ pub enum Command {
     Edit { op: EditOp },
     /// Ask what was blocked; answered by `Event::BlockedList`.
     BlockedList,
+    /// Open (or close) DevTools for the active tab.
+    DevTools { open: bool },
+    /// Show pages as a phone would (mobile user agent, touch, viewport meta tag).
+    Mobile { on: bool },
+    /// The DevTools pane's size.
+    DevToolsResize { width: u32, height: u32 },
+    /// Mouse, wheel, key or focus input for the DevTools pane.
+    DevToolsInput { cmd: Box<Command> },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,6 +91,8 @@ pub enum MenuAction {
     /// Ask where to save, then `Command::Save`.
     SaveAs { url: String },
     Edit { op: EditOp },
+    /// Open DevTools for the page.
+    Inspect,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,6 +126,12 @@ pub enum Event {
     CopyImage { path: String },
     /// A download finished (to the window that started it).
     Saved { path: String },
+    /// DevTools opened or closed for the active tab.
+    DevTools { open: bool },
+    /// Mobile view switched on or off.
+    Mobile { on: bool },
+    /// A new DevTools frame is in the DevTools frame file (same layout as [`frame`]).
+    DevToolsFrame { seq: u64, width: u32, height: u32 },
 }
 
 /// How many requests to one host were blocked.
@@ -175,6 +191,10 @@ pub fn socket_path() -> PathBuf {
 
 pub fn frame_path() -> PathBuf {
     data_dir().join("frame.bgra")
+}
+
+pub fn devtools_frame_path() -> PathBuf {
+    data_dir().join("devtools.bgra")
 }
 
 /// Frame file layout: a fixed header followed by BGRA pixels.
@@ -248,6 +268,12 @@ mod tests {
             entries: vec![BlockedEntry { host: "ads.example".into(), count: 3 }],
         };
         assert_eq!(decode::<Event>(&encode(&list)), Some(list));
+        let tools = Command::DevToolsInput { cmd: Box::new(Command::MouseMove { x: 1, y: 2 }) };
+        assert_eq!(decode::<Command>(&encode(&tools)), Some(tools));
+        let mobile = Command::Mobile { on: true };
+        assert_eq!(decode::<Command>(&encode(&mobile)), Some(mobile));
+        let open = Command::DevTools { open: true };
+        assert_eq!(decode::<Command>(&encode(&open)), Some(open));
         let ask = Command::BlockedList;
         assert_eq!(decode::<Command>(&encode(&ask)), Some(ask));
         let cursor = Event::Cursor { kind: CursorKind::Hand };

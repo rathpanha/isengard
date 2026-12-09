@@ -9,11 +9,12 @@ use browser_proto::{
 };
 use gpui_kit::assets::IconName as LucideIcon;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Sizable as _,
+    ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
-    h_flex,
+    h_flex, h_resizable,
     input::{Input, InputEvent, InputState},
     menu::{DropdownMenu as _, PopupMenu},
+    resizable::resizable_panel,
     popover::{Popover, PopoverState},
     v_flex,
 };
@@ -44,6 +45,9 @@ pub enum Status {
     Unavailable(String),
 }
 
+/// Width of the page in mobile view.
+const MOBILE_WIDTH: f32 = 390.;
+
 struct OpenMenu {
     entries: Vec<MenuEntry>,
     popup: Entity<PopupMenu>,
@@ -62,6 +66,16 @@ pub struct BrowserView {
     blocked_list: Vec<BlockedEntry>,
     blocked_open: bool,
     frame: Option<Arc<RenderImage>>,
+    /// DevTools pane beside the page: open, its image, focus and where it is painted.
+    devtools: bool,
+    /// The pane's width, kept as the user drags the divider.
+    tools_width: f32,
+    /// Pages shown as a phone sees them.
+    mobile: bool,
+    tools_frame: Option<Arc<RenderImage>>,
+    tools_focus: FocusHandle,
+    tools_bounds: Rc<Cell<Bounds<Pixels>>>,
+    tools_sent: Rc<Cell<(u32, u32)>>,
     conn: Option<Arc<Conn>>,
     /// Where the page is painted this frame (window coordinates).
     bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -104,6 +118,13 @@ impl BrowserView {
             blocked_list: Vec::new(),
             blocked_open: false,
             frame: None,
+            devtools: false,
+            tools_width: 480.,
+            mobile: false,
+            tools_frame: None,
+            tools_focus: cx.focus_handle(),
+            tools_bounds: Rc::new(Cell::new(Bounds::default())),
+            tools_sent: Rc::new(Cell::new((0, 0))),
             conn: None,
             bounds: Rc::new(Cell::new(Bounds::default())),
             sent_size: Rc::new(Cell::new((0, 0))),
@@ -119,6 +140,16 @@ impl BrowserView {
     #[cfg(test)]
     pub fn address_text(&self, cx: &App) -> String {
         self.address.read(cx).value().to_string()
+    }
+
+    #[cfg(test)]
+    pub fn mobile(&self) -> bool {
+        self.mobile
+    }
+
+    #[cfg(test)]
+    pub fn devtools_open(&self) -> bool {
+        self.devtools
     }
 
     #[cfg(test)]
@@ -267,7 +298,25 @@ impl BrowserView {
                     .unwrap_or(path);
                 notify_success(format!("Saved {name}"), window, cx);
             }
-            Msg::Event(Event::Frame { .. }) => {}
+            Msg::Event(Event::DevTools { open }) => {
+                self.devtools = open;
+                self.tools_sent.set((0, 0));
+                if open {
+                    self.tools_focus.focus(window, cx);
+                } else {
+                    if let Some(old) = self.tools_frame.take() {
+                        let _ = window.drop_image(old);
+                    }
+                    self.focus.focus(window, cx);
+                }
+            }
+            Msg::Event(Event::Mobile { on }) => self.mobile = on,
+            Msg::Event(Event::Frame { .. } | Event::DevToolsFrame { .. }) => {}
+            Msg::DevToolsFrame(image) => {
+                if let Some(old) = self.tools_frame.replace(image) {
+                    let _ = window.drop_image(old);
+                }
+            }
             Msg::Frame(image) => {
                 if let Some(old) = self.frame.replace(image) {
                     let _ = window.drop_image(old);
@@ -353,6 +402,7 @@ impl BrowserView {
         if event.button == MouseButton::Right {
             self.menu_at = event.position;
         }
+        self.send_tools(Command::Focus { focused: false });
         self.send(Command::Focus { focused: true });
         self.send(Command::MouseButton {
             x,
@@ -414,6 +464,7 @@ impl BrowserView {
             MenuAction::CopyImage { url } => self.send(Command::CopyImage { url }),
             MenuAction::SaveAs { url } => self.save_as(url, window, cx),
             MenuAction::Edit { op } => self.send(Command::Edit { op }),
+            MenuAction::Inspect => self.send(Command::DevTools { open: true }),
         }
         self.focus.focus(window, cx);
         cx.notify();
@@ -440,6 +491,50 @@ impl BrowserView {
         .detach();
     }
 
+    /// Input for the DevTools pane.
+    fn send_tools(&self, cmd: Command) {
+        self.send(Command::DevToolsInput { cmd: Box::new(cmd) });
+    }
+
+    fn tools_point(&self, p: Point<Pixels>) -> (i32, i32) {
+        let b = self.tools_bounds.get();
+        (
+            f32::from(p.x - b.origin.x) as i32,
+            f32::from(p.y - b.origin.y) as i32,
+        )
+    }
+
+    fn tools_mouse(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.tools_focus.focus(window, cx);
+        self.send(Command::Focus { focused: false });
+        self.send_tools(Command::Focus { focused: true });
+        let (x, y) = self.tools_point(event.position);
+        self.send_tools(Command::MouseButton {
+            x,
+            y,
+            button: button_of(event.button),
+            down: true,
+            clicks: event.click_count as i32,
+        });
+    }
+
+    fn tools_release(&mut self, event: &MouseUpEvent) {
+        let (x, y) = self.tools_point(event.position);
+        self.send_tools(Command::MouseButton {
+            x,
+            y,
+            button: button_of(event.button),
+            down: false,
+            clicks: event.click_count as i32,
+        });
+    }
+
+    fn toggle_devtools(&self) {
+        self.send(Command::DevTools {
+            open: !self.devtools,
+        });
+    }
+
     fn mouse_release(&mut self, event: &MouseUpEvent) {
         let (x, y) = self.page_point(event.position);
         let button = match event.button {
@@ -455,6 +550,65 @@ impl BrowserView {
             clicks: event.click_count as i32,
         });
     }
+}
+
+/// A host frame pinned to the top-left at its own size. While the host
+/// catches up with a resize the old frame stays 1:1 (cropped, or with the
+/// backdrop showing) instead of stretching, which looked like zooming. A
+/// window that does not own the view size scales it to fit.
+fn frame_image(frame: &Arc<RenderImage>, owns_size: bool) -> AnyElement {
+    let image = img(frame.clone());
+    if owns_size {
+        let size = frame.size(0);
+        image
+            .absolute()
+            .top_0()
+            .left_0()
+            .w(px(size.width.0 as f32))
+            .h(px(size.height.0 as f32))
+            .into_any_element()
+    } else {
+        image.size_full().into_any_element()
+    }
+}
+
+fn button_of(button: MouseButton) -> Btn {
+    match button {
+        MouseButton::Left => Btn::Left,
+        MouseButton::Right => Btn::Right,
+        _ => Btn::Middle,
+    }
+}
+
+/// F12 or Ctrl+Shift+I.
+fn is_devtools_key(ks: &Keystroke) -> bool {
+    ks.key == "f12" || (ks.modifiers.control && ks.modifiers.shift && ks.key == "i")
+}
+
+fn key_down_command(ks: &Keystroke) -> Option<Command> {
+    let code = virtual_key(&ks.key)?;
+    let typed = (!ks.modifiers.control && !ks.modifiers.platform)
+        .then(|| match ks.key.as_str() {
+            "enter" => Some("\r".to_string()),
+            "tab" | "backspace" | "escape" | "delete" => None,
+            _ => ks.key_char.clone(),
+        })
+        .flatten();
+    Some(Command::Key {
+        code,
+        text: typed,
+        down: true,
+        mods: key_mods(&ks.modifiers),
+    })
+}
+
+fn key_up_command(ks: &Keystroke) -> Option<Command> {
+    Some(Command::Key {
+        code: virtual_key(&ks.key)?,
+        text: None,
+        down: false,
+        mods: key_mods(&ks.modifiers),
+    })
 }
 
 /// A sensible file name for saving `url`.
@@ -528,7 +682,8 @@ fn key_mods(m: &Modifiers) -> u32 {
 }
 
 impl Render for BrowserView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let owns_size = window.is_window_active();
         let theme = cx.theme().clone();
         let engine_id = self.engine.clone();
         let custom = self.custom_search.clone();
@@ -623,6 +778,19 @@ impl Render for BrowserView {
                     .child(Input::new(&self.address).id("browser-address").w_full()),
             )
             .child(
+                Button::new("browser-mobile")
+                    .ghost()
+                    .small()
+                    .icon(LucideIcon::Smartphone)
+                    .tooltip("Mobile view")
+                    .selected(self.mobile)
+                    .disabled(!ready)
+                    .when(ready, |b| b.cursor_pointer())
+                    .on_click(cx.listener(|this, _, _, _| {
+                        this.send(Command::Mobile { on: !this.mobile });
+                    })),
+            )
+            .child(
                 Popover::new("browser-blocked-popover")
                     .anchor(Anchor::TopRight)
                     .on_open_change(cx.listener(|this, open, _, cx| {
@@ -695,7 +863,8 @@ impl Render for BrowserView {
                     .relative()
                     .overflow_hidden()
                     .cursor(cursor_style(self.cursor))
-                    .child(img(frame.clone()).size_full())
+                    .bg(theme.background)
+                    .child(frame_image(frame, owns_size))
                     .child(
                         // Measures where the page sits; sends the size to the
                         // host when this is the active window and it changed.
@@ -775,34 +944,17 @@ impl Render for BrowserView {
                         });
                     }))
                     .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
-                        let ks = &e.keystroke;
-                        let Some(code) = virtual_key(&ks.key) else {
-                            return;
-                        };
-                        let typed = (!ks.modifiers.control && !ks.modifiers.platform)
-                            .then(|| match ks.key.as_str() {
-                                "enter" => Some("\r".to_string()),
-                                "tab" | "backspace" | "escape" | "delete" => None,
-                                _ => ks.key_char.clone(),
-                            })
-                            .flatten();
-                        this.send(Command::Key {
-                            code,
-                            text: typed,
-                            down: true,
-                            mods: key_mods(&ks.modifiers),
-                        });
-                        cx.stop_propagation();
+                        if is_devtools_key(&e.keystroke) {
+                            this.toggle_devtools();
+                            cx.stop_propagation();
+                        } else if let Some(cmd) = key_down_command(&e.keystroke) {
+                            this.send(cmd);
+                            cx.stop_propagation();
+                        }
                     }))
                     .on_key_up(cx.listener(|this, e: &KeyUpEvent, _, cx| {
-                        let ks = &e.keystroke;
-                        if let Some(code) = virtual_key(&ks.key) {
-                            this.send(Command::Key {
-                                code,
-                                text: None,
-                                down: false,
-                                mods: key_mods(&ks.modifiers),
-                            });
+                        if let Some(cmd) = key_up_command(&e.keystroke) {
+                            this.send(cmd);
                             cx.stop_propagation();
                         }
                     }))
@@ -826,6 +978,170 @@ impl Render for BrowserView {
             }
         };
 
+        // Mobile view: the page is phone-wide, centred on a muted backdrop.
+        let page = if self.mobile {
+            div()
+                .w(px(MOBILE_WIDTH))
+                .max_w_full()
+                .h_full()
+                .flex_none()
+                .child(body)
+                .into_any_element()
+        } else {
+            body
+        };
+        let page_area = div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .when(self.mobile, |this| {
+                this.flex().justify_center().bg(theme.sidebar)
+            })
+            .child(page);
+
+        let tools = self.devtools.then(|| {
+            let bounds = self.tools_bounds.clone();
+            let sent = self.tools_sent.clone();
+            let conn = self.conn.clone();
+            let body = div()
+                .id("browser-devtools")
+                .key_context("BrowserPage")
+                .track_focus(&self.tools_focus)
+                .relative()
+                .overflow_hidden()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .bg(theme.background)
+                .when_some(self.tools_frame.clone(), |this, frame| {
+                    this.child(frame_image(&frame, owns_size))
+                })
+                .child(
+                    canvas(
+                        move |b, window, _| {
+                            bounds.set(b);
+                            let size = (
+                                f32::from(b.size.width) as u32,
+                                f32::from(b.size.height) as u32,
+                            );
+                            if (window.is_window_active() || sent.get() == (0, 0))
+                                && size != sent.get()
+                                && size.0 > 0
+                                && size.1 > 0
+                                && let Some(conn) = &conn
+                            {
+                                sent.set(size);
+                                conn.send(&Command::DevToolsResize {
+                                    width: size.0,
+                                    height: size.1,
+                                });
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+                )
+                .on_mouse_down_out({
+                    let view = view.clone();
+                    move |_, _, cx| {
+                        let _ = view.update(cx, |this, _| {
+                            this.send_tools(Command::Focus { focused: false })
+                        });
+                    }
+                })
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, e, w, cx| this.tools_mouse(e, w, cx)),
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(|this, e, w, cx| this.tools_mouse(e, w, cx)),
+                )
+                .on_mouse_down(
+                    MouseButton::Middle,
+                    cx.listener(|this, e, w, cx| this.tools_mouse(e, w, cx)),
+                )
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, e, _, _| this.tools_release(e)),
+                )
+                .on_mouse_up(
+                    MouseButton::Right,
+                    cx.listener(|this, e, _, _| this.tools_release(e)),
+                )
+                .on_mouse_up(
+                    MouseButton::Middle,
+                    cx.listener(|this, e, _, _| this.tools_release(e)),
+                )
+                .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, _| {
+                    let (x, y) = this.tools_point(e.position);
+                    this.send_tools(Command::MouseMove { x, y });
+                }))
+                .on_scroll_wheel(cx.listener(|this, e: &ScrollWheelEvent, _, _| {
+                    let (x, y) = this.tools_point(e.position);
+                    let d = e.delta.pixel_delta(px(20.));
+                    this.send_tools(Command::Wheel {
+                        x,
+                        y,
+                        dx: f32::from(d.x) as i32,
+                        dy: f32::from(d.y) as i32,
+                    });
+                }))
+                .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
+                    if is_devtools_key(&e.keystroke) {
+                        this.toggle_devtools();
+                        cx.stop_propagation();
+                    } else if let Some(cmd) = key_down_command(&e.keystroke) {
+                        this.send_tools(cmd);
+                        cx.stop_propagation();
+                    }
+                }))
+                .on_key_up(cx.listener(|this, e: &KeyUpEvent, _, cx| {
+                    if let Some(cmd) = key_up_command(&e.keystroke) {
+                        this.send_tools(cmd);
+                        cx.stop_propagation();
+                    }
+                }));
+            v_flex()
+                .size_full()
+                .min_w_0()
+                .border_l_1()
+                .border_color(theme.border)
+                .child(
+                    h_flex()
+                        .w_full()
+                        .h(px(theme::PANEL_HEADER_ROW_H))
+                        .flex_none()
+                        .items_center()
+                        .justify_between()
+                        .px_2()
+                        .border_b_1()
+                        .border_color(theme.border)
+                        .bg(theme.sidebar)
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(theme.muted_foreground)
+                                .child("DevTools"),
+                        )
+                        .child(
+                            Button::new("browser-devtools-close")
+                                .ghost()
+                                .xsmall()
+                                .cursor_pointer()
+                                .icon(LucideIcon::Close)
+                                .tooltip("Close DevTools")
+                                .on_click(cx.listener(|this, _, _, _| {
+                                    this.send(Command::DevTools { open: false });
+                                })),
+                        ),
+                )
+                .child(body)
+        });
+
         let menu = self.menu.as_ref().map(|open| open.popup.clone());
         let at = self.menu_at;
         v_flex()
@@ -845,6 +1161,28 @@ impl Render for BrowserView {
                 ))
             })
             .child(toolbar)
-            .child(div().flex_1().min_h_0().child(body))
+            .child(div().flex_1().min_h_0().w_full().child(match tools {
+                Some(pane) => {
+                    let view = view.clone();
+                    h_resizable("browser-devtools-split")
+                        .on_resize(move |state, _, cx| {
+                            let width = state.read(cx).sizes().get(1).map(|w| f32::from(*w));
+                            if let Some(w) = width {
+                                let _ = view.update(cx, |this, _| {
+                                    this.tools_width = w.clamp(280., 1200.);
+                                });
+                            }
+                        })
+                        .child(resizable_panel().child(page_area))
+                        .child(
+                            resizable_panel()
+                                .size(px(self.tools_width))
+                                .size_range(px(280.)..px(1200.))
+                                .child(pane),
+                        )
+                        .into_any_element()
+                }
+                None => h_flex().size_full().child(page_area).into_any_element(),
+            }))
     }
 }

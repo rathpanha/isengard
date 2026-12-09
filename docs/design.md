@@ -588,8 +588,16 @@ Add a row here whenever a new shared component is created.
   Chromium's) opened at the click, items run in the window that clicked;
   groups (editing / selection, link, image, navigation, page) are separated by
   one separator; unavailable entries (Forward with no history) are disabled,
-  not hidden. The page's cursor follows Chromium's. The page sits
-  flush under the toolbar with no border or padding. **Tab list:** while the
+  not hidden. **DevTools pane:** docked right of the page in a Kit `h_resizable`
+  (280–1200 px, default 480), a `border` divider, and a `PANEL_HEADER_ROW_H`
+  header (`theme.sidebar`, muted "DevTools", ghost × button); F12 /
+  Ctrl Shift I toggle. **Mobile view:** a ghost `Smartphone` button before the
+  shield, `selected` while on; the page is 390 px wide, centred on
+  `theme.sidebar`. The page's cursor follows Chromium's. The page sits
+  flush under the toolbar with no border or padding. Host frames (page and
+  DevTools) are drawn 1:1 from the top-left, never stretched, so a drag-resize
+  crops or reveals `theme.background` until the host repaints instead of
+  zooming (`frame_image`); a window that does not own the view size scales it. **Tab list:** while the
   Browser is open the sidebar body (below the strip, whose Browser button is the
   selected one) is a vertical list of `ListItem` rows: page favicon (16px; Kit `Globe` until
   one arrives; Kit `Spinner` while loading) + truncated title ("New tab" for a blank page) + an

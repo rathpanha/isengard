@@ -7241,4 +7241,43 @@ fn browser_tabs_pin_and_the_page_menu_runs_its_entries(cx: &mut TestAppContext) 
     });
     let copied = cx.read(|cx| cx.read_from_clipboard().and_then(|c| c.text()));
     assert_eq!(copied.as_deref(), Some("https://a.test/x"));
+
+    // DevTools dock beside the page while the host says they are open.
+    h.with_app(cx, |app, window, cx| {
+        let browser = app.browser.clone().expect("browser view");
+        browser.update(cx, |view, cx| {
+            view.handle(Msg::Event(Event::DevTools { open: true }), window, cx);
+            assert!(view.devtools_open());
+        });
+    });
+    // Drawing a frame with the pane open must work; it has its own close button.
+    assert!(h.has("browser-engine", cx));
+    assert!(h.has("browser-devtools-close", cx));
+    h.with_app(cx, |app, window, cx| {
+        let browser = app.browser.clone().expect("browser view");
+        browser.update(cx, |view, cx| {
+            view.handle(Msg::Event(Event::DevTools { open: false }), window, cx);
+            assert!(!view.devtools_open());
+        });
+    });
+    assert!(h.has("browser-engine", cx));
+    assert!(!h.has("browser-devtools-close", cx));
+
+    // Mobile view follows the host and keeps the toolbar drawing.
+    assert!(h.has("browser-mobile", cx));
+    h.with_app(cx, |app, window, cx| {
+        let browser = app.browser.clone().expect("browser view");
+        browser.update(cx, |view, cx| {
+            view.handle(Msg::Event(Event::Mobile { on: true }), window, cx);
+            assert!(view.mobile());
+        });
+    });
+    assert!(h.has("browser-mobile", cx));
+    h.with_app(cx, |app, window, cx| {
+        let browser = app.browser.clone().expect("browser view");
+        browser.update(cx, |view, cx| {
+            view.handle(Msg::Event(Event::Mobile { on: false }), window, cx);
+            assert!(!view.mobile());
+        });
+    });
 }
