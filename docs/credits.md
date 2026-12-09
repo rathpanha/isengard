@@ -58,6 +58,7 @@ License: [`assets/icons/material/LICENSE`](../assets/icons/material/LICENSE).
 | Project | Who | License | How we use it |
 | --- | --- | --- | --- |
 | [xcap](https://github.com/nashaofu/xcap) | [nashaofu](https://github.com/nashaofu) | Apache-2.0 | Display / window capture for the screenshot tool (macOS, Windows) |
+| [ashpd](https://github.com/bilelmoussaoui/ashpd) | [Bilal Elmoussaoui](https://github.com/bilelmoussaoui) | MIT | xdg-desktop-portal Screenshot dialog for the screenshot tool (Linux) |
 
 ## JS runtime (not linked into the binary)
 

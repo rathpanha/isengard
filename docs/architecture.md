@@ -315,8 +315,8 @@ src/
 │   ├── render.rs        title/sidebar/editor/status-bar paint + `Render`
 │   ├── welcome.rs       welcome screen (start actions + recent folders)
 │   └── ui_tests.rs      headless `#[gpui_kit::test]` coverage (Harness)
-├── screenshot.rs        screen capture (`xcap`, macOS + Windows only; Linux stub —
-│                        it links pipewire unconditionally) + `flatten` / `crop` /
+├── screenshot.rs        screen capture (`xcap`, macOS + Windows; Linux uses the
+│                        xdg-desktop-portal via `ashpd`, region only) + `flatten` / `crop` /
 │                        `to_png` on `RgbaImage`; no GPUI
 ├── update.rs            release lookup (GitHub API), install-kind detection,
 │                        asset pick, download + minisign/SHA-256 verify,

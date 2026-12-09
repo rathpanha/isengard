@@ -1,10 +1,12 @@
 //! Screen capture and the pixel edits (pen, crop, PNG) behind the screenshot
 //! tool. No GPUI in here — the UI lives in `app/screenshot.rs`.
 //!
-//! Capture uses `xcap` on macOS / Windows. Linux has no backend: `xcap` links
-//! pipewire there unconditionally (libpipewire-dev + clang at build time), so
-//! the Linux functions report "not supported" instead.
-// ponytail: Linux stub; upgrade path is enabling xcap there once CI installs pipewire.
+//! Capture uses `xcap` on macOS / Windows. On Linux `xcap` links pipewire
+//! unconditionally (libpipewire-dev + clang at build time), and Wayland won't
+//! let an app list or grab other windows anyway, so Linux only offers the
+//! xdg-desktop-portal Screenshot dialog (the desktop's own screen / window /
+//! region picker) via `capture_region`.
+// ponytail: Linux has no display / window lists; upgrade = xcap once CI installs pipewire.
 
 use std::io::Cursor;
 
@@ -139,21 +141,22 @@ mod backend {
 mod backend {
     use super::*;
 
+    /// Linux: only the portal picker (`capture_region`); other Unixes: nothing.
     pub fn supported() -> bool {
-        false
+        cfg!(target_os = "linux")
     }
 
     fn unsupported<T>() -> Result<T> {
         Err(anyhow::anyhow!(
-            "screenshots are not supported on this platform yet"
+            "this capture mode is not supported on this platform"
         ))
     }
 
     pub fn list_displays() -> Result<Vec<DisplayInfo>> {
-        unsupported()
+        Ok(Vec::new())
     }
     pub fn list_windows() -> Result<Vec<WindowInfo>> {
-        unsupported()
+        Ok(Vec::new())
     }
     pub fn capture_display(_: u32) -> Result<RgbaImage> {
         unsupported()
@@ -165,11 +168,11 @@ mod backend {
 
 pub use backend::{capture_display, capture_window, list_displays, list_windows, supported};
 
-/// Rectangle selection is the OS's own UI (macOS only for now).
+/// Rectangle selection is the OS's own UI (macOS, and Linux via the portal).
 // ponytail: Windows could use `ms-screenclip:` (result lands on the clipboard,
 // no file) — needs a Windows machine to build and test.
 pub const fn region_supported() -> bool {
-    cfg!(target_os = "macos")
+    cfg!(any(target_os = "macos", target_os = "linux"))
 }
 
 /// Native region capture: macOS `screencapture -i -s` draws its own dimmed
@@ -196,7 +199,32 @@ pub fn capture_region() -> Result<Option<RgbaImage>> {
     Ok(Some(img?.to_rgba8()))
 }
 
-#[cfg(not(target_os = "macos"))]
+/// Linux: the xdg-desktop-portal Screenshot dialog (GNOME / KDE / ... show their
+/// own picker). Blocks until the user finishes; `None` = cancelled.
+#[cfg(target_os = "linux")]
+pub fn capture_region() -> Result<Option<RgbaImage>> {
+    use ashpd::desktop::screenshot::Screenshot;
+    let uri = match futures::executor::block_on(async {
+        Screenshot::request()
+            .interactive(true)
+            .send()
+            .await?
+            .response()
+    }) {
+        Ok(shot) => shot.uri().clone(),
+        Err(ashpd::Error::Response(ashpd::desktop::ResponseError::Cancelled)) => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    let path = url::Url::parse(uri.as_str())?
+        .to_file_path()
+        .map_err(|()| anyhow::anyhow!("portal returned a non-file URI: {uri}"))?;
+    let img = image::open(&path);
+    // The portal writes into the user's Pictures folder; this one is ours to drop.
+    _ = std::fs::remove_file(&path);
+    Ok(Some(img?.to_rgba8()))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub fn capture_region() -> Result<Option<RgbaImage>> {
     Err(anyhow::anyhow!(
         "region capture is not supported on this platform yet"

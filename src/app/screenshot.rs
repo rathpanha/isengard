@@ -93,6 +93,9 @@ impl IsengardApp {
                             .child("Screenshots are not supported on this platform yet."),
                     );
                 }
+                // Linux (Wayland) can't list other displays / windows; the portal
+                // dialog picks the target instead.
+                let lists_targets = !cfg!(target_os = "linux");
                 // One capture row; closes the popover, then starts the capture.
                 let row = |id: SharedString, icon: LucideIcon, label: String, target: Target| {
                     let (app, popover) = (app.clone(), popover.clone());
@@ -116,45 +119,51 @@ impl IsengardApp {
                         col.child(heading("Region")).child(row(
                             "shot-region".into(),
                             LucideIcon::Scan,
-                            "Draw a rectangle".into(),
+                            if cfg!(target_os = "linux") {
+                                "Choose with the system dialog".into()
+                            } else {
+                                "Draw a rectangle".into()
+                            },
                             Target::Region,
                         ))
                     })
-                    .child(heading("Display"))
-                    .children(displays.iter().map(|d| {
-                        row(
-                            format!("shot-display-{}", d.id).into(),
-                            LucideIcon::Monitor,
-                            d.label.clone(),
-                            Target::Display(d.id),
-                        )
-                    }))
-                    .child(heading("Window"))
-                    .child(
-                        v_flex()
-                            .w_full()
-                            .items_start()
-                            .max_h(px(200.))
-                            .when(windows.len() > 6, |col| col.h(px(200.)))
-                            .overflow_y_scrollbar()
-                            .when(windows.is_empty(), |col| {
-                                col.child(
-                                    div()
-                                        .px_2()
-                                        .text_sm()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child("No windows found"),
-                                )
-                            })
-                            .children(windows.iter().map(|w| {
+                    .when(lists_targets, |col| {
+                        col.child(heading("Display"))
+                            .children(displays.iter().map(|d| {
                                 row(
-                                    format!("shot-window-{}", w.id).into(),
-                                    LucideIcon::AppWindow,
-                                    w.label.clone(),
-                                    Target::Window(w.id),
+                                    format!("shot-display-{}", d.id).into(),
+                                    LucideIcon::Monitor,
+                                    d.label.clone(),
+                                    Target::Display(d.id),
                                 )
-                            })),
-                    )
+                            }))
+                            .child(heading("Window"))
+                            .child(
+                                v_flex()
+                                    .w_full()
+                                    .items_start()
+                                    .max_h(px(200.))
+                                    .when(windows.len() > 6, |col| col.h(px(200.)))
+                                    .overflow_y_scrollbar()
+                                    .when(windows.is_empty(), |col| {
+                                        col.child(
+                                            div()
+                                                .px_2()
+                                                .text_sm()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child("No windows found"),
+                                        )
+                                    })
+                                    .children(windows.iter().map(|w| {
+                                        row(
+                                            format!("shot-window-{}", w.id).into(),
+                                            LucideIcon::AppWindow,
+                                            w.label.clone(),
+                                            Target::Window(w.id),
+                                        )
+                                    })),
+                            )
+                    })
                     .child(heading("Delay"))
                     .child(h_flex().gap_1().px_1().children(DELAYS.iter().map(|&secs| {
                         let app = app.clone();

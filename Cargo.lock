@@ -4001,6 +4001,7 @@ dependencies = [
  "aho-corasick",
  "alacritty_terminal",
  "anyhow",
+ "ashpd 0.13.13",
  "base64 0.22.1",
  "block2 0.6.2",
  "cc",

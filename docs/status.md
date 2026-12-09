@@ -608,7 +608,7 @@ What works today:
   reopens via `session/load` (history replays). Verified end to end against
   the real adapter on Linux (read + shell tool turn; load replays and the
   model keeps context; resume does not replay).
-- **Screenshot (macOS, Windows):** camera button on the left of the status bar
+- **Screenshot (macOS, Windows, Linux):** camera button on the left of the status bar
   → popover with **Region** (macOS only), **Display** and **Window** rows
   (left-aligned) plus a **Delay**
   (None / 3s / 5s / 10s, kept in memory only). During a delay the button shows
@@ -625,15 +625,22 @@ What works today:
   Esc cancels and opens nothing. With a delay, the countdown runs first and
   the selection UI appears after it. **macOS only** — on Windows the row is
   hidden (`ms-screenclip:` would work but needs a Windows machine to build and
-  test); the selection UI itself has not been run by hand. Menu rows are `java_menu::menu_row` (Kit's label `Button` centres its text).
+  test); the selection UI itself has not been run by hand. **Linux** shows only
+  **Region → Choose with the system dialog**: it calls the xdg-desktop-portal
+  Screenshot API (`ashpd`, interactive) so the desktop's own screen / window /
+  region picker appears; Display and Window lists are hidden (Wayland can't
+  enumerate them). The portal's file is read and deleted. Checked: the portal
+  is present on GNOME / Wayland and the build + tests pass; the dialog itself
+  was not driven by hand. Menu rows are `java_menu::menu_row` (Kit's label `Button` centres its text).
 On macOS Window rows only list apps with a Dock icon (the Dock, Notification
 Center, Control Center etc. are background apps and are left out) and skip
 minimized, tiny and untitled
   windows. Capture is `xcap` (`src/screenshot.rs`, pixel work
   unit-tested; `app/screenshot.rs`, UI test
   `screenshot_menu_sets_delay_and_editor_copies_an_image`). Gaps: **Linux has no
-  capture** (the menu says so — `xcap` links pipewire there, which needs
-  `libpipewire-dev` + clang in the Linux build); macOS needs the Screen
+  Display / Window capture** (`xcap` links pipewire there, which needs
+  `libpipewire-dev` + clang in the Linux build; other Unixes still show "not
+  supported"); macOS needs the Screen
   Recording permission (a build run with `cargo run` is granted to the terminal
   app, and without it the shot shows only the wallpaper); a fixed 250 ms pause
   before every capture hides the closed menu, so the editor itself is visible

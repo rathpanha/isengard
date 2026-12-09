@@ -57,9 +57,9 @@ base64 = "0.22"
 sha2 = "0.10"
 minisign-verify = "0.2"
 
-# Screenshot capture (displays / windows). Not on Linux: xcap links pipewire
-# there unconditionally (libpipewire-dev + clang at build time) — see
-# `src/screenshot.rs`, where Linux gets a stub.
+# Screenshot capture (displays / windows). Not xcap on Linux: it links pipewire
+# there unconditionally (libpipewire-dev + clang at build time). Linux goes
+# through the xdg-desktop-portal Screenshot API instead — see `src/screenshot.rs`.
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 xcap = "0.9.11"
 
@@ -87,6 +87,9 @@ wayland-client = "0.31"
 wayland-backend = { version = "0.3", features = ["client_system"] }
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 raw-window-handle = "0.6"
+# Screenshot via the xdg-desktop-portal. Same version / runtime as gpui-base's
+# own ashpd, so no extra crates build.
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "screenshot"] }
 
 [build-dependencies]
 embed-resource = "3"
