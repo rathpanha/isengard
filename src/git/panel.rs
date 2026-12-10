@@ -143,6 +143,9 @@ struct RepoSection {
     changes_expanded: bool,
     /// `rel_path` values included in the next commit / Suggest.
     selected: HashSet<String>,
+    /// Every `rel_path` seen so far: a change not in here is new, and new
+    /// changes start selected (a file the user unticked stays unticked).
+    known: HashSet<String>,
 }
 
 pub struct GitPanel {
@@ -242,8 +245,15 @@ impl GitPanel {
             } else {
                 self.collapsed.remove(&repo.root);
             }
+            // An empty saved selection (the old default) means "never chose":
+            // treat every change as new so all of them start selected.
+            let known = if repo.selected.is_empty() {
+                HashSet::new()
+            } else {
+                section.known.clone()
+            };
             section.selected = merge_selection(
-                Some(repo.selected.iter().cloned().collect()),
+                Some((repo.selected.iter().cloned().collect(), known)),
                 &section.status.changes,
             );
             let draft = repo.message.clone();
@@ -331,7 +341,8 @@ impl GitPanel {
         cx: &mut Context<Self>,
     ) {
         let mut old_messages: HashMap<PathBuf, String> = HashMap::new();
-        let mut old_selection: HashMap<PathBuf, HashSet<String>> = HashMap::new();
+        let mut old_selection: HashMap<PathBuf, (HashSet<String>, HashSet<String>)> =
+            HashMap::new();
         let mut old_floor_h: HashMap<PathBuf, Pixels> = HashMap::new();
         for section in &self.sections {
             self.expanded
@@ -340,7 +351,10 @@ impl GitPanel {
                 section.status.root.clone(),
                 section.message.read(cx).value().to_string(),
             );
-            old_selection.insert(section.status.root.clone(), section.selected.clone());
+            old_selection.insert(
+                section.status.root.clone(),
+                (section.selected.clone(), section.known.clone()),
+            );
             old_floor_h.insert(section.status.root.clone(), section.message_floor_h);
         }
         let pending = self.pending_session_ui.take().unwrap_or_default();
@@ -380,10 +394,21 @@ impl GitPanel {
             }
             let changes_expanded = self.expanded.get(&status.root).copied().unwrap_or(true);
             let selected = if let Some(ui) = pending_ui {
-                merge_selection(Some(ui.selected.iter().cloned().collect()), &status.changes)
+                // Saved selection: only files that were saved as picked count;
+                // an empty one means "never chose", so everything starts selected.
+                let known = if ui.selected.is_empty() {
+                    HashSet::new()
+                } else {
+                    status.changes.iter().map(|c| c.rel_path.clone()).collect()
+                };
+                merge_selection(
+                    Some((ui.selected.iter().cloned().collect(), known)),
+                    &status.changes,
+                )
             } else {
                 merge_selection(old_selection.remove(&status.root), &status.changes)
             };
+            let known = status.changes.iter().map(|c| c.rel_path.clone()).collect();
             let message_floor_h = pending_ui
                 .map(|ui| px(ui.message_floor_h))
                 .or_else(|| old_floor_h.remove(&status.root))
@@ -410,6 +435,7 @@ impl GitPanel {
                 busy: None,
                 changes_expanded,
                 selected,
+                known,
             });
         }
         self.sections = sections;
@@ -549,6 +575,14 @@ impl GitPanel {
             .find(|s| s.status.root == root)
             .map(|s| s.message.read(cx).value().to_string())
             .unwrap_or_default()
+    }
+
+    /// `(changed files, ticked files)` of the first section (selection UI tests).
+    #[cfg(test)]
+    pub fn selection_for_test(&self) -> Option<(usize, usize)> {
+        self.sections
+            .first()
+            .map(|s| (s.status.changes.len(), s.selected.len()))
     }
 
     /// `(label, branch)` per section (header layout UI tests).
@@ -1695,18 +1729,20 @@ impl Render for GitPanel {
     }
 }
 
+/// The selection after a refresh. `prev` is the earlier (selected, known)
+/// pair: a change already known keeps its tick state, a new one (or any change
+/// when there is no `prev`) starts selected.
 fn merge_selection(
-    prev_selected: Option<HashSet<String>>,
+    prev: Option<(HashSet<String>, HashSet<String>)>,
     changes: &[GitChange],
 ) -> HashSet<String> {
-    // Default: nothing selected. Across refresh, keep only still-present picks.
-    let Some(prev_sel) = prev_selected else {
-        return HashSet::new();
+    let Some((selected, known)) = prev else {
+        return changes.iter().map(|c| c.rel_path.clone()).collect();
     };
     changes
         .iter()
         .map(|c| c.rel_path.clone())
-        .filter(|rel| prev_sel.contains(rel))
+        .filter(|rel| selected.contains(rel) || !known.contains(rel))
         .collect()
 }
 
@@ -1881,9 +1917,48 @@ fn render_change_row(
 #[cfg(test)]
 mod tests {
     use super::{
-        commit_auto_h, commit_auto_max_h, commit_display_h, commit_manual_max_h, commit_min_h,
+        GitChange, commit_auto_h, commit_auto_max_h, commit_display_h, commit_manual_max_h,
+        commit_min_h, merge_selection,
     };
     use gpui_kit::px;
+    use std::collections::HashSet;
+
+    fn changes(names: &[&str]) -> Vec<GitChange> {
+        names
+            .iter()
+            .map(|n| GitChange {
+                path: n.into(),
+                rel_path: (*n).to_owned(),
+                old_rel_path: None,
+                status: 'M',
+            })
+            .collect()
+    }
+
+    fn set(names: &[&str]) -> HashSet<String> {
+        names.iter().map(|n| (*n).to_owned()).collect()
+    }
+
+    #[test]
+    fn first_load_selects_every_change() {
+        assert_eq!(
+            merge_selection(None, &changes(&["a", "b"])),
+            set(&["a", "b"])
+        );
+    }
+
+    #[test]
+    fn refresh_keeps_unticked_files_unticked_and_selects_new_ones() {
+        let prev = Some((set(&["a"]), set(&["a", "b"]))); // b was unticked
+        let now = changes(&["a", "b", "c"]);
+        assert_eq!(merge_selection(prev, &now), set(&["a", "c"]));
+    }
+
+    #[test]
+    fn refresh_drops_files_that_are_gone() {
+        let prev = Some((set(&["a", "b"]), set(&["a", "b"])));
+        assert_eq!(merge_selection(prev, &changes(&["b"])), set(&["b"]));
+    }
 
     #[test]
     fn commit_display_h_auto_then_floor() {

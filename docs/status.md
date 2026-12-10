@@ -442,7 +442,8 @@ What works today:
   (debounced; skipped for buffers >512 KiB).
 - **Source Control:** CLI `git`; stacked multi-root repos (flush sections,
   border only between repos); checkboxes for commit selection (select-all
-  + per-file); commit box height auto 1→6 rows + drag floor to 20; Suggest
+  + per-file; every change starts ticked, a file you untick stays unticked across
+  refreshes, new files arrive ticked); commit box height auto 1→6 rows + drag floor to 20; Suggest
   is one `PencilSparkles` menu (Generate heuristic / Claude / Cursor;
   AI throwaway session, no heuristic fallback on AI failure; scrub drops
   Co-Authored-By / Generated-with / Claude-Session trailers) / Commit from

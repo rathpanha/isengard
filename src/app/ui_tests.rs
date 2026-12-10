@@ -7147,3 +7147,35 @@ fn quit_from_the_menu_still_quits_after_a_cancelled_close(cx: &mut TestAppContex
         assert!(!app.close_only);
     });
 }
+
+#[gpui_kit::test]
+fn git_panel_selects_every_change_of_a_real_repo(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    let folder = h.folder("proj");
+    let git = |args: &[&str]| {
+        let ok = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&folder)
+            .status()
+            .expect("git runs")
+            .success();
+        assert!(ok, "git {args:?}");
+    };
+    git(&["init", "-q"]);
+    std::fs::write(folder.join("a.txt"), "a").unwrap();
+    std::fs::write(folder.join("b.txt"), "b").unwrap();
+    h.open_folder(&folder, cx);
+    h.with_app(cx, |app, window, cx| {
+        app.on_show_git(&super::ShowGit, window, cx)
+    });
+    h.wait_for(cx, "both changes listed", |cx| {
+        h.app.read_with(cx, |app, cx| {
+            app.git
+                .read(cx)
+                .selection_for_test()
+                .is_some_and(|(n, _)| n == 2)
+        })
+    });
+    let counts = cx.read(|cx| h.app.read(cx).git.read(cx).selection_for_test());
+    assert_eq!(counts, Some((2, 2)), "all changes start selected");
+}
