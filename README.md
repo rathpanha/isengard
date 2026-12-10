@@ -26,8 +26,6 @@ Ships for **Linux** (`.deb`, `.rpm`, and a binary tarball), **macOS** (universal
   Maven and Gradle tasks, and a Services menu that starts, stops and restarts
   your `main` classes with their own environment variables (secrets masked).
   Quick fixes on `Alt+Enter`, per-type file icons, and Windows-aware Stop.
-  **New Java Project…** on the welcome page starts a Maven or Gradle project
-  (name, group, folder) and opens it.
 - **The rest of the daily loop** — multi-tab terminal (tabs in a resizable
   vertical list, with a choice of shell such as Git Bash or PowerShell),
   project search, and Source Control with stacked multi-root repos, all in

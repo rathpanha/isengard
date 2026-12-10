@@ -11,7 +11,7 @@ use gpui_kit::component::{
 use gpui_kit::*;
 
 use super::{
-    IsengardApp, NewFile, NewJavaProject, NewWorkspace, OpenFile, OpenFolder, OpenWorkspace,
+    IsengardApp, NewFile, NewWorkspace, OpenFile, OpenFolder, OpenWorkspace,
 };
 
 #[derive(Clone, Copy)]
@@ -130,18 +130,6 @@ pub(super) fn render(app: &IsengardApp, cx: &mut Context<IsengardApp>) -> AnyEle
                                                 .on_click(|_, window, cx| {
                                                     window
                                                         .dispatch_action(Box::new(NewWorkspace), cx)
-                                                }),
-                                        )
-                                        .child(
-                                            Button::new("welcome-new-java-project")
-                                                .link()
-                                                .icon(IconName::Plus)
-                                                .label("New Java Project…")
-                                                .on_click(|_, window, cx| {
-                                                    window.dispatch_action(
-                                                        Box::new(NewJavaProject),
-                                                        cx,
-                                                    )
                                                 }),
                                         ),
                                 )

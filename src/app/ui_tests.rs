@@ -6820,21 +6820,6 @@ fn screenshot_menu_sets_delay_and_editor_copies_an_image(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
-fn new_java_project_dialog_opens_toggles_tool_and_refuses_an_empty_name(cx: &mut TestAppContext) {
-    let h = Harness::new(cx);
-    // The welcome page button goes through action dispatch, like a user click.
-    h.click("welcome-new-java-project", cx);
-    assert!(h.has("new-java-create", cx));
-    assert!(h.has("new-java-browse", cx));
-    h.click("new-java-gradle", cx);
-    // No name typed: Create reports an error and keeps the dialog open.
-    h.click("new-java-create", cx);
-    assert!(h.has("new-java-create", cx), "dialog stays open on error");
-    h.click("new-java-cancel", cx);
-    assert!(!h.has("new-java-create", cx), "Cancel closes the dialog");
-}
-
-#[gpui_kit::test]
 fn closing_the_window_removes_it_without_quitting_the_app(cx: &mut TestAppContext) {
     let h = Harness::new(cx);
     assert_eq!(cx.update(|cx| cx.windows().len()), 1);

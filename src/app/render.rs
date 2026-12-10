@@ -1379,7 +1379,6 @@ impl Render for IsengardApp {
             .font_family(cx.theme().font_family.clone())
             .on_action(cx.listener(Self::on_new_file))
             .on_action(cx.listener(Self::on_new_workspace))
-            .on_action(cx.listener(Self::on_new_java_project))
             .on_action(cx.listener(Self::on_open_folder))
             .on_action(cx.listener(Self::on_open_file))
             .on_action(cx.listener(Self::on_open_workspace))
