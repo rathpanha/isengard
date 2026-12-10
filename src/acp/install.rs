@@ -39,22 +39,17 @@ fn cursor_dir(root: &Path) -> PathBuf {
     root.join("cursor")
 }
 
-/// `node_modules/.bin/claude-agent-acp` under `root` (may not exist).
+/// The adapter's entry script under `root` (may not exist).
 ///
-/// Windows: bun writes an `.exe` shim (plus a `.bunx` file) there, npm a
-/// `.cmd`; use whichever exists.
+/// Deliberately not `node_modules/.bin/*`: on fresh Windows installs bun can
+/// exit 0 and leave `.bin` empty. The package's own `dist/index.js` (the
+/// `bin` target) is always there, and `run_on_bun` launches it directly.
 pub fn claude_bin_in(root: &Path) -> PathBuf {
-    let bin = claude_dir(root).join("node_modules").join(".bin");
-    if cfg!(windows) {
-        let candidates = ["exe", "cmd"].map(|ext| bin.join(format!("{CLAUDE_BIN}.{ext}")));
-        let first = candidates[0].clone();
-        return candidates
-            .into_iter()
-            .chain([bin.join(CLAUDE_BIN)])
-            .find(|p| p.is_file())
-            .unwrap_or(first);
-    }
-    bin.join(CLAUDE_BIN)
+    claude_dir(root)
+        .join("node_modules")
+        .join(CLAUDE_PACKAGE)
+        .join("dist")
+        .join("index.js")
 }
 
 /// `cursor-agent` launcher under `root` (may not exist).
@@ -83,8 +78,8 @@ pub fn install_claude_in(root: &Path) -> Result<(), String> {
     if bin.is_file() {
         Ok(())
     } else {
-        let dir = bin.parent().unwrap_or(&bin);
-        let found: Vec<String> = fs::read_dir(dir)
+        let dir = claude_dir(root).join("node_modules");
+        let found: Vec<String> = fs::read_dir(&dir)
             .map(|entries| {
                 entries
                     .flatten()
@@ -93,7 +88,8 @@ pub fn install_claude_in(root: &Path) -> Result<(), String> {
             })
             .unwrap_or_default();
         Err(format!(
-            "bun add succeeded but `{CLAUDE_BIN}` is missing under node_modules/.bin (found: {})",
+            "bun add succeeded but {} is missing (node_modules has: {})",
+            bin.display(),
             if found.is_empty() {
                 "nothing".into()
             } else {
@@ -265,10 +261,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn claude_bin_lives_under_node_modules_bin() {
+    fn claude_entry_is_the_package_script_not_a_bin_shim() {
         let bin = claude_bin_in(Path::new("/data/agents"));
-        assert!(bin.starts_with("/data/agents/claude/node_modules/.bin"));
-        assert!(bin.to_string_lossy().contains(CLAUDE_BIN));
+        assert!(bin.starts_with("/data/agents/claude/node_modules"));
+        assert!(!bin.components().any(|c| c.as_os_str() == ".bin"));
+        assert!(bin.ends_with("dist/index.js"));
+    }
+
+    /// Network: `cargo test claude_adapter_installs_app_locally -- --ignored`
+    #[test]
+    #[ignore]
+    fn claude_adapter_installs_app_locally() {
+        let tmp = tempfile::tempdir().unwrap();
+        install_claude_in(tmp.path()).unwrap();
+        assert!(claude_bin_in(tmp.path()).is_file());
     }
 
     #[test]
