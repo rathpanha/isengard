@@ -346,7 +346,8 @@ impl ShotEditor {
             base,
             shown,
             strokes: Vec::new(),
-            tool: Tool::None,
+            // Marking up is what the editor is mostly for: start drawing at once.
+            tool: Tool::Pen,
             sel: None,
             dragging: false,
             fit,
@@ -371,10 +372,7 @@ impl ShotEditor {
                     return;
                 }
                 match png {
-                    Ok(png) => cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(
-                        ImageFormat::Png,
-                        png,
-                    ))),
+                    Ok(png) => copy_png(png, cx),
                     Err(err) => log::warn!("screenshot clipboard: {err:#}"),
                 }
             })
@@ -464,10 +462,7 @@ impl ShotEditor {
         self.copy_gen += 1; // supersede any background write still encoding
         match shot::to_png(&self.flattened()) {
             Ok(png) => {
-                cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(
-                    ImageFormat::Png,
-                    png,
-                )));
+                copy_png(png, cx);
                 window.close_dialog(cx);
                 notify_success("Screenshot copied to clipboard", window, cx);
             }
@@ -652,5 +647,31 @@ fn target_name(target: Target) -> &'static str {
         Target::Display(_) => "display",
         Target::Window(_) => "window",
         Target::Region => "region",
+    }
+}
+
+/// Puts a PNG on the clipboard. On Linux / Wayland `wl-copy` goes first (see
+/// `shot::copy_png_with_wl_copy`); GPUI's own write follows and takes over
+/// whenever the window is allowed to own the clipboard.
+fn copy_png(png: Vec<u8>, cx: &mut App) {
+    #[cfg(target_os = "linux")]
+    if !shot::copy_png_with_wl_copy(&png) {
+        log::info!("screenshot clipboard: wl-copy unavailable, using the app's own write");
+    }
+    cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(
+        ImageFormat::Png,
+        png,
+    )));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ShotEditor, Tool};
+    use image::RgbaImage;
+
+    #[test]
+    fn editor_opens_with_the_pen_selected() {
+        let base = RgbaImage::from_pixel(4, 4, image::Rgba([0, 0, 0, 255]));
+        assert!(ShotEditor::new(base, (100., 100.)).tool == Tool::Pen);
     }
 }

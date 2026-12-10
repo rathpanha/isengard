@@ -7095,7 +7095,6 @@ fn screenshot_menu_sets_delay_and_editor_copies_an_image(cx: &mut TestAppContext
         "capture lands on the clipboard by itself"
     );
     cx.update(|cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("x".into())));
-    h.click("shot-pen", cx);
     h.click("shot-copy", cx);
 
     let copied = cx.read(|cx| cx.read_from_clipboard());

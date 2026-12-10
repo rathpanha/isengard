@@ -631,7 +631,7 @@ What works today:
   (left-aligned) plus a **Delay**
   (None / 3s / 5s / 10s, kept in memory only). During a delay the button shows
   the seconds left; clicking it cancels. After the capture a **Screenshot**
-  dialog opens with **Pen** (fixed red, drag to draw), **Undo** (last stroke),
+  dialog opens with **Pen** (fixed red, drag to draw; selected when the editor opens), **Undo** (last stroke),
   **Crop** (drag a rectangle → Apply crop). The image is **copied to the OS
   clipboard automatically** on capture and again after every edit (stroke
   finished, Undo, Apply crop); the PNG encode runs off the UI thread and a

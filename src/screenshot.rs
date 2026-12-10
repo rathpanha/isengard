@@ -260,6 +260,47 @@ pub fn capture_region() -> Result<Option<RgbaImage>> {
     ))
 }
 
+/// Puts a PNG on the Wayland clipboard through `wl-copy` (wl-clipboard).
+/// Wayland only lets a window set the clipboard while it has focus and a recent
+/// key / click, and GPUI silently skips the write otherwise — which is the case
+/// after a tray-started capture. `wl-copy` does not depend on our focus.
+/// `false` when not on Wayland or `wl-copy` is not installed.
+#[cfg(target_os = "linux")]
+pub fn copy_png_with_wl_copy(png: &[u8]) -> bool {
+    use std::io::Write as _;
+    use std::process::{Command, Stdio};
+    if std::env::var_os("WAYLAND_DISPLAY").is_none() {
+        return false;
+    }
+    let Ok(mut child) = Command::new("wl-copy")
+        .args(["--type", "image/png"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    let wrote = child
+        .stdin
+        .take()
+        .is_some_and(|mut stdin| stdin.write_all(png).is_ok());
+    // wl-copy forks into the background to serve the selection once it has the
+    // data; if the compositor never gives it focus it would wait forever, so
+    // give up on it after a few seconds.
+    std::thread::spawn(move || {
+        for _ in 0..50 {
+            if child.try_wait().is_ok_and(|s| s.is_some()) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        _ = child.kill();
+        _ = child.wait();
+    });
+    wrote
+}
+
 /// Stamps every stroke onto `img` (filled discs along each segment).
 pub fn flatten(img: &mut RgbaImage, strokes: &[Stroke]) {
     for s in strokes {
