@@ -2,36 +2,34 @@
 use super::tab::conflict_side_to_hunk;
 use super::tab::{DiffKind, TabBody};
 use super::*;
-use crate::acp::{BuiltinAgent, builtin_agent};
+use crate::acp::CLAUDE_AGENT_NAME;
 use crate::git::build_commit_suggest_prompt;
 
 impl IsengardApp {
-    /// AI Suggest via Claude or Cursor (throwaway session). No heuristic fallback.
+    /// AI Suggest via the Agent panel's agent (throwaway session). No heuristic fallback.
     ///
-    /// If that agent is not Ready yet, switch the Agent panel to it and queue
+    /// If the agent is not Ready yet, show the Agent panel, start it and queue
     /// until [`Self::sync_git_agent_ready`] sees `can_suggest_commit`.
     pub(super) fn suggest_git_commit_ai(
         &mut self,
         root: PathBuf,
         paths: Vec<String>,
-        agent: BuiltinAgent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.try_run_commit_suggest(&root, &paths, agent, cx) {
+        if self.try_run_commit_suggest(&root, &paths, cx) {
             return;
         }
-        self.pending_commit_suggest = Some((root, paths, agent));
+        self.pending_commit_suggest = Some((root, paths));
         if !self.agent_visible {
             self.agent_visible = true;
             self.persist_session(cx);
         }
-        self.switch_builtin_agent(agent, window, cx);
+        if let Some(panel) = self.agent.clone() {
+            panel.update(cx, |panel, cx| panel.ensure_started(cx));
+        }
         notify_warning(
-            format!(
-                "Starting {} — Suggest will run when Ready",
-                agent.display_name()
-            ),
+            format!("Waiting for {CLAUDE_AGENT_NAME} — Suggest will run when Ready"),
             window,
             cx,
         );
@@ -43,15 +41,12 @@ impl IsengardApp {
         &mut self,
         root: &Path,
         paths: &[String],
-        agent: BuiltinAgent,
         cx: &mut Context<Self>,
     ) -> bool {
         let Some(panel) = self.agent.clone() else {
             return false;
         };
-        let ok = panel.read_with(cx, |p, _| {
-            builtin_agent(p.settings()) == Some(agent) && p.can_suggest_commit()
-        });
+        let ok = panel.read_with(cx, |p, _| p.can_suggest_commit());
         if !ok {
             return false;
         }
@@ -69,10 +64,10 @@ impl IsengardApp {
 
     /// Drain a queued Git Suggest once the chosen agent is Ready.
     pub(super) fn sync_git_agent_ready(&mut self, cx: &mut Context<Self>) {
-        let Some((root, paths, agent)) = self.pending_commit_suggest.clone() else {
+        let Some((root, paths)) = self.pending_commit_suggest.clone() else {
             return;
         };
-        if self.try_run_commit_suggest(&root, &paths, agent, cx) {
+        if self.try_run_commit_suggest(&root, &paths, cx) {
             self.pending_commit_suggest = None;
         }
     }

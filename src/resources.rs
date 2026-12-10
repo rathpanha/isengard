@@ -15,7 +15,7 @@ pub enum Bucket {
     Editor,
     /// A language server, by its key (`jdtls`, `rust-analyzer`, …).
     Server(String),
-    /// The Claude / Cursor agent subprocess.
+    /// The agent subprocess.
     Agent,
     /// A service / Maven / Gradle task tab (terminal tab id).
     Task(usize),
@@ -137,7 +137,7 @@ fn describe(p: &ProcInfo) -> String {
 
 fn agent_like(p: &ProcInfo) -> bool {
     let text = format!("{} {}", p.name, p.cmd).to_lowercase();
-    ["claude", "cursor", "codex", "acp"]
+    ["claude", "codex", "acp"]
         .iter()
         .any(|k| text.contains(k))
 }

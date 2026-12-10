@@ -16,7 +16,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 
-use crate::acp::BuiltinAgent;
+use crate::acp::CLAUDE_AGENT_NAME;
 use crate::file_tree::{material_icon, tree_icon};
 
 use crate::config::GitRepoSession;
@@ -108,11 +108,10 @@ pub enum GitPanelEvent {
         repo: PathBuf,
         count: usize,
     },
-    /// AI Suggest for selected paths via Claude or Cursor (throwaway session).
+    /// AI Suggest for selected paths via the Agent panel's agent (throwaway session).
     SuggestCommitAi {
         root: PathBuf,
         paths: Vec<String>,
-        agent: BuiltinAgent,
     },
     /// Worktree paths the user discarded — agent **N Files** cards should drop them.
     DiscardedPaths {
@@ -637,8 +636,8 @@ impl GitPanel {
         self.apply_heuristic_suggest(root, window, cx);
     }
 
-    /// Ask the app to AI-Suggest with Claude or Cursor (no heuristic fallback).
-    fn suggest_ai(&mut self, root: &Path, agent: BuiltinAgent, cx: &mut Context<Self>) {
+    /// Ask the app to AI-Suggest with the Agent panel's agent (no heuristic fallback).
+    fn suggest_ai(&mut self, root: &Path, cx: &mut Context<Self>) {
         let Some(section) = self.sections.iter().find(|s| s.status.root == root) else {
             return;
         };
@@ -652,7 +651,6 @@ impl GitPanel {
         cx.emit(GitPanelEvent::SuggestCommitAi {
             root: root.to_path_buf(),
             paths,
-            agent,
         });
     }
 
@@ -1390,72 +1388,56 @@ impl Render for GitPanel {
                                                                             ),
                                                                     )
                                                                 })
-                                                                .children(
-                                                                    [
-                                                                        BuiltinAgent::Claude,
-                                                                        BuiltinAgent::Cursor,
-                                                                    ]
-                                                                    .into_iter()
-                                                                    .map(|agent| {
-                                                                        let (
-                                                                            root,
-                                                                            git,
-                                                                            popover,
-                                                                        ) = (
-                                                                            root.clone(),
-                                                                            git.clone(),
-                                                                            popover.clone(),
-                                                                        );
-                                                                        ListItem::new(
-                                                                            SharedString::from(
-                                                                                format!(
-                                                                                    "git-suggest-ai-{}-{si}",
-                                                                                    agent.slot_id()
-                                                                                ),
+                                                                .child({
+                                                                    let (root, git, popover) = (
+                                                                        root.clone(),
+                                                                        git.clone(),
+                                                                        popover.clone(),
+                                                                    );
+                                                                    ListItem::new(
+                                                                        SharedString::from(
+                                                                            format!(
+                                                                                "git-suggest-ai-claude-{si}"
                                                                             ),
-                                                                        )
-                                                                        .cursor_pointer()
-                                                                        .on_click(
-                                                                            move |_, window, cx| {
-                                                                                dismiss(
-                                                                                    popover.clone(),
-                                                                                    window,
-                                                                                    cx,
-                                                                                );
-                                                                                _ = git.update(
-                                                                                    cx,
-                                                                                    |this, cx| {
-                                                                                        this.suggest_ai(
-                                                                                            &root,
-                                                                                            agent,
-                                                                                            cx,
-                                                                                        );
-                                                                                    },
-                                                                                );
-                                                                            },
-                                                                        )
-                                                                        .child(
-                                                                            h_flex()
-                                                                                .w_full()
-                                                                                .gap_1p5()
-                                                                                .items_center()
-                                                                                .child(material_icon(
-                                                                                    agent.icon_stem(),
-                                                                                    14.,
-                                                                                ))
-                                                                                .child(
-                                                                                    div()
-                                                                                        .flex_1()
-                                                                                        .min_w_0()
-                                                                                        .text_sm()
-                                                                                        .child(
-                                                                                            agent
-                                                                                                .display_name(),
-                                                                                        ),
-                                                                                ),
-                                                                        )
-                                                                    }),
-                                                                )
+                                                                        ),
+                                                                    )
+                                                                    .cursor_pointer()
+                                                                    .on_click(
+                                                                        move |_, window, cx| {
+                                                                            dismiss(
+                                                                                popover.clone(),
+                                                                                window,
+                                                                                cx,
+                                                                            );
+                                                                            _ = git.update(
+                                                                                cx,
+                                                                                |this, cx| {
+                                                                                    this.suggest_ai(
+                                                                                        &root, cx,
+                                                                                    );
+                                                                                },
+                                                                            );
+                                                                        },
+                                                                    )
+                                                                    .child(
+                                                                        h_flex()
+                                                                            .w_full()
+                                                                            .gap_1p5()
+                                                                            .items_center()
+                                                                            .child(material_icon(
+                                                                                "claude", 14.,
+                                                                            ))
+                                                                            .child(
+                                                                                div()
+                                                                                    .flex_1()
+                                                                                    .min_w_0()
+                                                                                    .text_sm()
+                                                                                    .child(
+                                                                                        CLAUDE_AGENT_NAME,
+                                                                                    ),
+                                                                            ),
+                                                                    )
+                                                                })
                                                         })
                                                         .into_any_element()
                                                 }

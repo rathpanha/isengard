@@ -667,7 +667,7 @@ pub fn scrub_commit_message(raw: &str) -> String {
     truncate_chars(&s, 4_000)
 }
 
-/// Drop Claude/Cursor attribution lines models habitually append.
+/// Drop model attribution lines (Claude, Cursor, …) that models habitually append.
 fn strip_attribution_trailers(s: &str) -> String {
     let mut out: Vec<&str> = s
         .lines()

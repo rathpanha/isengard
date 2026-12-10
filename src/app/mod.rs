@@ -315,9 +315,9 @@ pub struct IsengardApp {
     agents: HashMap<String, (Entity<AgentPanel>, Subscription)>,
     agent_visible: bool,
     agent_width: f32,
-    /// Git Suggest picked Claude/Cursor while that agent was not Ready — run
-    /// once [`sync_git_agent_ready`] sees `can_suggest_commit` on the match.
-    pending_commit_suggest: Option<(PathBuf, Vec<String>, crate::acp::BuiltinAgent)>,
+    /// Git Suggest picked while the agent was not Ready — run once
+    /// [`sync_git_agent_ready`] sees `can_suggest_commit`.
+    pending_commit_suggest: Option<(PathBuf, Vec<String>)>,
     /// Set once the user chose to quit despite unsaved changes.
     allow_quit: bool,
     /// The window's close button started this quit: `quit` then closes only
@@ -451,8 +451,8 @@ impl IsengardApp {
                 GitPanelEvent::ConfirmDiscardAll { repo, count } => {
                     this.confirm_git_discard_all(repo.clone(), *count, window, cx);
                 }
-                GitPanelEvent::SuggestCommitAi { root, paths, agent } => {
-                    this.suggest_git_commit_ai(root.clone(), paths.clone(), *agent, window, cx);
+                GitPanelEvent::SuggestCommitAi { root, paths } => {
+                    this.suggest_git_commit_ai(root.clone(), paths.clone(), window, cx);
                 }
                 GitPanelEvent::ToastError(msg) => {
                     notify_error(msg.clone(), window, cx);

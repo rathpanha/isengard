@@ -1,7 +1,7 @@
 //! Right Agent panel: show/hide, plus the agent's file and login requests.
 use super::tab::TabBody;
 use super::*;
-use crate::acp::{self, BuiltinAgent, launch_for_workspace, slice_lines, with_builtin};
+use crate::acp::{self, launch_for_workspace, slice_lines};
 use crate::agent::{Attachment, LineRange, line_at_offset};
 use crate::terminal::pty::TerminalCommand;
 
@@ -130,46 +130,6 @@ impl IsengardApp {
         cx.notify();
     }
 
-    /// Claude ↔ Cursor: remember the choice on this workspace session (not
-    /// global `agent.command`), remount under that slot, Install / connect.
-    pub(super) fn switch_builtin_agent(
-        &mut self,
-        agent: BuiltinAgent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(ws_key) = self.panel_scope_key() else {
-            return;
-        };
-        // Persist the outgoing slot's chats before remounting.
-        self.persist_session(cx);
-        self.set_workspace_agent(ws_key.as_str(), agent.slot_id());
-        let next = with_builtin(&self.config.agent, agent);
-        let key = acp::panel_key(&ws_key, &next);
-        let current_key = self.agent.as_ref().and_then(|a| self.agent_key(a));
-        if current_key.as_deref() == Some(key.as_str()) {
-            if let Some(panel) = self.agent.clone() {
-                panel.update(cx, |panel, cx| {
-                    panel.set_settings(next, cx);
-                    panel.begin_after_pick(cx);
-                });
-            }
-            self.persist_session(cx);
-            cx.notify();
-            return;
-        }
-        if let Some(old) = self.agent.take() {
-            old.update(cx, |agent, cx| agent.suspend(cx));
-        }
-        self.switch_agent_panel(window, cx);
-        if let Some(panel) = self.agent.clone() {
-            // User already chose — skip picker even when the slot has no chats.
-            panel.update(cx, |panel, cx| panel.begin_after_pick(cx));
-        }
-        self.persist_session(cx);
-        cx.notify();
-    }
-
     /// Where the agent and terminal run: workspace folders, else the active
     /// on-disk file's directory, else `$HOME` (untitled-only window).
     ///
@@ -204,14 +164,6 @@ impl IsengardApp {
         })
     }
 
-    /// Write `sessions.<key>.agent` (Claude / Cursor / custom slot id).
-    fn set_workspace_agent(&mut self, ws_key: &str, slot: &str) {
-        let mut session = self.config.session(ws_key).cloned().unwrap_or_default();
-        session.agent = Some(slot.to_owned());
-        self.config.put_session(ws_key.to_owned(), session);
-        self.config.save();
-    }
-
     /// After a workspace switch: park the old panel (its agent finishes any
     /// running turn, then stops) and bring up this workspace's panel, reusing
     /// it — transcript and all — if we were here before.
@@ -226,8 +178,7 @@ impl IsengardApp {
             .config
             .session(&ws_key)
             .and_then(|s| s.remembered_agent());
-        let (settings, awaiting_pick) =
-            launch_for_workspace(&self.config.agent, remembered.as_deref());
+        let settings = launch_for_workspace(&self.config.agent, remembered.as_deref());
         let key = acp::panel_key(&ws_key, &settings);
         let current_key = self.agent.as_ref().and_then(|a| self.agent_key(a));
         if current_key.as_deref() == Some(key.as_str()) {
@@ -262,7 +213,6 @@ impl IsengardApp {
                     chats: saved.chats,
                     active: saved.active,
                     prefs,
-                    awaiting_pick,
                 },
                 window,
                 cx,
@@ -366,7 +316,7 @@ impl IsengardApp {
             AgentPanelEvent::SettingsChanged => {
                 let settings = panel.read(cx).settings();
                 // Silent / subagent only — never persist launch `command` from
-                // the panel (Claude/Cursor choice lives on the workspace session).
+                // the panel (the agent choice lives on the workspace session).
                 self.config.agent.silent_model = settings.silent_model.clone();
                 self.config.agent.subagent_model = settings.subagent_model.clone();
                 self.config.save();
@@ -379,9 +329,6 @@ impl IsengardApp {
                         });
                     }
                 }
-            }
-            AgentPanelEvent::SwitchAgent(agent) if is_current => {
-                self.switch_builtin_agent(*agent, window, cx);
             }
             AgentPanelEvent::PermissionRequested if !is_current => {
                 let name = self

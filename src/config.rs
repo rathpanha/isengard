@@ -193,13 +193,13 @@ pub struct WorkspaceSession {
     /// Agent panel width (px) in `agent-split`.
     #[serde(default = "default_agent_width")]
     pub agent_width: f32,
-    /// Last built-in / custom agent chosen in this folder/workspace
-    /// (`claude`, `cursor-agent`, …). `None` → first-open picker (builtins).
-    /// Not `config.json` `agent.command` — that stays for custom/test launches.
+    /// Last agent used in this folder/workspace (`claude`, or a custom
+    /// command). `None` → Claude. Not `config.json` `agent.command` — that
+    /// stays for custom/test launches.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
     /// Agent chats for the default Claude slot (legacy flat fields). Other
-    /// agents (e.g. `cursor-agent`) live in [`Self::agent_slots`].
+    /// agents (e.g. `gemini`) live in [`Self::agent_slots`].
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub agent_chats: Vec<AgentChat>,
     /// Chat reopened when the panel connects (Claude slot).
@@ -208,7 +208,7 @@ pub struct WorkspaceSession {
     /// Composer Mode / Model / Effort / … last picked (Claude slot).
     #[serde(skip_serializing_if = "AgentPrefs::is_empty")]
     pub agent_prefs: AgentPrefs,
-    /// Per-agent chat index (`cursor-agent`, custom binaries, …).
+    /// Per-agent chat index (custom binaries, …).
     /// Key = slot id (`claude` lives in the legacy fields above).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub agent_slots: BTreeMap<String, AgentSlotSession>,
@@ -325,7 +325,7 @@ pub enum AgentPrefValue {
 pub const MAX_AGENT_CHATS: usize = 50;
 
 /// Chats / active id / composer prefs for one agent process (`claude`,
-/// `cursor-agent`, …) inside a workspace session.
+/// `gemini`, …) inside a workspace session.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AgentSlotSession {
@@ -407,7 +407,7 @@ impl Default for WorkspaceSession {
 }
 
 impl WorkspaceSession {
-    /// Slot id last used here (`claude`, `cursor-agent`, …), including a
+    /// Slot id last used here (`claude`, `gemini`, …), including a
     /// one-shot infer from older sessions that only stored chats.
     pub fn remembered_agent(&self) -> Option<String> {
         if let Some(id) = self
@@ -427,7 +427,7 @@ impl WorkspaceSession {
             .map(|(id, _)| id.clone())
     }
 
-    /// Chats / active / prefs for one agent slot (`claude`, `cursor-agent`, …).
+    /// Chats / active / prefs for one agent slot (`claude`, `gemini`, …).
     pub fn agent_slot(&self, slot: &str) -> AgentSlotSession {
         if let Some(saved) = self.agent_slots.get(slot) {
             return saved.clone();
@@ -540,17 +540,17 @@ impl Default for UpdateSettings {
     }
 }
 
-/// Global agent prefs for the Agent panel. Built-in Claude / Cursor choice is
+/// Global agent prefs for the Agent panel. The agent used in a folder is
 /// **per workspace** (`WorkspaceSession.agent`), not `command` here. Use
-/// `command` only for a custom ACP binary (tests / gemini / …). Empty + no
-/// workspace pick → first-open Claude|Cursor picker. The agent owns the model
-/// and login; Isengard never stores API keys.
+/// `command` only for a custom ACP binary (tests / gemini / …); empty means
+/// the built-in Claude adapter. The agent owns the model and login; Isengard
+/// never stores API keys.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AgentSettings {
     /// Custom ACP executable (absolute or `PATH`), e.g. `"gemini"` with
-    /// `args: ["--experimental-acp"]`. Not used for Claude / Cursor — those
-    /// are chosen in the panel and stored on the workspace session.
+    /// `args: ["--experimental-acp"]`. Not used for Claude, which is the
+    /// default when this is empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1032,9 +1032,9 @@ mod tests {
         let mut x = a.session("/x").cloned().unwrap();
         x.agent_chats.push(chat("claude-chat"));
         x.set_agent_slot(
-            "cursor-agent",
+            "gemini",
             AgentSlotSession {
-                chats: vec![chat("cursor-chat")],
+                chats: vec![chat("gemini-chat")],
                 ..Default::default()
             },
         );
@@ -1051,7 +1051,7 @@ mod tests {
         let loaded = AppConfig::load_from(&path);
         let x = loaded.session("/x").unwrap();
         assert_eq!(x.agent_chats[0].id, "claude-chat");
-        assert_eq!(x.agent_slot("cursor-agent").chats[0].id, "cursor-chat");
+        assert_eq!(x.agent_slot("gemini").chats[0].id, "gemini-chat");
         assert_eq!(x.open_files.len(), 1);
         assert_eq!(loaded.session("/y").unwrap().sidebar_width, 321.);
         assert_eq!(loaded.font_size, 19.);
@@ -1245,12 +1245,12 @@ mod tests {
             file_changes: Vec::new(),
         });
         assert_eq!(session.remembered_agent().as_deref(), Some("claude"));
-        session.agent = Some("cursor-agent".into());
-        assert_eq!(session.remembered_agent().as_deref(), Some("cursor-agent"));
+        session.agent = Some("gemini".into());
+        assert_eq!(session.remembered_agent().as_deref(), Some("gemini"));
     }
 
     #[test]
-    fn agent_slots_keep_claude_and_cursor_chats_apart() {
+    fn agent_slots_keep_claude_and_other_agent_chats_apart() {
         let mut session = WorkspaceSession::default();
         session.set_agent_slot(
             "claude",
@@ -1266,11 +1266,11 @@ mod tests {
             },
         );
         session.set_agent_slot(
-            "cursor-agent",
+            "gemini",
             AgentSlotSession {
                 chats: vec![AgentChat {
                     id: "k1".into(),
-                    title: "Cursor chat".into(),
+                    title: "Gemini chat".into(),
                     updated: 2,
                     file_changes: Vec::new(),
                 }],
@@ -1281,8 +1281,8 @@ mod tests {
         assert_eq!(session.agent_chats[0].id, "c1");
         assert!(!session.agent_slots.contains_key("claude"));
         assert_eq!(
-            session.agent_slot("cursor-agent").chats[0].title,
-            "Cursor chat"
+            session.agent_slot("gemini").chats[0].title,
+            "Gemini chat"
         );
         assert_eq!(session.agent_slot("claude").chats[0].title, "Claude chat");
     }

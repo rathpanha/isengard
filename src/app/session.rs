@@ -144,18 +144,16 @@ impl IsengardApp {
         }
         if let Some(agent) = &self.agent {
             let agent = agent.read(cx);
-            if !agent.is_awaiting_pick() {
-                let slot = acp::agent_slot_id(agent.settings());
-                session.agent = Some(slot.clone());
-                session.set_agent_slot(
-                    &slot,
-                    crate::config::AgentSlotSession {
-                        chats: agent.chats().to_vec(),
-                        active: agent.active_chat().map(str::to_owned),
-                        prefs: agent.prefs().clone(),
-                    },
-                );
-            }
+            let slot = acp::agent_slot_id(agent.settings());
+            session.agent = Some(slot.clone());
+            session.set_agent_slot(
+                &slot,
+                crate::config::AgentSlotSession {
+                    chats: agent.chats().to_vec(),
+                    active: agent.active_chat().map(str::to_owned),
+                    prefs: agent.prefs().clone(),
+                },
+            );
         }
         self.config.put_session(key, session);
         self.config.save();

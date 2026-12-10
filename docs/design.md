@@ -373,13 +373,8 @@ Add a row here whenever a new shared component is created.
   Status-bar Sidebar / Terminal / Agent tooltips include the shortcut.
   Header `PanelRightClose` hides. Header: `PANEL_HEADER_ROW_H`, `border_b`, 7×7
   status dot (success ready, warning starting/working, danger failed,
-  muted otherwise) + **Switch Agent** control (built-in only): ghost button
-  with Material Claude/Cursor logo + muted `ChevronsUpDown` (Popover,
-  TopLeft; Claude / Cursor `ListItem`s with thumbs + "Current"; writes
-  `sessions.<workspace>.agent`, remounts that chat slot, auto-Installs if
-  needed — does **not** set global `agent.command`; hidden on the picker /
-  custom agents; disabled during a user turn) + **session title** (active
-  chat title, or `New chat`; on the picker `Choose agent`; no activity
+  muted otherwise) + **session title** (active
+  chat title, or `New chat`; no activity
   suffix — busy line is transcript-footer only) + muted/warning/danger
   `text_xs` context used/size (e.g. `53K / 200K`; `— / 200K` seeded on
   open/switch until ACP `usage_update`) +
@@ -387,7 +382,7 @@ Add a row here whenever a new shared component is created.
   `SlidersHorizontal` **Agent settings** (Popover, TopRight,
   `overlay_closable(false)` + own outside-click dismiss that ignores clicks while a nested model menu is open): stacked
   rows `Label →` upward Popover selects. **Utility model** → Chat model /
-  family (+ Version / Context when split, plus Cursor Fast / Context when
+  family (+ Version / Context when split, plus Fast / Context when
   advertised) — Improve / titles / Git Suggest (`agent.silent_model`; not
   an editor Preferences panel). **Subagent model** → Default / family
   (+ Version) — `agent.subagent_model` → `CLAUDE_CODE_SUBAGENT_MODEL` +
@@ -395,11 +390,9 @@ Add a row here whenever a new shared component is created.
   `Default (recommended)` folds into inherit (Chat model / Default), not
   listed twice. Chat-list rows append last-known used/size beside the
   relative time when available (process memory only).
-  **First open** (no `sessions.*.agent` yet for this folder/workspace):
-  centered **Which agent?** with primary Claude + outline Cursor buttons
-  (Material thumbs); pick remembers the agent on the session, Installs if
-  missing, then connects. Restart restores that agent (no re-picker).
-  Custom global `agent.command` skips this screen.
+  There is no agent picker: Claude is the only built-in agent, so the panel
+  goes straight to Install / connect. A custom global `agent.command`
+  replaces it.
   Under the header, an
   N Files-style accordion (not Kit Accordion — `size_full` steals transcript
   height): chevron + slim `5h` / `Week` `Progress` bars
@@ -457,21 +450,12 @@ Add a row here whenever a new shared component is created.
   `AgentChat.file_changes` and restored after ACP `session/load`); plan as
   7×7 status
   dots + text (done = muted + line-through);
-  notices `text_xs` muted or danger. **Cursor Plan ready** (`cursor/create_plan`):
-  bordered popover-surface card with optional name/overview, selectable
-  markdown plan, todo status marks, then full-width **Build it**
-  (`.primary()`) and **Reject** (`.danger().outline()`); Build answers
-  nested `{ outcome: { outcome: "accepted" } }`, sets Mode to Agent, then
-  always queues/sends a continue prompt (Cursor ends the plan turn on
-  accept — same-turn execute does not happen); Reject / Stop send
-  rejected/cancelled. **Permission prompts
+  notices `text_xs` muted or danger. **Permission prompts
   are inline** on the tool row (not a modal — several can be open while
   updates keep streaming): options stacked full-width in a `v_flex`
   (never side-by-side wrap), `.small()` + `.w_full()`, allow-once
   `.primary()`, allow-always `.outline()`, reject `.danger().outline()`.
-  **Cursor** never shows them — Mode is not an approval policy on ACP,
-  so the panel auto-selects AllowAlways (else AllowOnce) and Cursor
-  launches with `--force`. Claude still prompts (Auto mode is agent-side).
+  (Auto mode is agent-side.)
   Composer: optional wrap-row of attachment chips
   (Material icon + basename / `file:n-m`, or 40×40 image thumbs — no leading
   `@` on chip text) with ghost `CircleX` remove — chips are from the Attach
@@ -518,7 +502,7 @@ Add a row here whenever a new shared component is created.
   cannot take over); tooltip says Opus in Plan / Sonnet otherwise; off
   restores the model used before turning on (saved in
   `agent_prefs.model_before_opusplan`, so it survives restarts; an id the
-  agent no longer offers falls back to the live model). Cursor / other
+  agent no longer offers falls back to the live model). Other
   agents keep the composer Model picker even if sticky prefs still say
   `opusplan` (do not apply that id; Utility model list is unrestricted);
   other options by ACP name with
@@ -528,7 +512,7 @@ Add a row here whenever a new shared component is created.
   `configOptions` over legacy `modes`. Composer Mode/Model/Version/Context
   Popovers use a capped list (`max_h` 240px; fixed `h` 240px when more than
   eight choices + `overflow_y_scroll` — not `overflow_y_scrollbar` alone,
-  which fails to clamp under the band’s horizontal scroller) so long Cursor
+  which fails to clamp under the band’s horizontal scroller) so long
   model catalogs scroll instead of stealing the wheel. Config band is always
   `AGENT_COMPOSER_CONFIG_ROW_H` (36px); left group scrolls horizontally
   (no wrap) so open/switch/first options do not change composer height;
@@ -626,11 +610,11 @@ Add a row here whenever a new shared component is created.
   per-file checkboxes (default none selected; Commit / Suggest use
   selection only; `git add -- <paths>` then commit). Suggest is **one**
   `.small()` outline `PencilSparkles` whose compact Popover (~148px)
-  lists **Generate** (`WandSparkles`, path-heuristic draft) then Claude /
-  Cursor (Material thumbs). Disabled with no selection / busy / conflict
+  lists **Generate** (`WandSparkles`, path-heuristic draft) then Claude
+  (Material thumb). Disabled with no selection / busy / conflict
   lock (AI Suggest in one repo never disables other repos — jobs run
-  concurrently, one per repo). Picking an agent that is not the Ready
-  Agent panel switches to it and queues Suggest until Ready (toast).
+  concurrently, one per repo). Picking Claude while the Agent panel is not
+  Ready shows the panel, starts it and queues Suggest until Ready (toast).
   Tooltips explain why. AI uses a one-shot throwaway ACP session — open
   chat `session_id` untouched and not marked busy; `.loading` on the
   PencilSparkles trigger while the turn runs; never auto-commits; AI

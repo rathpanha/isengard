@@ -2,7 +2,7 @@
 
 Shipping editor (v0.3.21): welcome, multi-root workspaces, file tree, tabs,
 tree-sitter editor, LSP Install, Bun + `bun fmt`, terminal, search, Source
-Control, Claude + Cursor Agent panel (ACP), and in-app updates on Linux /
+Control, Claude Agent panel (ACP), and in-app updates on Linux /
 macOS / Windows. Early phased plan (egui → Kit → Agent v1) is finished — do
 not treat “Phase 5” as open work. Gaps and deferred items are only under
 **Known issues** and **Roadmap** below.
@@ -445,7 +445,7 @@ What works today:
   border only between repos); checkboxes for commit selection (select-all
   + per-file; every change starts ticked, a file you untick stays unticked across
   refreshes, new files arrive ticked); commit box height auto 1→6 rows + drag floor to 20; Suggest
-  is one `PencilSparkles` menu (Generate heuristic / Claude / Cursor;
+  is one `PencilSparkles` menu (Generate heuristic / Claude;
   AI throwaway session, no heuristic fallback on AI failure; scrub drops
   Co-Authored-By / Generated-with / Claude-Session trailers) / Commit from
   selection;
@@ -491,14 +491,10 @@ What works today:
   Isengard in System Settings > Notifications, asks permission on first use — with
   `osascript` only for unbundled `cargo run` builds, plus `afplay`; Windows: PowerShell
   toast under PowerShell's app id + `SoundPlayer` chime, click does not raise — untested).
-  First open in a folder/workspace with no remembered agent → **Which
-  agent?** (Claude / Cursor); pick is stored on that workspace session
-  (`sessions.*.agent`) — **not** `config.json` `agent.command` — so restart
-  restores the same agent without asking again. Pick auto-Installs the ACP
-  adapter/CLI if missing, then connects. Header shows the Material Claude /
-  Cursor logo + muted chevron **Switch Agent** popover (chats stay in
-  separate session slots). Custom `agent.command` (tests / non-built-in)
-  skips the picker. After pick, Claude uses
+  Claude is the only built-in agent (the Cursor Agent integration was
+  removed; a saved `cursor-agent` workspace slot opens Claude). The panel
+  opens straight to Claude, with **Install** when the adapter is missing; a
+  custom `agent.command` (tests / non-built-in) replaces it. Claude uses
   Claude Agent (`@agentclientprotocol/claude-agent-acp`, pinned 0.94.0):
   **Install** runs `bun add --cwd …/isengard/agents/claude` (never global) and
   the adapter launches as `bun <script>`, else `claude-agent-acp` on `PATH`. Uses the user's
@@ -519,8 +515,8 @@ What works today:
   row-click to open; Git discard removes those paths; strip state persists
   in the workspace session and is spliced back after `session/load` /
   editor restart), plan checklist, inline
-  permission buttons (a Claude plan approval or Cursor `create_plan` also opens the plan as a
-  rendered Markdown tab (Cursor's card then shows only Build it / Reject), saved to `<cache dir>/isengard/plans/`), Stop (`.danger()`,
+  permission buttons (a Claude plan approval also opens the plan as a
+  rendered Markdown tab, saved to `<cache dir>/isengard/plans/`), Stop (`.danger()`,
   `session/cancel`), New Chat.
   While a turn runs, Spinner + activity (tool title, or Thinking/Writing/…)
   appear at the bottom of the transcript only (header stays the session
@@ -593,12 +589,10 @@ What works today:
   off by default — session open pins the concrete Model unless prefs say
   on; Opus in Plan Mode, Sonnet otherwise; Mode change re-pins alias when
   on / concrete Model when off — blocks Claude settings `opusplan` bleed;
-  not in Model picker; hides Model/Version/Context while on). **Cursor**
-  (and other non-Claude agents) never show OpusPlan; sticky Claude
+  not in Model picker; hides Model/Version/Context while on). Custom
+  (non-Claude) agents never show OpusPlan; sticky Claude
   `opusplan` prefs do not hide their composer Model row (Utility already
-  lists every advertised model); Cursor tool permissions auto-allow
-  (`--force acp` + client AllowAlways/AllowOnce — Mode does not reduce
-  ACP prompts)) sits in a fixed-height band above Attach / Improve
+  lists every advertised model)) sits in a fixed-height band above Attach / Improve
   (`PencilSparkles` silent rewrite on a throwaway session — open chat
   context untouched, chat not marked `turn_running`; Suggest/title leave
   Send alone; Improve swaps to `CircleX` cancel — silent-only, no chat
@@ -772,42 +766,9 @@ not a product TODO. License is **GPL-3.0-only** — see
 
 Agent panel v1 is done (Claude via ACP, settings, Opus Plan, silent utility
 jobs, multi-root, session restore). Claude stays the default “already
-configured” path. Extra agents (Cursor via ACP, like Zed) are optional.
-
-### External agents (Cursor ACP) — phased
-
-**Product rule (same shape as Claude):** Cursor is an optional built-in agent
-with an in-app **Install / Remove**. Download a pinned Cursor Agent CLI into
-`…/isengard/agents/cursor/` (never global `PATH`, never require Cursor.app,
-never `bun add` — Cursor’s CLI is not an npm package). Resolve app-local first,
-then fall back to `agent` on `PATH` only if already present. Claude stays the
-default. Auth is still the user’s **Cursor** subscription / API key (Isengard
-does not invent a Cursor-free agent). ACP transport is stock `agent acp` over
-stdio; panel UX stays capability-gated because much of it is Claude-shaped
-(plan usage, Opus Plan, terminal Claude login).
-
-| Phase | Goal | Status |
-| --- | --- | --- |
-| **0** | App-local Cursor CLI: pin a `downloads.cursor.com` build, Install into `…/agents/cursor/`, launch `cursor-agent acp`, smoke `initialize` (+ `session/new` if logged in). Record caps vs Claude. Claude path unchanged. | **done (auth gate)** — Install + `agent.command = "cursor-agent"` resolve + Install empty-state wired. Pin `2026.10.22-27dcf5f`. Default args `--force acp` + panel auto-allow permissions. Caps: `loadSession` yes; `image` yes; `embeddedContext` **no**; `resume`/`delete`/`close`/`additionalDirectories` **no** (only `sessionCapabilities.list`); auth `cursor_login` only (no `auth.terminal`). `session/new` → `-32000 Authentication required` until Phase 1 login. Claude path unchanged |
-| **1** | Auth empty state for Cursor (`cursor_login` → CLI `login` + ACP `authenticate` on Retry); Claude/Cursor chat indexes isolated per workspace | **done (auth UX)** — login button + slot isolation; full Cursor turn still needs a real login on the machine |
-| **2** | Process-level agent switch in the panel (Claude vs Cursor vs custom), persist, reconnect. Install follows the selected agent. | **done (Claude ↔ Cursor)** — per-workspace `sessions.*.agent` + picker once, header logo+chevron Switch, remount/Install; custom global `agent.command` only (no picker). Remove affordance still deferred |
-| **3** | Capability-gated UI: Opus Plan / plan-limits / subagent-model / Claude-only chrome only when that agent advertises them; silent jobs (Improve / titles / Git Suggest) only if multi-session works | **partial** — Git Suggest menu: Generate + Claude|Cursor (may switch panel); client `_meta.parameterizedModelPicker` so Cursor advertises Model/Fast/Context/Effort like the IDE; OpusPlan still Claude-only |
-| **4** | Optional Cursor extensions: `cursor/ask_question` (blocking, highest priority), then `create_plan` / `update_todos`, then `task` / `generate_image` | **partial** — `cursor/create_plan` → plan card + Build it (Agent mode + continue); `ask_question` / todos / task / image still deferred |
-| **5** | README / release notes: Cursor Install is app-local like Claude; Cursor.app optional; subscription still required | **done** (v0.2.0 notes) |
-
-**Claude vs Cursor gaps (living):** Cursor binary from Cursor’s lab download
-(app-local), not `@agentclientprotocol/*`; needs Cursor subscription / login;
-no Isengard plan-usage accordion; ACP modes are **agent / plan / ask only** —
-Cursor IDE Debug / Multitask are **not** missing Isengard UI; the stock
-`cursor-agent acp` binary hardcodes those three in `buildModesStateFromCliMode`
-(IDE uses Cursor’s own non-ACP session path). We list whatever
-`availableModes` / mode `configOptions` the agent sends; auth `cursor_login`
-(not Claude Keychain); MCP from `.cursor/mcp.json` (agent-side); proprietary
-`cursor/*` methods for rich UX. Model switch caches Fast/Context/Effort per
-model so the UI does not wait on Cursor’s catalog re-fetch. Composer Model
-menus use a fixed ~240px scroll viewport when long. Tool permissions
-auto-allow on Cursor (`--force` + client AllowAlways); Claude still
-prompts. Core chat/tools should work on stock ACP once Phase 0 passes.
+configured” path. The Cursor Agent integration (app-local CLI install,
+Claude↔Cursor picker / switch, `cursor/create_plan` plan card, parameterized
+model picker) was removed; other ACP agents still run via `agent.command`.
 
 ### Java (IntelliJ-lite) — phased
 
