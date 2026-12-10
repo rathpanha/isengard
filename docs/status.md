@@ -284,9 +284,10 @@ What works today:
   sdkman cannot override it); no JDK → the No JDK dialog.
   **Services:** a separate Play button (spinner while anything runs) opens the
   Services menu: every runnable class in the workspace, with what runs from it,
-  (non-test `.java` with `static void main(`, found by a background scan on
+  (`.java` with `static void main(`; test-source ones sit in a collapsed per-project "Tests (N)" row and are not in Start all, found by a background scan on
   open and when a `.java` / `pom.xml` / `build.gradle` changes; skips `target`,
-  `build`, `out`, `dist`, `node_modules`, gitignored). Spring Boot apps
+  `build`, `out`, `dist` outside `src`, `node_modules`, gitignored). Grouped under a
+  project-name heading (outermost folder with a build); within a project Spring Boot apps
   (`@SpringBootApplication`) come first, then by name; each row shows only
   the service name (no folder). The play button runs it in the service's own module (nearest
   folder up to the workspace root with a `pom.xml` / Gradle build — so a

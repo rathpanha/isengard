@@ -4513,6 +4513,8 @@ fn service_run_options_dialog_opens_and_saves(cx: &mut TestAppContext) {
             },
             spring: true,
             module: None,
+            project: proj.clone(),
+            test: false,
         }];
         cx.notify();
     });
@@ -4564,6 +4566,8 @@ fn env_editors_reset_to_defaults_and_save_global_and_service_lists(cx: &mut Test
             },
             spring: true,
             module: None,
+            project: proj.clone(),
+            test: false,
         }];
         cx.notify();
     });
@@ -4805,6 +4809,33 @@ fn running_service_shows_port_and_stop_until_it_exits(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn test_services_hide_behind_a_tests_row(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    let proj = h.folder("proj");
+    h.open_folder(&proj, cx);
+    h.with_app(cx, |app, _, cx| {
+        let svc = |name: &str, test: bool| crate::java_tasks::Service {
+            main: crate::java_tasks::MainClass {
+                file: proj.join(format!("{name}.java")),
+                qualified: name.into(),
+            },
+            spring: false,
+            module: None,
+            project: proj.clone(),
+            test,
+        };
+        app.java_services = vec![svc("App", false), svc("Smoke", true)];
+        cx.notify();
+    });
+    h.click("status-java-services", cx);
+    assert!(h.has("java-service-0", cx));
+    assert!(h.has("java-tests-1", cx), "a collapsed Tests row");
+    assert!(!h.has("java-service-1", cx), "test classes start hidden");
+    h.click("java-tests-1-toggle", cx);
+    assert!(h.has("java-service-1", cx), "the Tests row opens");
+}
+
+#[gpui_kit::test]
 fn long_services_menu_scrolls(cx: &mut TestAppContext) {
     let h = Harness::new(cx);
     let proj = h.folder("many");
@@ -4818,6 +4849,8 @@ fn long_services_menu_scrolls(cx: &mut TestAppContext) {
                 },
                 spring: false,
                 module: None,
+                project: proj.clone(),
+                test: false,
             })
             .collect();
         cx.notify();

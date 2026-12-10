@@ -189,14 +189,28 @@ impl IsengardApp {
                             &action.0,
                             self.workspace.folders(),
                         ),
+                        project: crate::java_tasks::outermost_build_dir(
+                            &action.0,
+                            self.workspace.folders(),
+                        ),
+                        test: crate::java_tasks::is_test_source(
+                            &action.0,
+                            self.workspace.folders(),
+                        ),
                         main,
                     })
                 });
                 match service {
                     Some(service) => {
                         self.java_services.push(service);
-                        let index = self.java_services.len() - 1;
-                        self.run_java_service(index, window, cx);
+                        crate::java_tasks::sort_services(&mut self.java_services);
+                        if let Some(index) = self
+                            .java_services
+                            .iter()
+                            .position(|s| s.main.file == action.0)
+                        {
+                            self.run_java_service(index, window, cx);
+                        }
                         self.refresh_java_services(cx);
                     }
                     None => notify_warning("No runnable main method in this file", window, cx),

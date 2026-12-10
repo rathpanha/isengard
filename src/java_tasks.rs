@@ -384,11 +384,29 @@ pub struct Service {
     pub spring: bool,
     /// Nearest folder (up to the workspace root) with a `pom.xml` / Gradle build.
     pub module: Option<PathBuf>,
+    /// Outermost folder with a build (up to the workspace root): the heading
+    /// the Services menu groups it under.
+    pub project: PathBuf,
+    /// Lives in a test source set / test module: the Services menu tucks it
+    /// away in a collapsed "Tests" row.
+    pub test: bool,
 }
 
 impl Service {
     pub fn name(&self) -> &str {
         simple_name(&self.main.qualified)
+    }
+
+    /// Key of the project's collapsible "Tests" row in the Services menu.
+    pub fn tests_key(&self) -> String {
+        format!("tests:{}", self.project.display())
+    }
+
+    /// Folder name of [`Self::project`].
+    pub fn project_name(&self) -> String {
+        self.project
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
     }
 
     /// Key shared by every instance of this service in the terminal panel.
@@ -548,8 +566,69 @@ pub fn nearest_build_dir(file: &Path, roots: &[PathBuf]) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-/// Every non-test `.java` file with a `main` under `folders`: Spring Boot apps
-/// first, then by name.
+/// Outermost folder at or above `file` (up to its workspace root) holding a
+/// build — the project a multi-module service belongs to. The workspace root
+/// itself when nothing above `file` has one.
+pub fn outermost_build_dir(file: &Path, roots: &[PathBuf]) -> PathBuf {
+    let Some(root) = roots
+        .iter()
+        .filter(|r| file.starts_with(r))
+        .max_by_key(|r| r.components().count())
+    else {
+        return file.parent().map(Path::to_path_buf).unwrap_or_default();
+    };
+    file.ancestors()
+        .skip(1)
+        .take_while(|dir| dir.starts_with(root))
+        .filter(|dir| detect(dir).is_some())
+        .last()
+        .map_or_else(|| root.clone(), Path::to_path_buf)
+}
+
+/// Is `file` in a test source set or test module (`src/test`, `test/`,
+/// `src/it`, `integrationTest`, `testFixtures`, a `*-test` module)? Only the
+/// folders below its workspace root count.
+pub fn is_test_source(file: &Path, roots: &[PathBuf]) -> bool {
+    let rel = roots
+        .iter()
+        .filter_map(|r| file.strip_prefix(r).ok())
+        .min_by_key(|rel| rel.components().count());
+    let Some(rel) = rel else {
+        return false;
+    };
+    let mut dirs = rel.components().collect::<Vec<_>>();
+    dirs.pop();
+    dirs.iter().any(|c| {
+        let name = c.as_os_str().to_string_lossy().to_lowercase();
+        matches!(
+            name.as_str(),
+            "test"
+                | "tests"
+                | "it"
+                | "integrationtest"
+                | "integration-test"
+                | "integration-tests"
+                | "testfixtures"
+        ) || name.ends_with("-test")
+            || name.ends_with("-tests")
+            || name.ends_with("_test")
+    })
+}
+
+/// Group by project (tests last), then Spring Boot apps first, then by name.
+pub fn sort_services(services: &mut [Service]) {
+    services.sort_by(|a, b| {
+        a.project
+            .cmp(&b.project)
+            .then_with(|| a.test.cmp(&b.test))
+            .then_with(|| b.spring.cmp(&a.spring))
+            .then_with(|| a.name().to_lowercase().cmp(&b.name().to_lowercase()))
+            .then_with(|| a.main.file.cmp(&b.main.file))
+    });
+}
+
+/// Every `.java` file with a `main` under `folders` (test sources flagged
+/// [`Service::test`]), grouped by project.
 pub fn scan_services(folders: &[PathBuf]) -> Vec<Service> {
     use ignore::WalkBuilder;
     const ALWAYS_SKIP: [&str; 2] = [".git", "node_modules"];
@@ -583,13 +662,6 @@ pub fn scan_services(folders: &[PathBuf]) -> Vec<Service> {
             {
                 continue;
             }
-            let in_tests = path
-                .components()
-                .zip(path.components().skip(1))
-                .any(|(a, b)| a.as_os_str() == "src" && b.as_os_str() == "test");
-            if in_tests {
-                continue;
-            }
             let Some(text) = read_source(path) else {
                 continue;
             };
@@ -599,16 +671,13 @@ pub fn scan_services(folders: &[PathBuf]) -> Vec<Service> {
             found.push(Service {
                 spring: text.contains("@SpringBootApplication"),
                 module: nearest_build_dir(path, folders),
+                project: outermost_build_dir(path, folders),
+                test: is_test_source(path, folders),
                 main,
             });
         }
     }
-    found.sort_by(|a, b| {
-        b.spring
-            .cmp(&a.spring)
-            .then_with(|| a.name().to_lowercase().cmp(&b.name().to_lowercase()))
-            .then_with(|| a.main.file.cmp(&b.main.file))
-    });
+    sort_services(&mut found);
     found.dedup_by(|a, b| a.main.file == b.main.file);
     found
 }
@@ -896,6 +965,37 @@ mod tests {
     }
 
     #[test]
+    fn services_are_grouped_by_outermost_project() {
+        let tmp = tempfile::tempdir().unwrap();
+        let write = |rel: &str, text: &str| {
+            let p = tmp.path().join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        };
+        let main = "public class X { public static void main(String[] a) {} }";
+        write("b/pom.xml", "<modules/>");
+        write("b/api/pom.xml", "<project/>");
+        write("b/api/src/main/java/Zed.java", main);
+        write("b/Beta.java", main);
+        write("a/pom.xml", "<project/>");
+        write("a/Alpha.java", main);
+        let found = scan_services(&[tmp.path().to_path_buf()]);
+        let seen: Vec<_> = found
+            .iter()
+            .map(|s| (s.project_name(), s.name().to_string()))
+            .collect();
+        // The module `b/api` belongs to project `b`; projects stay together.
+        assert_eq!(
+            seen,
+            [
+                ("a".into(), "Alpha".into()),
+                ("b".into(), "Beta".into()),
+                ("b".into(), "Zed".into()),
+            ]
+        );
+    }
+
+    #[test]
     fn main_task_per_tool_and_nearest_build() {
         let maven = dir_with(&[("pom.xml", "<project/>")]);
         let b = detect(maven.path()).unwrap();
@@ -951,14 +1051,30 @@ mod tests {
             "class TestMain { public static void main(String[] a) {} }",
         );
         write(
+            "gateway-test/src/main/java/Smoke.java",
+            "class Smoke { public static void main(String[] a) {} }",
+        );
+        write(
             "gateway/target/classes/Gen.java",
             "class Gen { public static void main(String[] a) {} }",
         );
         write("gateway/src/main/java/co/Lib.java", "class Lib {}");
 
         let services = scan_services(&[tmp.path().to_path_buf()]);
-        let names: Vec<_> = services.iter().map(Service::name).collect();
+        let names: Vec<_> = services
+            .iter()
+            .filter(|s| !s.test)
+            .map(Service::name)
+            .collect();
         assert_eq!(names, ["GatewayApplication", "Tool"]);
+        // Test sources are kept, flagged, and sorted after the project's mains.
+        let tests: Vec<_> = services
+            .iter()
+            .filter(|s| s.test)
+            .map(Service::name)
+            .collect();
+        assert_eq!(tests, ["Smoke", "TestMain"]);
+        assert!(services[services.len() - 1].test);
         assert!(services[0].spring);
         assert_eq!(
             services[0].module.as_deref(),
@@ -966,6 +1082,10 @@ mod tests {
         );
         // `tools` has no build of its own: falls back to the aggregator pom.
         assert_eq!(services[1].module.as_deref(), Some(tmp.path()));
+        assert!(!is_test_source(
+            &tmp.path().join("gateway/src/main/java/co/A.java"),
+            &[tmp.path().to_path_buf()]
+        ));
 
         let build = detect(services[0].module.as_ref().unwrap()).unwrap();
         let t = services[0].task_with(&build, false, &RunOptions::default());
@@ -1017,6 +1137,8 @@ mod tests {
             },
             spring: true,
             module: None,
+            project: tmp.path().to_path_buf(),
+            test: false,
         };
         let opts = RunOptions {
             env: Vec::new(),

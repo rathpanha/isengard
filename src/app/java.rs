@@ -712,7 +712,7 @@ impl IsengardApp {
             .enumerate()
             .filter(|(_, s)| {
                 let key = s.group_key();
-                !running.contains(&key) && !self.java_skip_start_all.contains(&key)
+                !s.test && !running.contains(&key) && !self.java_skip_start_all.contains(&key)
             })
             .map(|(i, _)| i)
             .collect();

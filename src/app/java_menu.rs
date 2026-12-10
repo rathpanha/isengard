@@ -612,7 +612,20 @@ fn services_menu_body(
         .filter(|(key, _)| expanded.contains(key))
         .map(|(_, list)| list.len())
         .sum();
-    let rows = 2 + services.len() + task_groups.len() + open_instances;
+    let has_running = |svc: &Service| groups.iter().any(|(k, _)| *k == svc.group_key());
+    // A test service shows only when its project's Tests row is open (or it runs).
+    let shown =
+        |svc: &Service| !svc.test || expanded.contains(&svc.tests_key()) || has_running(svc);
+    let first_of_project = |i: usize| i == 0 || services[i - 1].project != services[i].project;
+    let first_test = |i: usize| services[i].test && (first_of_project(i) || !services[i - 1].test);
+    let extra_rows = (0..services.len())
+        .filter(|&i| first_of_project(i) || first_test(i))
+        .count();
+    let rows = 2
+        + services.iter().filter(|s| shown(s)).count()
+        + extra_rows
+        + task_groups.len()
+        + open_instances;
     menu_body(rows)
         .overflow_y_scrollbar()
         .when(!services.is_empty(), |col| {
@@ -671,6 +684,41 @@ fn services_menu_body(
                 cx,
             ))
             .children(services.iter().enumerate().map(|(i, svc)| {
+                // Services are sorted by project: a heading where it changes.
+                let heading = first_of_project(i).then(|| menu_heading(svc.project_name(), cx));
+                // The accordion row that opens the project's test mains.
+                let tests_row = first_test(i).then(|| {
+                    let tests_key = svc.tests_key();
+                    let count = services
+                        .iter()
+                        .filter(|s| s.test && s.project == svc.project)
+                        .count();
+                    let open = expanded.contains(&tests_key);
+                    let on_toggle = actions.keep_open(Box::new(move |this, _, cx| {
+                        this.toggle_java_group(&tests_key, cx)
+                    }));
+                    plain_row(SharedString::from(format!("java-tests-{i}")))
+                        .child(
+                            Button::new(SharedString::from(format!("java-tests-{i}-toggle")))
+                                .ghost()
+                                .cursor_pointer()
+                                .xsmall()
+                                .icon(if open {
+                                    LucideIcon::ChevronDown
+                                } else {
+                                    LucideIcon::ChevronRight
+                                })
+                                .label(format!("Tests ({count})"))
+                                .tooltip(if open {
+                                    "Hide test classes"
+                                } else {
+                                    "Show test classes"
+                                })
+                                .on_click(move |e, window, cx| on_toggle(e, window, cx)),
+                        )
+                        .test_support()
+                });
+                let visible = shown(svc);
                 let key = svc.group_key();
                 let instances: Vec<&RunningTask> = groups
                     .iter()
@@ -690,17 +738,23 @@ fn services_menu_body(
                         this.run_java_service(i, window, cx)
                     })),
                     true,
-                    Some(!skip_start_all.contains(&key)),
+                    (!svc.test).then(|| !skip_start_all.contains(&key)),
                     stale.contains(&key),
                     cx,
                 );
-                v_flex().child(header).when(open, |col| {
-                    col.children(
-                        instances
-                            .iter()
-                            .map(|task| instance_row(actions, task, true, cx)),
-                    )
-                })
+                v_flex()
+                    .children(heading)
+                    .children(tests_row)
+                    .when(visible, |col| {
+                        col.child(div().when(svc.test, |d| d.pl_4()).child(header))
+                            .when(open, |col| {
+                                col.children(
+                                    instances
+                                        .iter()
+                                        .map(|task| instance_row(actions, task, true, cx)),
+                                )
+                            })
+                    })
             }))
         })
         .when(!task_groups.is_empty(), |col| {
