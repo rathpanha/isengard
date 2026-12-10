@@ -15,11 +15,25 @@ pub(crate) const SHADOW_SIZE: Pixels = px(20.0);
 const BORDER_SIZE: Pixels = px(1.0);
 /// Half-width of the resize hit band on each side of the visible frame (inner border).
 const RESIZE_HIT_SIZE: Pixels = px(4.0);
+
+/// Corner radius of the client-side window frame (`0` when the window is
+/// maximized, fullscreen, tiled, or the OS draws the frame).
 ///
-/// GPUI currently clips overflowing children to a rectangular content mask. A non-zero
-/// radius here would round the frame itself but leave child backgrounds visible in the
-/// corners, so keep the generic window wrapper square until rounded content masks exist.
-pub(crate) const BORDER_RADIUS: Pixels = px(0.0);
+/// Isengard: the frame is rounded. GPUI clips children to a *rectangle*, so
+/// anything inside that paints its own background at a window corner would show
+/// past the curve; the app therefore leaves the corners to the frame (see
+/// `Root::style`, which paints no surface background in client mode, and the
+/// frame's own fill below).
+pub fn frame_radius(window: &Window, cx: &App) -> Pixels {
+    match window.window_decorations() {
+        Decorations::Client { tiling }
+            if !tiling.is_tiled() && !window.is_fullscreen() && !window.is_maximized() =>
+        {
+            cx.theme().radius_lg
+        }
+        _ => px(0.0),
+    }
+}
 
 /// Create a new window border.
 pub fn window_border() -> WindowBorder {
@@ -152,6 +166,7 @@ impl RenderOnce for WindowBorder {
             self.shadow_size
         };
         let resize_hit_size = self.resize_hit_size;
+        let radius = frame_radius(window, cx);
         window.set_client_inset(platform_inset);
         let window_size = window.window_bounds().get_bounds().size;
         let is_window_active = window.is_window_active();
@@ -177,12 +192,6 @@ impl RenderOnce for WindowBorder {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .when(!(tiling.top || tiling.right), |div| {
-                div.rounded_tr(BORDER_RADIUS)
-            })
-            .when(!(tiling.top || tiling.left), |div| {
-                div.rounded_tl(BORDER_RADIUS)
-            })
             .when(!tiling.top, |div| div.pt(visual_shadow))
             .when(!tiling.bottom, |div| div.pb(visual_shadow))
             .when(!tiling.left, |div| div.pl(visual_shadow))
@@ -211,12 +220,7 @@ impl RenderOnce for WindowBorder {
                     .min_h_0()
                     .min_w_0()
                     .overflow_hidden()
-                    .when(!(tiling.top || tiling.right), |div| {
-                        div.rounded_tr(BORDER_RADIUS)
-                    })
-                    .when(!(tiling.top || tiling.left), |div| {
-                        div.rounded_tl(BORDER_RADIUS)
-                    })
+                    .rounded(radius)
                     .border_color(border_color)
                     .when(!tiling.top, |div| div.border_t(BORDER_SIZE))
                     .when(!tiling.bottom, |div| div.border_b(BORDER_SIZE))
@@ -261,7 +265,9 @@ impl RenderOnce for WindowBorder {
                     .on_mouse_move(|_e, _, cx| {
                         cx.stop_propagation();
                     })
-                    .bg(gpui::transparent_black())
+                    // The frame supplies the window fill (rounded, so the
+                    // corners stay clear); see `frame_radius`.
+                    .bg(cx.theme().title_bar)
                     .children(children),
             )
             .child(div().absolute().size_full().children(resize_hit_zones(

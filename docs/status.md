@@ -334,7 +334,7 @@ What works today:
   (a plain `main` prints neither); the **stop** button while a stop is
   pending (Ctrl+C sent, program still alive); the **restart** button while
   the old instance is stopping. Instance rows show a `Spinner` in place of the
-  green square while starting or stopping.
+  green dot while starting or stopping.
   **Stop closes the terminal:** stopping from the menu (instance, service, or
   Stop all) closes the instance's terminal tab once the program has exited —
   without moving keyboard focus. A program that exits on its own (crash) keeps
@@ -690,7 +690,7 @@ minimized, tiny and untitled
   Notifications bottom-right. Logo on welcome + platform app icon (see
   architecture Development setup / icon matrix). Main window size/position
   (+ maximized) restored from `config.json` on launch.
-- **Theme:** JetBrains Mono Nerd Font; square corners; **dark mode only**;
+- **Theme:** JetBrains Mono Nerd Font; **rounded corners** (`radius` 8 / `radius_lg` 12; sidebar, editor, terminal, agent panel are separate rounded cards 4px apart; the title bar and status bar stay flat, see design); **rounded window frame** when the app draws its own (GNOME / Wayland); **OS title bar** on every platform (GNOME/Wayland has no server-side decorations, so the app draws its own there — see design); **dark mode only**;
   editor font-size zoom.
 
 ## Known issues / TODO

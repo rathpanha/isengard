@@ -365,6 +365,7 @@ fn phase_mark(phase: TaskPhase, cx: &App) -> AnyElement {
         TaskPhase::Running => div()
             .size(px(7.))
             .flex_shrink_0()
+            .rounded_full()
             .bg(cx.theme().success)
             .into_any_element(),
         TaskPhase::Starting | TaskPhase::Stopping => Spinner::new().small().into_any_element(),

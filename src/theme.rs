@@ -11,6 +11,19 @@ use crate::config::AppConfig;
 /// Family name of the bundled JetBrains Mono Nerd Font (typographic family, name ID 16).
 pub const FONT_FAMILY: &str = "JetBrainsMono Nerd Font";
 
+/// Corner radius of buttons, inputs, checkboxes, menus and every other control
+/// (`Theme::radius`; Kit derives its smaller / larger tiers from it).
+const RADIUS: f32 = 8.0;
+
+/// Corner radius of large surfaces: dialogs, notifications and the panel cards
+/// (`Theme::radius_lg`).
+const RADIUS_LG: f32 = 12.0;
+
+/// Space between adjacent panel cards, and between a card and the window edge.
+/// Each panel wrapper carries half of it on every side (see
+/// `ui::components::panel_card`); the window body carries the other half.
+pub const PANEL_GAP: f32 = 4.0;
+
 /// Base UI font size; the theme uses it as the rem size for the whole UI scale.
 const UI_FONT_SIZE: f32 = 14.0;
 
@@ -20,6 +33,9 @@ const NOTIFICATION_EDGE: f32 = 16.0;
 /// Approx. `StatusBar` height: `py_1` + xsmall (`h_5`) + top border. Used so
 /// bottom-right toasts sit above the footer, not on top of it.
 const STATUS_BAR_HEIGHT: f32 = 28.0;
+
+/// Height of the app-menu row under the OS title bar on Windows / Linux.
+pub const MENU_ROW_HEIGHT: f32 = 34.0;
 
 /// Shared height for sidebar chrome, explorer/git toolbars, editor tab strip,
 /// and Edit/Preview mode bar — keeps the two header bands aligned across the
@@ -88,7 +104,8 @@ pub fn text_view_style(cx: &App) -> TextViewStyle {
 }
 
 /// Applies dark mode, the Nerd Font everywhere, the editor font size, and
-/// square corners (radius 0 squares every component, including pills).
+/// rounded corners: every Kit component derives its radius from
+/// `theme.radius` / `radius_lg`, so these two values round the whole app.
 /// Editor/syntax colours use Ayu Darker. Editor + gutter backgrounds match
 /// the file-tree sidebar (`theme.sidebar`) so the pane isn't a lighter
 /// `input` grey.
@@ -100,8 +117,8 @@ pub fn apply(config: &AppConfig, window: Option<&mut Window>, cx: &mut App) {
         theme.mono_font_family = FONT_FAMILY.into();
         theme.font_size = px(UI_FONT_SIZE);
         theme.mono_font_size = px(config.font_size);
-        theme.radius = px(0.);
-        theme.radius_lg = px(0.);
+        theme.radius = px(RADIUS);
+        theme.radius_lg = px(RADIUS_LG);
         theme.notification.placement = Anchor::BottomRight;
         // Default bottom margin is only 16px — overlaps our status bar.
         theme.notification.margins.bottom = px(STATUS_BAR_HEIGHT + NOTIFICATION_EDGE);

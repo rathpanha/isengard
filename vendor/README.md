@@ -31,6 +31,29 @@ on Linux.
 **Change:** `src/dialog/dialog.rs` — `ANIMATION_DURATION = 0`; no panel drop
 shadow; host box sized/positioned to the CSD content frame.
 
+### Rounded window frame
+
+**Why:** with client-side decorations (GNOME / Wayland) Isengard's whole window
+is a rounded frame with rounded cards inside; Kit drew a square frame (radius
+constant 0, only top corners wired).
+
+**Change:** `src/window_border.rs` — `frame_radius` (= `theme.radius_lg`, 0 when
+maximized / fullscreen / tiled) rounds all four corners of the frame, which now
+fills itself with `theme.title_bar`; `src/root.rs` — `Root::style` paints no
+square surface background in client mode; `src/dialog/dialog.rs` — the dim
+backdrop uses the same radius; `src/title_bar.rs` — the close button's hover
+follows it; `frame_radius` is public so the app can round its flat title /
+status bars' outer corners to match.
+
+### Resize dividers
+
+**Why:** Isengard's panels are rounded cards with a gap between them; Kit's 1px
+divider hairline would run down the middle of that gap.
+
+**Change:** `src/resizable.rs` — the hairline `bg` is transparent at rest (the
+hover / drag pill is unchanged), so a divider is invisible until the pointer
+engages it.
+
 ### Editor / Input context menu
 
 **Change:** `Input` / `Editor::context_menu` receives the default Cut/Copy/…

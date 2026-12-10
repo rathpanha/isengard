@@ -57,31 +57,53 @@ impl IsengardApp {
             )
             .into_any_element()
     }
-    pub(super) fn render_title_bar(&self, cx: &mut Context<Self>) -> AnyElement {
-        let title = self.window_title();
-        let bar = if cfg!(target_os = "macos") {
-            h_flex().flex_1().items_center().justify_center().child(
-                div()
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(title),
-            )
-        } else {
-            h_flex()
-                .flex_1()
-                .items_center()
-                .child(h_flex().flex_1().child(self.app_menu_bar.clone()))
-        };
-        TitleBar::new()
-            // Linux CSD close calls `remove_window()` unless we handle it here
-            // (`on_window_should_close` is not invoked for that button).
-            .on_close_window(cx.listener(|this, _, window, cx| {
-                if this.confirm_close(window, cx) {
-                    this.quit(cx);
-                }
-            }))
-            .child(bar)
-            .into_any_element()
+    /// The strip above the window body. With the OS's own title bar (the normal
+    /// case, see `open_main_window`) macOS needs nothing — its menus are in the
+    /// system menu bar — and Windows / Linux get a slim menu row. When GPUI had
+    /// to fall back to client-side decorations (a Wayland compositor without
+    /// server-side ones, e.g. GNOME) Kit's `TitleBar` draws the caption buttons
+    /// around the same menu; its top corners follow the rounded window frame.
+    pub(super) fn render_title_bar(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let client = matches!(window.window_decorations(), Decorations::Client { .. });
+        match title_bar_kind(client, cfg!(target_os = "macos")) {
+            TitleBarKind::None => None,
+            TitleBarKind::Drawn => Some(
+                TitleBar::new()
+                    .rounded_t(frame_radius(window, cx))
+                    // Linux CSD close calls `remove_window()` unless we handle it here
+                    // (`on_window_should_close` is not invoked for that button).
+                    .on_close_window(cx.listener(|this, _, window, cx| {
+                        if this.confirm_close(window, cx) {
+                            this.quit(cx);
+                        }
+                    }))
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .items_center()
+                            .child(h_flex().flex_1().child(self.app_menu_bar.clone())),
+                    )
+                    .into_any_element(),
+            ),
+            TitleBarKind::MenuRow => Some(
+                h_flex()
+                    .id("app-menu-row")
+                    .w_full()
+                    .h(px(theme::MENU_ROW_HEIGHT))
+                    .flex_none()
+                    .px_2()
+                    .items_center()
+                    .bg(cx.theme().title_bar)
+                    .border_b_1()
+                    .border_color(cx.theme().title_bar_border)
+                    .child(self.app_menu_bar.clone())
+                    .into_any_element(),
+            ),
+        }
     }
 
     pub(super) fn render_editor_area(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -193,8 +215,12 @@ impl IsengardApp {
                                     .mr_2()
                                     .when(modified, |this| {
                                         this.child(
-                                            // Block-style dirty mark (docs/design.md: no rounded corners).
-                                            div().size(px(6.)).flex_shrink_0().bg(dirty_color),
+                                            // Round dirty mark (docs/design.md §1).
+                                            div()
+                                                .size(px(6.))
+                                                .flex_shrink_0()
+                                                .rounded_full()
+                                                .bg(dirty_color),
                                         )
                                     })
                                     .child(
@@ -724,7 +750,7 @@ impl IsengardApp {
             .into_any_element()
     }
 
-    pub(super) fn render_status_bar(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_status_bar(&self, radius: Pixels, cx: &mut Context<Self>) -> AnyElement {
         let term_visible = self.terminal.read(cx).is_visible();
         let has_folders = self.file_tree.is_open();
         let sidebar_visible = self.sidebar_visible;
@@ -932,8 +958,8 @@ impl IsengardApp {
                 let app = cx.entity().downgrade();
                 let servers = lsp_catalog;
                 this.child(
-                    // Kit `Badge::dot` is always a circle — paint a block-style
-                    // square ourselves (same language as dirty-tab marks).
+                    // Painted by hand (not Kit `Badge::dot`) so it matches the
+                    // other status marks in size and position.
                     div()
                         .relative()
                         .child(
@@ -1030,6 +1056,7 @@ impl IsengardApp {
                                                         .min_w(px(7.))
                                                         .min_h(px(7.))
                                                         .flex_shrink_0()
+                                                        .rounded_full()
                                                         .bg(status_color),
                                                 )
                                                 .child(
@@ -1141,7 +1168,15 @@ impl IsengardApp {
                                         }))
                                 }),
                         )
-                        .child(div().absolute().top_0().right_0().size(px(6.)).bg(agg)),
+                        .child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .right_0()
+                                .size(px(6.))
+                                .rounded_full()
+                                .bg(agg),
+                        ),
                 )
             })
             .child(self.usage_status(cx))
@@ -1192,16 +1227,18 @@ impl IsengardApp {
                     })),
             );
 
+        // Flat bar; its bottom corners follow the rounded window frame.
         StatusBar::new()
             .left(left)
             .right(right)
             .text_xs()
+            .rounded_b(radius)
             .into_any_element()
     }
 
     /// Editor column, optionally stacked with the terminal under it (not under the tree).
     pub(super) fn render_editor_with_terminal(&self, cx: &mut Context<Self>) -> AnyElement {
-        let editor = self.render_editor_area(cx);
+        let editor = panel_card(self.render_editor_area(cx), cx).into_any_element();
         self.stack_with_terminal(editor, cx)
     }
 
@@ -1227,7 +1264,11 @@ impl IsengardApp {
                 });
             })
             .child(resizable_panel().child(top))
-            .child(resizable_panel().size(height).child(self.terminal.clone()))
+            .child(
+                resizable_panel()
+                    .size(height)
+                    .child(panel_card(self.terminal.clone(), cx)),
+            )
             .into_any_element()
     }
 
@@ -1252,13 +1293,14 @@ impl IsengardApp {
             })
             .child(resizable_panel().child(main))
             .child(
-                resizable_panel().size(width).child(
+                resizable_panel().size(width).child(panel_card(
                     div()
                         .size_full()
                         .min_w_0()
                         .overflow_hidden()
                         .when_some(self.agent.clone(), |d, agent| d.child(agent)),
-                ),
+                    cx,
+                )),
             )
             .into_any_element()
     }
@@ -1267,8 +1309,9 @@ impl IsengardApp {
 impl Render for IsengardApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_quick_fixes(window, cx);
+        let client = matches!(window.window_decorations(), Decorations::Client { .. });
         let main = if self.show_welcome() {
-            welcome::render(self, cx).into_any_element()
+            panel_card(welcome::render(self, cx), cx).into_any_element()
         } else if self.file_tree.is_open() && self.sidebar_visible {
             let chrome = self.render_sidebar_chrome(cx);
             let body = match self.sidebar_view {
@@ -1312,11 +1355,7 @@ impl Render for IsengardApp {
                         this.remember_sidebar_width(state, cx);
                     });
                 })
-                .child(
-                    resizable_panel()
-                        .size(width)
-                        .child(div().size_full().min_w_0().overflow_hidden().child(sidebar)),
-                )
+                .child(resizable_panel().size(width).child(panel_card(sidebar, cx)))
                 .child(resizable_panel().child(self.render_editor_with_terminal(cx)))
                 .into_any_element()
         } else {
@@ -1328,12 +1367,14 @@ impl Render for IsengardApp {
             main
         };
 
+        let title_bar = self.render_title_bar(window, cx);
+        let radius = frame_radius(window, cx);
         v_flex()
             .id("isengard")
             .key_context("Isengard")
             .track_focus(&self.focus_handle)
             .size_full()
-            .bg(cx.theme().background)
+            .when(!client, |d| d.bg(cx.theme().background))
             .text_color(cx.theme().foreground)
             .font_family(cx.theme().font_family.clone())
             .on_action(cx.listener(Self::on_new_file))
@@ -1402,10 +1443,41 @@ impl Render for IsengardApp {
             .on_action(cx.listener(Self::on_about))
             .on_action(cx.listener(Self::on_check_for_updates))
             .on_action(cx.listener(Self::on_quit))
-            .child(self.render_title_bar(cx))
-            .child(div().flex_1().min_h_0().child(main))
+            .children(title_bar)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    // The cards carry half the gap each; this is the other half
+                    // at the window edge and against the flat title / status bars.
+                    .p(px(theme::PANEL_GAP / 2.))
+                    // Same surface as the title / status bars, so the cards
+                    // read as inset panels on a frame (client-side the rounded
+                    // frame itself is that surface).
+                    .when(!client, |d| d.bg(cx.theme().title_bar))
+                    .child(main),
+            )
             .when(!self.show_welcome(), |this| {
-                this.child(self.render_status_bar(cx))
+                this.child(self.render_status_bar(radius, cx))
             })
+    }
+}
+
+/// What the app puts above the window body.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TitleBarKind {
+    /// Client-side decorations: Kit's `TitleBar` with caption buttons + menu.
+    Drawn,
+    /// The OS draws the title bar; the app adds only its menu row.
+    MenuRow,
+    /// The OS draws the title bar and the menus live in the system menu bar.
+    None,
+}
+
+pub(super) fn title_bar_kind(client_decorated: bool, macos: bool) -> TitleBarKind {
+    match (client_decorated, macos) {
+        (true, _) => TitleBarKind::Drawn,
+        (false, true) => TitleBarKind::None,
+        (false, false) => TitleBarKind::MenuRow,
     }
 }

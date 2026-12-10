@@ -38,7 +38,6 @@ use std::borrow::Cow;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use gpui_kit::component::TitleBar;
 use gpui_kit::*;
 
 use crate::app::IsengardApp;
@@ -238,7 +237,17 @@ fn open_main_window(
         // (ignored elsewhere; Windows uses .exe embed, macOS Dock API).
         app_id: Some(branding::APP_ID.into()),
         icon: branding::window_icon(),
-        ..TitleBar::window_options()
+        // The OS's own title bar on every platform (traffic lights, caption
+        // buttons, the desktop's header bar). Where a Wayland compositor has
+        // no server-side decorations (GNOME) GPUI falls back to client-side
+        // and the app draws a title bar itself (`render_title_bar`).
+        titlebar: Some(TitlebarOptions {
+            title: Some("Isengard".into()),
+            appears_transparent: false,
+            traffic_light_position: None,
+        }),
+        window_decorations: Some(WindowDecorations::Server),
+        ..Default::default()
     };
     gpui_kit::open_window(options, cx, |window, cx| {
         window.set_window_title("Isengard");

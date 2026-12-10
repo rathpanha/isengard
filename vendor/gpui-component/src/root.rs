@@ -437,14 +437,17 @@ impl gpui_base::RootPlugin for WindowState {
         TextSelection::activate_scope(self.active_text_selection_scope(), window, cx);
     }
 
-    fn style(&self, surface: &mut gpui::Stateful<gpui::Div>, _window: &mut Window, cx: &mut App) {
+    fn style(&self, surface: &mut gpui::Stateful<gpui::Div>, window: &mut Window, cx: &mut App) {
         use gpui::Refineable as _;
-        surface.style().refine(
-            &gpui::StyleRefinement::default()
-                .font_family(cx.theme().font_family.clone())
-                .bg(cx.theme().tokens.background)
-                .text_color(cx.theme().foreground),
-        );
+        let mut style = gpui::StyleRefinement::default()
+            .font_family(cx.theme().font_family.clone())
+            .text_color(cx.theme().foreground);
+        // Isengard: a client-side frame is rounded and fills itself, so a
+        // square surface fill here would show past its corners.
+        if !matches!(window.window_decorations(), gpui::Decorations::Client { .. }) {
+            style = style.bg(cx.theme().tokens.background);
+        }
+        surface.style().refine(&style);
     }
 
     fn decorate(

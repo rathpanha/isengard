@@ -65,7 +65,7 @@ pub(super) use gpui_kit::component::{
     ActiveTheme as _, IconName, Selectable as _, Sizable as _, TitleBar, WindowExt as _,
     button::{Button, ButtonGroup, ButtonVariants as _},
     dialog::DialogFooter,
-    h_flex,
+    frame_radius, h_flex,
     input::{
         Editor, EditorState, Input, InputEvent, InputState, Position, RangeDecoration,
         RangeDecorationCollection, RangeDecorationStyle, Rope, RopeExt as _, TabSize,
@@ -112,7 +112,7 @@ pub(super) use crate::search::{
 pub(super) use crate::terminal::TerminalPanel;
 pub(super) use crate::theme;
 pub(super) use crate::ui::components::{
-    center_dialog, notify_error, notify_success, notify_warning,
+    center_dialog, notify_error, notify_success, notify_warning, panel_card,
 };
 pub(super) use crate::ui::file_tree::{
     ClearMarks, CopyPath, CutPath, DeletePath, FileTreePanel, MovePath, NewFileIn, NewFolderIn,

@@ -13,10 +13,39 @@ section here.
 - **Components:** build UI from GPUI Kit components only. Don't hand-build a
   widget the library already has. When a pattern repeats, wrap it once in
   `src/ui/components.rs` and reuse it (see §4).
-- **Shape — block style:** no rounded corners anywhere in the app. The theme
-  sets `radius = 0` and `radius_lg = 0` (`src/theme.rs`); never pass a custom
-  radius. (The macOS window frame and Dock mask are drawn by the OS and are
-  outside our control.)
+- **Shape — rounded cards:** corners are rounded everywhere, from one place.
+  The theme sets `radius = 8` (buttons, inputs, checkboxes, switches, menus,
+  popovers, list rows) and `radius_lg = 12` (dialogs, notifications, panel
+  cards) in `src/theme.rs`; Kit derives every smaller / larger tier from them.
+  Style a shape with `cx.theme().radius` / `radius_lg` (or `rounded_full()` for
+  a dot), never a literal pixel radius, and never `rounded_none` — change the
+  two constants to restyle the whole app.
+- **Panel cards:** each panel of the window body (sidebar, editor, terminal,
+  agent panel) is its own card: `components::panel_card` — `radius_lg`, a 1px
+  `border`, `theme.sidebar` fill, `shadow_sm`, content clipped to the corners.
+  Cards sit `theme::PANEL_GAP` (4px) apart and from the window edge, on the
+  `theme.title_bar` surface the flat title bar and status bar use, so they read
+  as inset panels on a frame. The title bar / menu row and the status bar are
+  *not* cards: they stay flat, full-width bars. Wrap every new window-level panel in `panel_card`
+  inside its `resizable_panel()`. The welcome page is a card too. Kit's
+  divider hairline lies in the gap and is transparent at rest (vendored, see
+  `vendor/README.md`); the hover / drag pill is the affordance. GPUI clips
+  `overflow_hidden` content to a rectangle, so a child with its own background
+  would poke out past the curve: `panel_card` repaints the four corner slivers
+  in the frame colour and draws the 1px border on top of the content. Do not
+  clip a card another way.
+- **Rounded window (client-side decorations):** when the app draws its own frame
+  (GNOME / Wayland) the frame is rounded too (`radius_lg`; square when
+  maximized, fullscreen or tiled) with the cards nested inside, 4px in. GPUI
+  clips to rectangles, so nothing inside may paint a square background at a
+  window corner: in client mode the frame itself supplies the fill (vendored
+  `window_border.rs`, `root.rs`), and `render()` paints no root / body
+  background (`when(!client, …)`). The flat title bar and status bar paint their
+  own background, so they round only their outer corners to `frame_radius`
+  (`.rounded_t` / `.rounded_b`; the drawn close button's hover too) — a quad's
+  own corner radius is honoured, unlike clipping its children. The dialog dim
+  overlay follows the frame's radius. With OS decorations (server-side) the OS frame is square or
+  rounded as the OS decides and the app paints the frame colour itself.
 - **Font:** JetBrains Mono Nerd Font for everything — UI and editor
   (`theme::FONT_FAMILY`). UI base size 14px (the rem base), editor size from
   settings.
@@ -75,7 +104,7 @@ section here.
   `open_dialog` with `components::center_dialog`. Context menus stay
   click-anchored. Exception: the tall Screenshot editor dialog uses
   `margin_top(24)` instead (`center_dialog` centres a ~180 px dialog) and sizes
-  its image to the window. **No enter/exit motion and no panel drop shadow.** The
+  its image to the window. **No enter/exit motion and no panel drop shadow on dialogs** (panel cards, §1, do have a light one). The
   dialog host is clipped to the Linux CSD content frame (not the full
   viewport) so the dim overlay cannot paint into the transparent
   window-shadow padding. Patch lives in `vendor/gpui-component`. Toasts keep
@@ -105,6 +134,7 @@ section here.
 | Component | Use for |
 | --- | --- |
 | `center_dialog(dialog, window)` | Wrap every `open_dialog` builder so the modal sits in the middle of the window (GPUI Kit defaults to top ~10%). Not for context menus. |
+| `panel_card(child, cx)` | Wrap each window-level panel (sidebar, editor, terminal, agent) in a rounded, bordered card with the panel gap around it (§1). Use inside `resizable_panel()`. |
 | `notify_success` / `notify_error` / `notify_warning` | One-line toasts with icon + text vertically centred (workaround for Kit typed-notification icon layout). Warning = something waits on the user. |
 
 Add a row here whenever a new shared component is created.
@@ -130,8 +160,8 @@ Add a row here whenever a new shared component is created.
   becomes Retry with a `danger` error line on failure). Use it only for a
   dependency the app cannot work without.
 
-- **Dirty tabs:** unsaved buffer shows a 6px square in `theme.blue` before
-  the close × (block style — no round “dot”).
+- **Dirty tabs:** unsaved buffer shows a 6px round dot in `theme.blue` before
+  the close ×.
 - **Panel header row height:** sidebar chrome (Explorer / Git / Search),
   explorer + git toolbars, editor tab strip, and Edit / Preview mode bar
   all use `theme::PANEL_HEADER_ROW_H` (36px, Kit `Tab::large()`). Two
@@ -257,7 +287,7 @@ Add a row here whenever a new shared component is created.
   started the work shows Kit's loading spinner (`.loading()`, buttons already
   have an icon): Play while starting, Restart while the old instance stops,
   Stop while stopping. Instance rows (status marks, like tool-call rows) use a
-  `Spinner` in place of the green square while starting / stopping. Starting
+  `Spinner` in place of the green dot while starting / stopping. Starting
   ends on a readiness line or after 45 s; the menu does not grey anything out.
 - **Menu accordions:** a status-bar menu row that owns children (a service
   and its running instances) is a custom accordion in the N Files pattern, not
@@ -285,8 +315,16 @@ Add a row here whenever a new shared component is created.
   splits the row on the next refresh.
 - **Gitignored entries:** still listed; icon + label at 60% opacity (not
   hidden). Matched via `ignore` + each root's `.gitignore` tree.
-- **Title bar:** macOS shows the centred window title; Windows/Linux show the
-  in-window `AppMenuBar`. No theme toggle (dark only).
+- **Title bar:** the OS's own title bar on every platform (`open_main_window`
+  asks for `WindowDecorations::Server` and a non-transparent native bar; the
+  title follows `window_title()`). macOS keeps its menus in the system menu
+  bar and draws nothing of its own; Windows / Linux add a flat menu row
+  (`app-menu-row`, `theme::MENU_ROW_HEIGHT`) with the `AppMenuBar` under it. A Wayland compositor with no
+  server-side decorations (GNOME) makes GPUI fall back to client-side ones;
+  then Kit's `TitleBar` draws the caption buttons around the same menu
+  (`render_title_bar`), flat, with its top corners (and the close button's hover)
+  following the rounded window frame. Run with `WAYLAND_DISPLAY=` unset (XWayland)
+  on GNOME to get the real native bar. No theme toggle (dark only).
 - **Keyboard shortcut hints:** one `Kbd` key cap per key with `gap_1`
   (`⌘` `O`, `Ctrl` `O`) — see `welcome::shortcut_keys`. Never a single cap with
   the keys run together.
@@ -298,10 +336,10 @@ Add a row here whenever a new shared component is created.
   file tab is active) — not on welcome. Language servers: one status-bar
   `BrainCircuit` icon (badge from live servers). Popover lists only installed /
   remembered servers plus the active tab’s default (not every language). Row:
-  status mark (fixed 7×7 **square**, block style — not a circle or collapsed
+  status mark (fixed 7×7 round dot, `rounded_full()`; never a collapsed
   bar) + name; Download when not app-local, Trash when app-local. A system
   PATH binary must not hide Install after Remove. Status-bar `BrainCircuit`
-  badge is the same square (Kit’s `Badge::dot` is round — do not use it).
+  badge is the same dot (6px, painted by hand so it matches the other marks).
   Install downloads into the app data dir (not the user toolchain).
 - **Bottom terminal panel:** Kit `v_resizable("editor-term-split")` under the
   **editor column only** (file tree stays full height in `main-split`); when
@@ -334,7 +372,7 @@ Add a row here whenever a new shared component is created.
   while shown), View > Toggle Agent Panel, `⌘⇧B` / `Ctrl+Shift+B`.
   Status-bar Sidebar / Terminal / Agent tooltips include the shortcut.
   Header `PanelRightClose` hides. Header: `PANEL_HEADER_ROW_H`, `border_b`, 7×7
-  status square (success ready, warning starting/working, danger failed,
+  status dot (success ready, warning starting/working, danger failed,
   muted otherwise) + **Switch Agent** control (built-in only): ghost button
   with Material Claude/Cursor logo + muted `ChevronsUpDown` (Popover,
   TopLeft; Claude / Cursor `ListItem`s with thumbs + "Current"; writes
@@ -412,13 +450,13 @@ Add a row here whenever a new shared component is created.
   including shell create/edit/delete — and/or ACP write / Edit/Move/
   Delete tools), a full-width **N Files** strip for the latest turn is
   pinned on top of the composer / chat input (`border_t`, `px_3` like
-  header/usage — not an inset rounded card; above Send, not under usage
+  header/usage — not an inset card of its own; above Send, not under usage
   and not mid-transcript); starts collapsed; chevron expands; Material path
   icon + basename, green `+N` / red `-M`; row click opens one; Source Control
   discard drops matching paths from the strip; stored on
   `AgentChat.file_changes` and restored after ACP `session/load`); plan as
   7×7 status
-  squares + text (done = muted + line-through);
+  dots + text (done = muted + line-through);
   notices `text_xs` muted or danger. **Cursor Plan ready** (`cursor/create_plan`):
   bordered popover-surface card with optional name/overview, selectable
   markdown plan, todo status marks, then full-width **Build it**

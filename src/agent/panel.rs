@@ -5898,7 +5898,7 @@ fn tool_icon(kind: ToolKind) -> LucideIcon {
     }
 }
 
-/// Fixed 7×7 block-style status mark (same as the LSP catalog rows).
+/// Fixed 7×7 round status mark (same as the LSP catalog rows).
 fn status_mark(color: Hsla) -> Div {
     div()
         .w(px(7.))
@@ -5906,6 +5906,7 @@ fn status_mark(color: Hsla) -> Div {
         .min_w(px(7.))
         .min_h(px(7.))
         .flex_shrink_0()
+        .rounded_full()
         .bg(color)
 }
 

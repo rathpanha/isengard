@@ -7179,3 +7179,29 @@ fn git_panel_selects_every_change_of_a_real_repo(cx: &mut TestAppContext) {
     let counts = cx.read(|cx| h.app.read(cx).git.read(cx).selection_for_test());
     assert_eq!(counts, Some((2, 2)), "all changes start selected");
 }
+
+#[gpui_kit::test]
+fn theme_is_rounded_and_cards_are_rounder_than_controls(cx: &mut TestAppContext) {
+    let _h = Harness::new(cx);
+    let (radius, radius_lg) = cx.read(|cx| {
+        use gpui_kit::component::ActiveTheme as _;
+        (cx.theme().radius, cx.theme().radius_lg)
+    });
+    assert!(radius > gpui_kit::px(0.), "controls are rounded");
+    assert!(
+        radius_lg > radius,
+        "dialogs / panel cards round more than controls"
+    );
+}
+
+#[test]
+fn title_bar_is_the_os_one_except_where_the_compositor_makes_us_draw_it() {
+    use super::render::{TitleBarKind::*, title_bar_kind};
+    assert_eq!(
+        title_bar_kind(false, false),
+        MenuRow,
+        "Windows / Linux / X11"
+    );
+    assert_eq!(title_bar_kind(false, true), None, "macOS: system menu bar");
+    assert_eq!(title_bar_kind(true, false), Drawn, "GNOME on Wayland");
+}

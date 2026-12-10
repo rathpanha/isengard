@@ -648,6 +648,8 @@ impl RenderOnce for Dialog {
                                     div()
                                         .absolute()
                                         .size_full()
+                                        // Isengard: follow the rounded window frame.
+                                        .rounded(crate::window_border::frame_radius(window, cx))
                                         .window_control_area(WindowControlArea::Drag)
                                         .when(self.props.overlay_visible, |overlay| {
                                             overlay.bg(overlay_color(true, cx))

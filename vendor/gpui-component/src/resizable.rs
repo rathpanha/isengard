@@ -90,7 +90,9 @@ pub(crate) fn render_resize_handle(
         // nothing to give: shrinking it collapses the divider.
         .flex_none()
         .flex()
-        .bg(cx.theme().border)
+        // Isengard: panels are rounded cards with a gap, so the divider lies in
+        // the gap and is not drawn at rest; the hover pill below still is.
+        .bg(gpui::transparent_black())
         // Along the hairline the pill is far shorter than the line, so centring
         // it there is safe. Across the hairline it is thicker than the line and
         // has to overhang, and neither flex alignment can be trusted to centre

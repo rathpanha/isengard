@@ -332,7 +332,7 @@ src/
 ├── notify.rs            agent-done OS notification + sound (Linux / macOS;
 │                        Windows: PowerShell toast + SoundPlayer, untested)
 ├── shell_env.rs         macOS: merge login-shell PATH for Finder launches
-├── theme.rs             bundled font loading + Theme overrides (font, radius 0, sizes)
+├── theme.rs             bundled font loading + Theme overrides (font, radius 8 / radius_lg 12, sizes, `PANEL_GAP`)
 ├── branding.rs          logo mark, APP_ID, Dock / window icon helpers
 ├── menus.rs             native menus + AppMenuBar (Windows/Linux)
 ├── config.rs            AppConfig (serde JSON) + recents + sessions + window geometry
@@ -666,11 +666,11 @@ src/
   — no custom red hover. Vendored `gpui-component` Dialog patch: no enter
   motion (`ANIMATION_DURATION = 0`), no panel drop shadow, and the host box is
   sized/positioned to the CSD content frame so the dim overlay cannot fill the
-  transparent window-shadow padding on Linux. Same vendor: `Input` /
+  transparent window-shadow padding on Linux. Same vendor: the resize-divider hairline is transparent at rest (panels are cards with a gap, see design §1); `Input` /
   `Editor::context_menu` receives the default Cut/Copy/… menu so callers can
   append (editor adds Add Selection to Agent) without rebuilding it.
 - **Theme**: `theme::apply` always uses `ThemeMode::Dark` (it reloads the
-  theme config) and then overrides fonts, sizes, `radius`/`radius_lg = 0`, and
+  theme config) and then overrides fonts, sizes, `radius = 8` / `radius_lg = 12` (the one place the app's corner style lives), and
   `highlight_theme` (Ayu Darker tokens + editor/gutter bg = `theme.sidebar` so
   it matches the file tree), `notification.placement = BottomRight`, and
   `notification.margins.bottom` above the status bar. Re-run it after any
