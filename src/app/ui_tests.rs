@@ -4704,7 +4704,8 @@ fn run_menu_lists_every_service_without_opening_a_file(cx: &mut TestAppContext) 
         "package co;\n@SpringBootApplication\nclass GatewayServiceApplication { public static void main(String[] a) {} }",
     )
     .unwrap();
-    let orders = h.folder("ecommerce/orders/src/main/java");
+    // Same project as the gateway: services are grouped by project first.
+    let orders = h.folder("ecommerce/gateway/src/main/java");
     std::fs::write(
         orders.join("OrderApplication.java"),
         "class OrderApplication { public static void main(String[] a) {} }",
