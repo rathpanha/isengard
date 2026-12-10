@@ -314,11 +314,31 @@ pub struct MainClass {
     pub qualified: String,
 }
 
+/// A `.java` file's text; bytes that are not UTF-8 (GBK / Latin-1 comments) do
+/// not hide the file.
+pub fn read_source(path: &Path) -> Option<String> {
+    let bytes = std::fs::read(path).ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// Does `text` declare a `static void main(` in any modifier order
+/// (`static public`, `final`, annotations, `main (`)?
+pub fn has_main(text: &str) -> bool {
+    let flat: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let flat = flat.replace("main (", "main(");
+    flat.match_indices("void main(").any(|(at, _)| {
+        let head = &flat[..at];
+        let start = head.rfind([';', '{', '}']).map_or(0, |i| i + 1);
+        head[start..]
+            .split(|c: char| !c.is_alphanumeric() && c != '_')
+            .any(|w| w == "static")
+    })
+}
+
 /// `Some` when `text` declares `public static void main(` (also Java 21+
 /// instance `void main()` is not covered — it needs preview flags).
 pub fn find_main(file: &Path, text: &str) -> Option<MainClass> {
-    let flat: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if !flat.contains("static void main(") {
+    if !has_main(text) {
         return None;
     }
     let package = text.lines().find_map(|l| {
@@ -532,15 +552,29 @@ pub fn nearest_build_dir(file: &Path, roots: &[PathBuf]) -> Option<PathBuf> {
 /// first, then by name.
 pub fn scan_services(folders: &[PathBuf]) -> Vec<Service> {
     use ignore::WalkBuilder;
-    const SKIP: [&str; 6] = [".git", "node_modules", "target", "build", "out", "dist"];
+    const ALWAYS_SKIP: [&str; 2] = [".git", "node_modules"];
+    // Build output; a package folder of that name below `src` is source.
+    const OUTPUT: [&str; 4] = ["target", "build", "out", "dist"];
     const MAX_BYTES: u64 = 512 * 1024;
     let mut found: Vec<Service> = Vec::new();
     for root in folders {
+        let base = root.clone();
         let walk = WalkBuilder::new(root)
             .hidden(true)
             .require_git(false)
             .max_filesize(Some(MAX_BYTES))
-            .filter_entry(|e| !SKIP.iter().any(|d| e.file_name() == *d))
+            .filter_entry(move |e| {
+                let name = e.file_name();
+                if ALWAYS_SKIP.iter().any(|d| name == *d) {
+                    return false;
+                }
+                if !OUTPUT.iter().any(|d| name == *d) {
+                    return true;
+                }
+                e.path()
+                    .strip_prefix(&base)
+                    .is_ok_and(|rel| rel.components().any(|c| c.as_os_str() == "src"))
+            })
             .build();
         for entry in walk.flatten() {
             let path = entry.path();
@@ -556,7 +590,7 @@ pub fn scan_services(folders: &[PathBuf]) -> Vec<Service> {
             if in_tests {
                 continue;
             }
-            let Ok(text) = std::fs::read_to_string(path) else {
+            let Some(text) = read_source(path) else {
                 continue;
             };
             let Some(main) = find_main(path, &text) else {
@@ -820,6 +854,45 @@ mod tests {
             .qualified,
             "Main"
         );
+    }
+
+    #[test]
+    fn has_main_accepts_modifier_orders_and_rejects_instance_main() {
+        assert!(has_main(
+            "class A { static public void main (String[] a) {} }"
+        ));
+        assert!(has_main(
+            "class A { public static final void main(String[] a) {} }"
+        ));
+        assert!(has_main(
+            "class A { @SuppressWarnings(\"x\") public static void main(String[] a) {} }"
+        ));
+        assert!(!has_main("class A { void main() {} }"));
+        assert!(!has_main("class A { static int x; void main() {} }"));
+        assert!(!has_main("class Lib {}"));
+    }
+
+    #[test]
+    fn scan_finds_non_utf8_and_build_named_packages_but_not_output() {
+        let tmp = tempfile::tempdir().unwrap();
+        let write = |rel: &str, bytes: &[u8]| {
+            let p = tmp.path().join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, bytes).unwrap();
+        };
+        write("pom.xml", b"<project/>");
+        let main = b"public class App { public static void main(String[] a) {} }";
+        write("src/main/java/com/acme/build/App.java", main);
+        let mut gbk = b"// \xc4\xe3\xba\xc3\n".to_vec();
+        gbk.extend_from_slice(b"public class Gbk { public static void main(String[] a) {} }");
+        write("src/main/java/Gbk.java", &gbk);
+        write("target/classes/Out.java", main);
+        let names: Vec<_> = scan_services(&[tmp.path().to_path_buf()])
+            .iter()
+            .map(|s| s.name().to_string())
+            .collect();
+        assert!(names.contains(&"App".into()) && names.contains(&"Gbk".into()));
+        assert!(!names.contains(&"Out".into()));
     }
 
     #[test]

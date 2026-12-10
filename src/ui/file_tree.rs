@@ -1299,7 +1299,7 @@ pub(crate) fn java_file_items(menu: PopupMenu, path: &Path) -> PopupMenu {
     let mut menu = menu;
     if path.extension().is_some_and(|e| e == "java") {
         let mut any = false;
-        if std::fs::read_to_string(path).is_ok_and(|t| t.contains("void main(")) {
+        if crate::java_tasks::read_source(path).is_some_and(|t| crate::java_tasks::has_main(&t)) {
             menu = menu.menu("Run", Box::new(RunJavaFile(path.to_path_buf())));
             any = true;
         }

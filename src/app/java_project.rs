@@ -180,12 +180,27 @@ impl IsengardApp {
         {
             Some(index) => self.run_java_service(index, window, cx),
             None => {
-                self.refresh_java_services(cx);
-                notify_warning(
-                    "Still looking for runnable classes — try again in a moment",
-                    window,
-                    cx,
-                );
+                // The scan has not found it (yet): read the file itself.
+                let service = crate::java_tasks::read_source(&action.0).and_then(|text| {
+                    let main = crate::java_tasks::find_main(&action.0, &text)?;
+                    Some(crate::java_tasks::Service {
+                        spring: text.contains("@SpringBootApplication"),
+                        module: crate::java_tasks::nearest_build_dir(
+                            &action.0,
+                            self.workspace.folders(),
+                        ),
+                        main,
+                    })
+                });
+                match service {
+                    Some(service) => {
+                        self.java_services.push(service);
+                        let index = self.java_services.len() - 1;
+                        self.run_java_service(index, window, cx);
+                        self.refresh_java_services(cx);
+                    }
+                    None => notify_warning("No runnable main method in this file", window, cx),
+                }
             }
         }
     }
