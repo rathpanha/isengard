@@ -6004,6 +6004,37 @@ fn agent_usage_bars_survive_rate_limiting(cx: &mut TestAppContext) {
     );
 }
 
+#[gpui_kit::test]
+fn agent_usage_refresh_button_does_not_toggle_the_strip(cx: &mut TestAppContext) {
+    use crate::agent::limits::{PlanLimits, Window};
+    let h = Harness::new(cx);
+    h.open_folder(h.dir.path(), cx);
+    h.press("secondary-shift-b", cx);
+    let panel = cx.read(|cx| h.app.read(cx).agent.clone()).unwrap();
+    panel.update(cx, |p, cx| {
+        p.apply_limits_fetch_for_test(
+            Ok(PlanLimits {
+                session: None,
+                week: Some(Window {
+                    percent: 25.0,
+                    resets_at: None,
+                }),
+                week_opus: None,
+                week_sonnet: None,
+                breakdown: Vec::new(),
+                subscription: None,
+            }),
+            cx,
+        )
+    });
+    assert!(h.has("agent-plan-usage-refresh", cx));
+    h.click("agent-plan-usage-refresh", cx);
+    assert!(
+        !h.has("agent-plan-usage-detail", cx),
+        "refresh click must not open the accordion"
+    );
+}
+
 /// Kit's window `Root` binds Tab to focus traversal, which used to steal it
 /// from the shell (no completion). The more specific `Terminal` context must
 /// own it. (Pressing Tab for real would make the live shell answer off-thread,

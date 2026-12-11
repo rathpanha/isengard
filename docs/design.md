@@ -395,7 +395,8 @@ Add a row here whenever a new shared component is created.
   replaces it.
   Under the header, an
   N Files-style accordion (not Kit Accordion — `size_full` steals transcript
-  height): chevron + slim `5h` / `Week` `Progress` bars
+  height): chevron + slim `5h` / `Week` `Progress` bars + trailing ghost `xsmall`
+  `RefreshCw` button ("Refresh Usage", spins while fetching, does not toggle the accordion)
   (`theme.muted_foreground` <70%, `theme.warning` 70–90%, `theme.danger`
   ≥90%); expand overlays the transcript (`absolute` under the strip,
   `theme.sidebar` fill + `border_b` — does not push chat) with plan label

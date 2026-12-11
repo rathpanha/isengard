@@ -616,6 +616,10 @@ pub struct AgentPanel {
     plan_limits_stale: bool,
     /// The last fetch was refused with HTTP 429.
     plan_limits_rate_limited: bool,
+    /// A manual refresh is in flight (spins the strip's refresh button).
+    plan_limits_fetching: bool,
+    /// Plan limits are polled at all (built-in Claude, not in tests).
+    polls_limits: bool,
     /// Usage strip expanded in place (details capped so transcript keeps height).
     plan_usage_open: bool,
     /// Tool-run cards the user expanded, keyed by the run's first tool id.
@@ -1100,6 +1104,8 @@ impl AgentPanel {
             plan_limits: saved_limits,
             plan_limits_stale: saved_limits_stale,
             plan_limits_rate_limited: false,
+            plan_limits_fetching: false,
+            polls_limits,
             plan_usage_open: false,
             tool_groups_open: HashSet::new(),
             compacting: false,
@@ -2161,6 +2167,40 @@ impl AgentPanel {
     /// not block.
     pub fn can_suggest_commit(&self) -> bool {
         matches!(self.status, Status::Ready) && self.connection.is_some()
+    }
+
+    /// Manual refresh from the usage strip; same merge path as the poll loop.
+    fn refresh_plan_limits(&mut self, cx: &mut Context<Self>) {
+        if self.plan_limits_fetching || !self.polls_limits {
+            return;
+        }
+        self.plan_limits_fetching = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let fetched = cx.background_spawn(async { limits::fetch() }).await;
+            _ = this.update(cx, |this, cx| {
+                this.plan_limits_fetching = false;
+                this.apply_limits_fetch(fetched, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Ghost icon button that re-fetches plan usage on demand.
+    fn plan_usage_refresh_button(&self, cx: &mut Context<Self>) -> Button {
+        let fetching = self.plan_limits_fetching;
+        Button::new("agent-plan-usage-refresh")
+            .ghost()
+            .xsmall()
+            .icon(LucideIcon::RefreshCw)
+            .tooltip("Refresh Usage")
+            .loading(fetching)
+            .disabled(fetching)
+            .when(!fetching, |b| b.cursor_pointer())
+            .on_click(cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.refresh_plan_limits(cx);
+            }))
     }
 
     /// Fold a poll result into the usage strip. A failure keeps the last
@@ -6212,6 +6252,7 @@ impl AgentPanel {
             // Nothing to show yet and Anthropic is refusing us: say so rather
             // than hiding the strip as if usage were unsupported.
             return self.plan_limits_rate_limited.then(|| {
+                let refresh = self.plan_usage_refresh_button(cx);
                 let theme = cx.theme();
                 h_flex()
                     .id("agent-plan-usage-note")
@@ -6223,10 +6264,15 @@ impl AgentPanel {
                     .border_color(theme.border)
                     .text_xs()
                     .text_color(theme.muted_foreground)
+                    .gap_2()
+                    .items_center()
+                    .justify_between()
                     .child("Plan usage unavailable — rate limited, retrying")
+                    .child(refresh)
                     .into_any_element()
             });
         }
+        let refresh = self.plan_usage_refresh_button(cx);
         let l = self.plan_limits.as_ref()?;
         let stale = self.plan_limits_stale;
         let theme = cx.theme();
@@ -6314,6 +6360,7 @@ impl AgentPanel {
                 .when_some(l.week.as_ref(), |row, w| {
                     row.child(compact_bar("agent-limit-week", "Week", w))
                 })
+                .child(refresh)
                 .into_any_element(),
         )
     }
