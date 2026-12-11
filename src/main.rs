@@ -182,17 +182,29 @@ fn main() {
     // and `isengard <file>` opens its parent folder and the file.
     let initial_path = std::env::args_os().nth(1).map(PathBuf::from);
     // Already open in another running window: raise that one instead.
-    if initial_path
-        .as_deref()
-        .is_some_and(instance::forward_to_running)
-    {
+    // A bare launch wakes a process that only lives on in the tray.
+    if initial_path.as_deref().map_or_else(
+        instance::wake_windowless,
+        instance::forward_to_running,
+    ) {
         return;
     }
 
-    gpui_kit::application()
+    let application = gpui_kit::application()
         .with_assets(AppAssets)
-        .with_quit_mode(QuitMode::LastWindowClosed)
-        .run(move |cx| {
+        .with_quit_mode(QuitMode::LastWindowClosed);
+    // macOS Dock click: with every window closed (the tray keeps the process
+    // alive) open a fresh one, as Finder / Safari do. With windows open the OS
+    // already raises them.
+    application.on_reopen(|cx| {
+        if cx.windows().is_empty()
+            && let Some(bar) = cx.try_global::<MainMenuBar>().map(|b| b.0.clone())
+        {
+            open_main_window(AppConfig::load(), None, bar, cx);
+            cx.activate(true);
+        }
+    });
+    application.run(move |cx| {
             gpui_kit::init(cx); // must come before any component is used
             editor::highlights::init();
             branding::set_dock_icon();
@@ -202,11 +214,50 @@ fn main() {
             theme::apply(&config, None, cx);
             app::init(cx);
             let app_menu_bar = menus::init(cx);
+            cx.set_global(MainMenuBar(app_menu_bar.clone()));
+            // Dock right-click → "New Window" (ignored off macOS).
+            cx.set_dock_menu(vec![MenuItem::action("New Window", app::NewWindow)]);
 
             open_main_window(config, initial_path, app_menu_bar.clone(), cx);
             start_tray(app_menu_bar, cx);
             cx.activate(true);
         });
+}
+
+/// The menu bar entity every window shares, for opening windows after startup.
+struct MainMenuBar(Entity<gpui_kit::component::menu::AppMenuBar>);
+
+impl Global for MainMenuBar {}
+
+/// This process has no window and lives on in the tray: registered so a later
+/// launch wakes it (see `instance::wake_windowless`). Held while parked.
+struct Parked(
+    #[allow(dead_code)] instance::Registration,
+    #[allow(dead_code)] Task<()>,
+);
+
+impl Global for Parked {}
+
+/// Registers the windowless process and opens a window when a launch asks.
+// ponytail: a cancelled park (a window opened another way) leaves its listener
+// thread blocked on accept for the rest of the process; one thread per
+// close-all cycle. Upgrade = a shutdown flag the listener checks.
+fn park(app_menu_bar: Entity<gpui_kit::component::menu::AppMenuBar>, cx: &mut App) {
+    if cx.has_global::<Parked>() || !cx.windows().is_empty() {
+        return;
+    }
+    let Some((registration, requests)) = instance::Registration::start_windowless() else {
+        return;
+    };
+    let task = cx.spawn(async move |cx| {
+        if requests.recv_async().await.is_ok() {
+            cx.update(|cx| {
+                open_main_window(AppConfig::load(), None, app_menu_bar, cx);
+                cx.activate(true);
+            });
+        }
+    });
+    cx.set_global(Parked(registration, task));
 }
 
 /// Opens an editor window sized / placed from the saved config.
@@ -216,6 +267,10 @@ fn open_main_window(
     app_menu_bar: Entity<gpui_kit::component::menu::AppMenuBar>,
     cx: &mut App,
 ) {
+    // Dropping it also cancels its pending wake-up task.
+    if cx.has_global::<Parked>() {
+        cx.remove_global::<Parked>();
+    }
     let (w, h) = config.window_size();
     let window_size = size(px(w), px(h));
     let restore_bounds = match (config.window_x, config.window_y) {
@@ -278,7 +333,14 @@ fn start_tray(app_menu_bar: Entity<gpui_kit::component::menu::AppMenuBar>, cx: &
             }
             cx.background_executor().timer(Duration::from_secs(5)).await;
         };
-        cx.update(|cx| cx.set_quit_mode(QuitMode::Explicit));
+        cx.update(|cx| {
+            cx.set_quit_mode(QuitMode::Explicit);
+            // The process outlives its last window from here on: register it
+            // so a launch wakes it instead of starting a second process.
+            let bar = cx.global::<MainMenuBar>().0.clone();
+            cx.on_window_closed(move |cx, _| park(bar.clone(), cx))
+                .detach();
+        });
         while let Ok(command) = commands.recv_async().await {
             cx.update(|cx| {
                 if app::run_tray_command_on_active(command, cx) {
@@ -289,10 +351,41 @@ fn start_tray(app_menu_bar: Entity<gpui_kit::component::menu::AppMenuBar>, cx: &
                     cx.quit();
                     return;
                 }
+                if command == tray::Command::Screenshot {
+                    screenshot_without_window(app_menu_bar.clone(), cx);
+                    return;
+                }
                 open_main_window(AppConfig::load(), None, app_menu_bar.clone(), cx);
-                app::run_tray_command_on_active(command, cx);
+                // With no window left, "New Window" is just this window.
+                if command != tray::Command::NewWindow {
+                    app::run_tray_command_on_active(command, cx);
+                }
             });
         }
+    })
+    .detach();
+}
+
+/// Tray "Take Screenshot" with no window: capture first, so a window never
+/// covers what the user wants to grab; the window opens once there is a shot
+/// to edit. Esc / failure leave no window behind.
+fn screenshot_without_window(
+    app_menu_bar: Entity<gpui_kit::component::menu::AppMenuBar>,
+    cx: &mut App,
+) {
+    cx.spawn(async move |cx| {
+        let captured = cx
+            .background_spawn(async { screenshot::capture_region() })
+            .await;
+        cx.update(|cx| match captured {
+            Ok(Some(img)) => {
+                open_main_window(AppConfig::load(), None, app_menu_bar, cx);
+                cx.activate(true);
+                app::open_screenshot_on_active(img, cx);
+            }
+            Ok(None) => log::info!("screenshot: cancelled"),
+            Err(err) => log::warn!("screenshot: failed: {err:#}"),
+        });
     })
     .detach();
 }

@@ -139,13 +139,13 @@ pub use actions::{
     About, AddFolderToWorkspace, AddSelectionToAgent, CheckForUpdates, ChooseTerminalShell,
     CloseAllTabs, CloseOtherTabs, CloseTab, CloseTabAt, CloseWorkspace, CopySelectedTreeItem,
     CutSelectedTreeItem, DecreaseFontSize, DeleteSelectedTreeItem, FindInFiles, FormatDocument,
-    IncreaseFontSize, NewAgentChat, NewFile, NewTerminal, NewWorkspace, NextTab,
+    IncreaseFontSize, NewAgentChat, NewFile, NewTerminal, NewWindow, NewWorkspace, NextTab,
     OpenFile, OpenFolder, OpenWorkspace, PasteIntoTreeSelection, PrevTab, Quit,
     RenameSelectedTreeItem, RenameSymbol, ResetFontSize, RunQuickFix, Save, SaveAll, SaveAs,
     SaveWorkspaceAs, ShowFileTree, ShowGit, ShowQuickFixes, TerminalTabsChanged, ToggleAgentPanel,
     TogglePreview, ToggleSidebar, ToggleTerminal,
 };
-pub use tray::run_tray_command_on_active;
+pub use tray::{open_screenshot_on_active, run_tray_command_on_active};
 
 #[derive(Clone, Copy)]
 pub(super) struct WindowGeometrySnapshot {

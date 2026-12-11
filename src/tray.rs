@@ -18,6 +18,8 @@ pub enum Command {
     Screenshot,
     /// Bring the window to the front (left click on the icon, where supported).
     Show,
+    /// Another process with its own window (the tray stands in for the Dock menu).
+    NewWindow,
     OpenFolder,
     CheckForUpdates,
     Quit,
@@ -25,9 +27,10 @@ pub enum Command {
 
 /// Menu entries in display order: (command, label). Quit is added last, after
 /// a separator, by each backend.
-const ITEMS: [(Command, &str); 4] = [
+const ITEMS: [(Command, &str); 5] = [
     (Command::Screenshot, "Take Screenshot"),
     (Command::Show, "Show Isengard"),
+    (Command::NewWindow, "New Window"),
     (Command::OpenFolder, "Open Folder…"),
     (Command::CheckForUpdates, "Check for Updates…"),
 ];
@@ -142,6 +145,7 @@ mod backend {
         match cmd {
             Command::Screenshot => "screenshot",
             Command::Show => "show",
+            Command::NewWindow => "new-window",
             Command::OpenFolder => "open-folder",
             Command::CheckForUpdates => "check-updates",
             Command::Quit => QUIT_ID,

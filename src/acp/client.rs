@@ -490,10 +490,19 @@ fn client_capabilities() -> ClientCapabilities {
 /// without touching the user's settings: the adapter still reports and selects
 /// the model from their files, so nothing switches until the Switch is turned
 /// on.
-fn claude_session_meta() -> serde_json::Map<String, serde_json::Value> {
-    let serde_json::Value::Object(meta) =
-        serde_json::json!({ "claudeCode": { "options": { "settings": { "model": "opusplan" } } } })
-    else {
+///
+/// The session already runs in `cwd`, but the model habitually opens every Bash
+/// command with `cd <cwd> && …`; the appended system prompt tells it not to
+/// (a nudge, not a guarantee).
+fn claude_session_meta(cwd: &std::path::Path) -> serde_json::Map<String, serde_json::Value> {
+    let cwd = cwd.display();
+    let serde_json::Value::Object(meta) = serde_json::json!({
+        "claudeCode": { "options": { "settings": { "model": "opusplan" } } },
+        "systemPrompt": { "append": format!(
+            "The Bash tool already starts in the workspace directory ({cwd}). \
+             Never prefix commands with `cd {cwd}`; run them directly and use relative paths."
+        ) },
+    }) else {
         unreachable!("object literal")
     };
     meta
@@ -561,7 +570,7 @@ async fn session(
         }
     }
 
-    let session_meta = claude.then(claude_session_meta);
+    let session_meta = claude.then(|| claude_session_meta(&cwd));
     let mut current: Option<SessionId> = None;
     while let Ok(command) = commands.recv_async().await {
         match command {
@@ -1022,9 +1031,10 @@ mod tests {
 
     #[test]
     fn claude_sessions_carry_the_opusplan_setting_and_others_do_not() {
-        let want = serde_json::json!({
-            "claudeCode": { "options": { "settings": { "model": "opusplan" } } }
-        });
+        let want = serde_json::Value::Object(claude_session_meta(std::path::Path::new("/w")));
+        assert_eq!(want["claudeCode"]["options"]["settings"]["model"], "opusplan");
+        let append = want["systemPrompt"]["append"].as_str().unwrap();
+        assert!(append.contains("Never prefix commands with `cd /w`"), "{append}");
         for (claude, expected) in [(true, Some(want)), (false, None)] {
             let agent = FakeAgent::new();
             let conn =

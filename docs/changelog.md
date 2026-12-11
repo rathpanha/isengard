@@ -3,6 +3,11 @@
 Newest first. Append **one** bullet per change here only — never duplicate in
 status, architecture, or design. See [README.md](README.md).
 
+- **2026-12-11** — Release prep v0.3.23: `Cargo.toml` / `Cargo.lock` bumped, notes in `docs/releases/v0.3.23.md` (Dock / tray New Window, reopen and wake of a tray-only process, window-less tray screenshot, Claude `cd` nudge). Root README updated (tray screenshot and several-windows bullets).
+
+- **2026-12-11** — All platforms: a process alive only in the tray registers as windowless (`Registration::start_windowless`, `main.rs::park`) and a launch with no path wakes it (`wake_windowless`) instead of starting a second process; tray menu gains **New Window** (`Command::NewWindow`). Test `windowless_entry_carries_the_marker_and_answers`, clippy clean. Not driven: closing the last window and relaunching was not run in the live app (no scripted GUI access), and nothing ran on Windows / Linux.
+- **2026-12-11** — macOS: Dock menu **New Window** (`NewWindow`, `open -n`), Dock click reopens a window when none is open (`on_reopen`, `MainMenuBar` global). Tray **Take Screenshot** with no window captures first and opens the window only afterwards (`screenshot_without_window`, `open_screenshot_on_active`). Claude sessions append a system-prompt line against `cd <workspace>` prefixes (session cwd was already right; `claude_session_meta(cwd)`). `cargo build` and the meta test pass; the app launched but Dock menu, Dock click, tray screenshot and the agent's behaviour were not driven (no assistive access for scripted GUI).
+
 - **2026-12-10** — Release prep v0.3.22: `Cargo.toml` / `Cargo.lock` bumped, notes in `docs/releases/v0.3.22.md` (Cursor Agent and New Java Project… removed, Windows Claude install fix). Root README reviewed: the Cursor and New Java Project lines were already updated in those removals; nothing else to change.
 
 - **2026-12-10** — Removed **New Java Project…** (welcome-page link, `NewJavaProject` action, dialog, `java_project::create_project`, and their tests) because project creation is not fully supported yet. Tree New ▸ Java type / package / module is unchanged. `cargo build` / `cargo test` run after the change; not looked at on screen.

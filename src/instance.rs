@@ -3,7 +3,10 @@
 //! `<data dir>/isengard/instances/<pid>` (line 1: loopback port, then one key
 //! per line) and listens on that port. A launch with a path first asks the
 //! instance that already has it open to come to the front, and exits if one
-//! answers; otherwise it starts normally.
+//! answers; otherwise it starts normally. A process that outlives its last
+//! window (kept alive by the tray) registers `<pid>.windowless` with the
+//! [`WINDOWLESS`] key instead, so a launch with no path wakes it rather than
+//! starting a second process.
 
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -43,11 +46,28 @@ fn launch_key(arg: &Path) -> Option<(String, Option<PathBuf>)> {
     None
 }
 
+/// Key of a process with no window open. Real keys are absolute paths, so it
+/// cannot collide with one.
+const WINDOWLESS: &str = "windowless";
+
 /// Asks a running instance that has `arg` open to raise its window. `true`
 /// means one did, so this process should exit instead of opening a second
 /// window. Stale registry entries (crashed instance) are removed.
 pub fn forward_to_running(arg: &Path) -> bool {
-    let (Some(dir), Some((key, file))) = (registry_dir(), launch_key(arg)) else {
+    let Some((key, file)) = launch_key(arg) else {
+        return false;
+    };
+    forward_key(&key, file.as_deref())
+}
+
+/// A launch with no path: wakes a process that is only alive in the tray (no
+/// window) so it opens one, instead of starting a second process.
+pub fn wake_windowless() -> bool {
+    forward_key(WINDOWLESS, None)
+}
+
+fn forward_key(key: &str, file: Option<&Path>) -> bool {
+    let Some(dir) = registry_dir() else {
         return false;
     };
     let Ok(entries) = fs::read_dir(&dir) else {
@@ -68,7 +88,7 @@ pub fn forward_to_running(arg: &Path) -> bool {
         if !lines.any(|l| l == key) {
             continue;
         }
-        match ask_raise(port, file.as_deref()) {
+        match ask_raise(port, file) {
             true => return true,
             false => {
                 let _ = fs::remove_file(entry.path());
@@ -101,6 +121,18 @@ pub struct Registration {
 impl Registration {
     /// Starts listening; raise requests arrive on the returned receiver.
     pub fn start() -> Option<(Self, flume::Receiver<RaiseRequest>)> {
+        Self::start_as(std::process::id().to_string())
+    }
+
+    /// A process with no window left. Its own file name, so it never clashes
+    /// with a window's entry while one closes and the other drops.
+    pub fn start_windowless() -> Option<(Self, flume::Receiver<RaiseRequest>)> {
+        let (this, rx) = Self::start_as(format!("{}.windowless", std::process::id()))?;
+        let _ = fs::write(&this.path, format!("{}\n{WINDOWLESS}\n", this.port));
+        Some((this, rx))
+    }
+
+    fn start_as(name: String) -> Option<(Self, flume::Receiver<RaiseRequest>)> {
         let dir = registry_dir()?;
         fs::create_dir_all(&dir).ok()?;
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).ok()?;
@@ -124,7 +156,7 @@ impl Registration {
             }
         });
         let this = Self {
-            path: dir.join(std::process::id().to_string()),
+            path: dir.join(name),
             port,
         };
         this.set_workspace(None);
@@ -157,6 +189,15 @@ impl Drop for Registration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windowless_entry_carries_the_marker_and_answers() {
+        let (reg, rx) = Registration::start_windowless().expect("registry");
+        let text = fs::read_to_string(&reg.path).unwrap();
+        assert_eq!(text, format!("{}\n{WINDOWLESS}\n", reg.port));
+        assert!(ask_raise(reg.port, None));
+        assert!(rx.try_recv().is_ok());
+    }
 
     #[test]
     fn raise_round_trip_and_stale_entry() {

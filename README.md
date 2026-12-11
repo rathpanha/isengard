@@ -39,9 +39,13 @@ Ships for **Linux** (`.deb`, `.rpm`, and a binary tarball), **macOS** (universal
   shot, raises the window or opens a folder without switching to Isengard first
   (stock GNOME needs the AppIndicator extension to show tray icons). The tray
   keeps running after you close the last window, with one icon shared by all
-  open windows.
+  open windows; with no window open, a screenshot is taken first and the window
+  opens afterwards, so it never covers what you wanted to capture.
 - **Several windows, one config** — one window per folder (opening it again
-  raises the existing one), and `config.json` saves merge instead of
+  raises the existing one; after you close the last window, launching Isengard
+  or clicking its Dock icon reopens a window instead of starting a second
+  process). On macOS, right-click the Dock icon for **New Window**; the tray
+  menu has the same item on every platform. And `config.json` saves merge instead of
   overwriting, so chats, tabs, and unsaved text survive many windows.
 - **Tools stay in the app** — Bun, language servers, and agent adapters
   (Claude) install under Isengard’s data folder — not `npm -g` / brew into

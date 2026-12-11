@@ -1,6 +1,6 @@
 # Current status
 
-Shipping editor (v0.3.22): welcome, multi-root workspaces, file tree, tabs,
+Shipping editor (v0.3.23): welcome, multi-root workspaces, file tree, tabs,
 tree-sitter editor, LSP Install, Bun + `bun fmt`, terminal, search, Source
 Control, Claude Agent panel (ACP), and in-app updates on Linux /
 macOS / Windows. Early phased plan (egui → Kit → Agent v1) is finished — do
@@ -580,7 +580,10 @@ What works today:
   models older than 4.6; Model `Cpu` / Version/Context; Fast Switch;
   Effort/agent/… on the left; OpusPlan Switch pinned right on **Claude**
   when advertised (built-in Claude always advertises it — session `_meta`
-  sets flag-tier `model: opusplan`, no terminal `/model opusplan` needed;
+  sets flag-tier `model: opusplan`, no terminal `/model opusplan` needed, and
+  appends a system-prompt line telling the model the Bash tool already starts
+  in the workspace so it should not prefix `cd <workspace>` — the session cwd
+  was already correct; this only curbs the habit, it is a nudge;
   off by default — session open pins the concrete Model unless prefs say
   on; Opus in Plan Mode, Sonnet otherwise; Mode change re-pins alias when
   on / concrete Model when off — blocks Claude settings `opusplan` bleed;
@@ -609,11 +612,19 @@ What works today:
   model keeps context; resume does not replay).
 - **System tray:** Isengard registers a tray icon (`src/tray.rs`,
   `app/tray.rs`) with **Take Screenshot** (Region, current delay, raises the
-  window once the shot is ready), **Show Isengard**, **Open Folder…**, **Check
+  window once the shot is ready; with no window open nothing is opened until
+  the shot is taken, then a window opens on the editor — Esc opens none), **Show Isengard**, **New Window** (another process; the Windows / Linux stand-in for the Dock menu), **Open Folder…**, **Check
   for Updates…**, **Quit Isengard**; on Windows and Linux a left click shows the
   window. macOS / Windows use `tray-icon`; Linux uses `ksni` (StatusNotifierItem),
   so stock GNOME shows nothing without the AppIndicator extension (logged, no
   error). The tray belongs to the process (`start_tray` in `main.rs`): closing the last window keeps Isengard running in the tray (when a tray exists; otherwise it quits); a tray pick with no window opens a fresh one, and **Quit** exits. Only one running Isengard shows the icon (`tray::claim`, a file lock in the data dir); the others retry every 5 s and take it over when the owner quits.
+  **macOS Dock:** right-click the icon → **New Window** starts another process
+  (`open -n` on the `.app`; `NewWindow` action, works with no window open);
+  clicking the icon with every window closed opens a fresh one (`on_reopen`).
+  **All platforms:** a process kept alive only by the tray registers
+  `<pid>.windowless` (`main.rs::park`, `instance::wake_windowless`); launching
+  Isengard with no path wakes it to open a window instead of starting a second
+  process (a launch with a folder still goes to whoever has it open).
   Checked on Linux: the item registers on the D-Bus watcher with title and the
   five menu labels; clicking entries and the macOS / Windows backends were not
   run (Windows type-checked in a scratch crate only).
@@ -737,7 +748,7 @@ not a product TODO. License is **GPL-3.0-only** — see
 
 ## Release
 
-- **v0.3.22 — Linux + macOS + Windows** (Linux `.deb` / `.rpm` / tarball via
+- **v0.3.23 — Linux + macOS + Windows** (Linux `.deb` / `.rpm` / tarball via
   `scripts/package-linux.sh`; macOS universal `.dmg` / tarball via
   `scripts/package-macos.sh`; Windows x86_64 `.zip` via
   `scripts/package-windows.ps1`; all from
@@ -754,7 +765,7 @@ not a product TODO. License is **GPL-3.0-only** — see
   secrets `MACOS_CERT_P12` / `MACOS_CERT_PASSWORD`. The CI keychain-trust step
   and the x86_64 cross-build ran in the v0.1.10 release (arm64 verified on a
   real Mac; the Intel half has not been run on an Intel Mac).
-- Notes: [docs/releases/v0.3.22.md](releases/v0.3.22.md). Human install:
+- Notes: [docs/releases/v0.3.23.md](releases/v0.3.23.md). Human install:
   root [README.md](../README.md).
 
 ## Roadmap
