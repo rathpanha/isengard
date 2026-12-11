@@ -3,6 +3,7 @@
 Newest first. Append **one** bullet per change here only — never duplicate in
 status, architecture, or design. See [README.md](README.md).
 
+- **2026-12-11** — Release prep v0.3.24: `Cargo.toml` / `Cargo.lock` bumped, notes in `docs/releases/v0.3.24.md` (plan usage refresh button). Root README reviewed: nothing to change.
 - **2026-12-11** — Agent: plan-usage strip gets a refresh icon button (also on the rate-limited note) that fetches on demand through `apply_limits_fetch` (`refresh_plan_limits`). Test `agent_usage_refresh_button_does_not_toggle_the_strip` passes; not driven in the live app (the fetch needs a real Claude login and no scripted GUI access).
 - **2026-12-11** — Release prep v0.3.23: `Cargo.toml` / `Cargo.lock` bumped, notes in `docs/releases/v0.3.23.md` (Dock / tray New Window, reopen and wake of a tray-only process, window-less tray screenshot, Claude `cd` nudge). Root README updated (tray screenshot and several-windows bullets).
 
