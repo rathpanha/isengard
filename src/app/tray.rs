@@ -32,7 +32,7 @@ pub fn open_screenshot_on_active(img: image::RgbaImage, cx: &mut App) {
     };
     let handle = entity.read(cx).window_handle;
     _ = handle.update(cx, |_, window, cx| {
-        window.activate_window();
+        raise_window(window, cx);
         entity.update(cx, |app, cx| app.open_screenshot_editor(img, window, cx))
     });
 }
@@ -49,14 +49,14 @@ impl IsengardApp {
             // The OS selection UI takes over; the window is raised once the
             // capture is ready (see `start_screenshot`).
             Command::Screenshot => self.start_region_screenshot(window, cx),
-            Command::Show => window.activate_window(),
+            Command::Show => raise_window(window, cx),
             Command::NewWindow => window.dispatch_action(Box::new(NewWindow), cx),
             Command::OpenFolder => {
-                window.activate_window();
+                raise_window(window, cx);
                 window.dispatch_action(Box::new(OpenFolder), cx);
             }
             Command::CheckForUpdates => {
-                window.activate_window();
+                raise_window(window, cx);
                 window.dispatch_action(Box::new(CheckForUpdates), cx);
             }
             Command::Quit => {

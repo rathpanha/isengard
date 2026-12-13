@@ -39,7 +39,7 @@ impl IsengardApp {
             while let Ok(request) = requests.recv_async().await {
                 let alive = this
                     .update_in(window, |this, window, cx| {
-                        window.activate_window();
+                        raise_window(window, cx);
                         if let Some(file) = request.file {
                             this.open_file(&file, true, window, cx);
                         }

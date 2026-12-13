@@ -669,7 +669,12 @@ minimized, tiny and untitled
   cannot raise a window without an activation token**, so after a capture a
   "Screenshot ready" notification is posted (always for the window opened just
   for a tray capture, else only when no Isengard window is focused); clicking it
-  raises Isengard (`notify::alert_and_raise`). Gaps: **Linux has no
+  raises Isengard (`notify::alert_and_raise`). **macOS:** GPUI's
+  `activate_window` only orders the window front inside an inactive app, so every
+  tray / wake / screenshot raise goes through `app::raise_window`
+  (`cx.activate(true)` + `activate_window`); checked by backgrounding the app and
+  waking it with a second launch (frontmost became Isengard); the tray click and
+  the region UI themselves were not driven. Gaps: **Linux has no
   Display / Window capture** (`xcap` links pipewire there, which needs
   `libpipewire-dev` + clang in the Linux build; other Unixes still show "not
   supported"); macOS needs the Screen

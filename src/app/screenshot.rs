@@ -253,7 +253,7 @@ impl IsengardApp {
             this.update_in(cx, |this, window, cx| match captured {
                 Ok(Some(img)) => {
                     // Started from the tray, the window may be behind others.
-                    window.activate_window();
+                    raise_window(window, cx);
                     this.open_screenshot_editor(img, window, cx);
                     screenshot_ready_alert(false, cx)
                 }

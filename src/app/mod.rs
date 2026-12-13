@@ -133,6 +133,13 @@ pub(super) type AfterSaveFail =
 /// Callback after Save All / a save queue finishes.
 pub(super) type AfterSaveAll = Rc<dyn Fn(&mut IsengardApp, &mut Window, &mut Context<IsengardApp>)>;
 
+/// Brings `window` in front of other apps. macOS `activate_window` only orders the
+/// window front inside an inactive app, so the app has to be activated too.
+pub(super) fn raise_window(window: &mut Window, cx: &mut App) {
+    cx.activate(true);
+    window.activate_window();
+}
+
 // Action types live in `actions` but must stay at `crate::app::*` for menus/UI.
 pub use actions::init;
 pub use actions::{
