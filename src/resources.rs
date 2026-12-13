@@ -137,9 +137,7 @@ fn describe(p: &ProcInfo) -> String {
 
 fn agent_like(p: &ProcInfo) -> bool {
     let text = format!("{} {}", p.name, p.cmd).to_lowercase();
-    ["claude", "codex", "acp"]
-        .iter()
-        .any(|k| text.contains(k))
+    ["claude", "codex", "acp"].iter().any(|k| text.contains(k))
 }
 
 /// Split the process table into rows. `me` is the editor's pid; every row but

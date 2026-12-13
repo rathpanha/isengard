@@ -88,11 +88,14 @@ fn spawn_new_instance() {
     let Ok(exe) = std::env::current_exe() else {
         return;
     };
-    let bundle = exe.ancestors().find(|p| p.extension().is_some_and(|e| e == "app"));
+    let bundle = exe
+        .ancestors()
+        .find(|p| p.extension().is_some_and(|e| e == "app"));
     let result = match bundle {
-        Some(bundle) if cfg!(target_os = "macos") => {
-            crate::process::command("open").arg("-n").arg(bundle).spawn()
-        }
+        Some(bundle) if cfg!(target_os = "macos") => crate::process::command("open")
+            .arg("-n")
+            .arg(bundle)
+            .spawn(),
         _ => crate::process::command(&exe).spawn(),
     };
     if let Err(err) = result {

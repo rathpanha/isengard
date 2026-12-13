@@ -254,7 +254,8 @@ impl IsengardApp {
                 Ok(Some(img)) => {
                     // Started from the tray, the window may be behind others.
                     window.activate_window();
-                    this.open_screenshot_editor(img, window, cx)
+                    this.open_screenshot_editor(img, window, cx);
+                    screenshot_ready_alert(false, cx)
                 }
                 Ok(None) => {}
                 Err(err) => notify_error(format!("Screenshot failed: {err:#}"), window, cx),
@@ -673,5 +674,24 @@ mod tests {
     fn editor_opens_with_the_pen_selected() {
         let base = RgbaImage::from_pixel(4, 4, image::Rgba([0, 0, 0, 255]));
         assert!(ShotEditor::new(base, (100., 100.)).tool == Tool::Pen);
+    }
+}
+
+/// Wayland refuses to raise a window without an activation token, so after a
+/// capture the editor can open behind other windows and look like nothing
+/// happened. A notification click carries a token (`notify::raise`). Only when
+/// no Isengard window is focused; other platforms raise the window directly.
+pub fn screenshot_ready_alert(always: bool, cx: &App) {
+    if !cfg!(target_os = "linux") {
+        return;
+    }
+    let (title, body) = (
+        "Screenshot ready",
+        "Copied to the clipboard. Click to open it in Isengard.",
+    );
+    if always {
+        crate::notify::alert_and_raise(title, body, cx);
+    } else {
+        crate::notify::alert_if_in_background(title, body, cx);
     }
 }

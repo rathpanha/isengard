@@ -3,7 +3,7 @@
 //! Chats live in shared state, so they outlive a connection the way the
 //! Claude adapter's transcripts outlive its process. Prompt `"shout"` runs a
 //! file round trip (read `/w/notes.txt`, ask permission, write it upper-cased);
-//! `"hold"` waits until [`FakeAgent::release_hold`] (for queue tests); any
+//! `"fail"` runs an `Execute` tool call that fails; `"hold"` waits until [`FakeAgent::release_hold`] (for queue tests); any
 //! other prompt replies `"echo: <text>"`.
 
 use std::cell::RefCell;
@@ -22,8 +22,8 @@ use agent_client_protocol::schema::v1::{
     SessionConfigOptionCategory, SessionConfigSelectOption, SessionDeleteCapabilities, SessionId,
     SessionMode, SessionModeState, SessionNotification, SessionResumeCapabilities, SessionUpdate,
     SetSessionConfigOptionRequest, SetSessionConfigOptionResponse, SetSessionModeRequest,
-    SetSessionModeResponse, StopReason, TextContent, ToolCallUpdate, ToolCallUpdateFields,
-    UsageUpdate, WriteTextFileRequest,
+    SetSessionModeResponse, StopReason, TextContent, ToolCall, ToolCallStatus, ToolCallUpdate,
+    ToolCallUpdateFields, ToolKind, UsageUpdate, WriteTextFileRequest,
 };
 use agent_client_protocol::{Agent, Channel, Client, ConnectionTo, Error};
 
@@ -357,6 +357,25 @@ impl FakeAgent {
                                 let reply = if text == "shout" {
                                     shout(&cx2, &sid).await?;
                                     "done".to_string()
+                                } else if text == "fail" {
+                                    // A command that runs and then fails.
+                                    cx2.send_notification(SessionNotification::new(
+                                        sid.clone(),
+                                        SessionUpdate::ToolCall(
+                                            ToolCall::new("x1", "ls /nope")
+                                                .kind(ToolKind::Execute)
+                                                .status(ToolCallStatus::InProgress),
+                                        ),
+                                    ))?;
+                                    cx2.send_notification(SessionNotification::new(
+                                        sid.clone(),
+                                        SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+                                            "x1",
+                                            ToolCallUpdateFields::new()
+                                                .status(ToolCallStatus::Failed),
+                                        )),
+                                    ))?;
+                                    format!("echo: {text}")
                                 } else if text == "hold" {
                                     // Wait (without blocking the agent's other sessions)
                                     // until the test releases — keeps the turn open so a

@@ -56,7 +56,9 @@ impl PtySession {
                 let program = interactive_shell(shell);
                 let mut cmd = CommandBuilder::new(&program);
                 cmd.args(shell_args(&program));
-                for (key, value) in shell_env {
+                let hooks = super::integration::hooks(&program);
+                cmd.args(&hooks.args);
+                for (key, value) in shell_env.iter().chain(&hooks.env) {
                     cmd.env(key, value);
                 }
                 cmd
@@ -186,6 +188,11 @@ impl PtySession {
     /// Polling the shell is how a stopped service is noticed.
     pub fn has_exited(&mut self) -> bool {
         !matches!(self._child.try_wait(), Ok(None))
+    }
+
+    /// Exit code of the shell / program once it has exited.
+    pub fn exit_code(&mut self) -> Option<u32> {
+        self._child.try_wait().ok().flatten().map(|s| s.exit_code())
     }
 
     /// Windows: end the shell and everything it started (`java`, `mvn.cmd`, …).
@@ -467,6 +474,56 @@ mod tests {
             default_shell(),
             "a stale path must not break new tabs"
         );
+    }
+
+    /// Real shell in a PTY: our hooks must report the failing commands (and
+    /// only those: success and Ctrl+C's 130 are not failures). Skipped when
+    /// the shell is not installed.
+    #[cfg(unix)]
+    fn assert_hooks_report_failures(shell: &str) {
+        use crate::terminal::shell_marks::ShellMarks;
+        if find_on_path(shell).is_none() {
+            eprintln!("skipped: {shell} is not installed");
+            return;
+        }
+        let (_session, mut writer, mut reader) =
+            PtySession::spawn(Path::new("/tmp"), None, &[], Some(shell), 80, 24).unwrap();
+        writer
+            .write_all(b"true\nfalse\nsh -c 'exit 130'\nsh -c 'exit 3'\nprintf 'done-%s\\n' 42\n")
+            .unwrap();
+        let (mut marks, mut failures, mut seen) =
+            (ShellMarks::default(), Vec::new(), String::new());
+        let mut buf = [0u8; 1024];
+        // The last command's own mark arrives after its output.
+        while failures.len() < 2 && seen.len() < 16384 {
+            let n = reader.read(&mut buf).unwrap();
+            if n == 0 {
+                break;
+            }
+            failures.extend(marks.feed(&buf[..n]));
+            seen.push_str(&String::from_utf8_lossy(&buf[..n]));
+        }
+        assert_eq!(failures, vec![1, 3], "{shell}: got {seen:?}");
+        assert!(!seen.contains("zsh-newuser-install"), "{seen:?}");
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn bash_hooks_report_failed_commands() {
+        assert!(find_on_path("bash").is_some(), "bash is required on Linux");
+        assert_hooks_report_failures("bash");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn zsh_hooks_report_failed_commands() {
+        assert_hooks_report_failures("zsh");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fish_hooks_report_failed_commands() {
+        assert_hooks_report_failures("fish");
     }
 
     #[cfg(unix)]

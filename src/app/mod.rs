@@ -145,6 +145,7 @@ pub use actions::{
     SaveWorkspaceAs, ShowFileTree, ShowGit, ShowQuickFixes, TerminalTabsChanged, ToggleAgentPanel,
     TogglePreview, ToggleSidebar, ToggleTerminal,
 };
+pub use screenshot::screenshot_ready_alert;
 pub use tray::{open_screenshot_on_active, run_tray_command_on_active};
 
 #[derive(Clone, Copy)]
@@ -518,10 +519,12 @@ impl IsengardApp {
 
         let terminal_shell = config.terminal_shell.clone();
         let terminal_scrollbar = config.terminal_scrollbar;
+        let terminal_failure_sound = config.terminal_failure_sound;
         let terminal = cx.new(|_| {
             let mut panel = TerminalPanel::new(&[]);
             panel.set_shell(terminal_shell);
             panel.set_show_scrollbar(terminal_scrollbar);
+            panel.set_failure_sound(terminal_failure_sound);
             panel
         });
         let terminal_sub = cx.observe(&terminal, |_, _, cx| cx.notify());

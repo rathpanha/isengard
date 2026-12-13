@@ -558,6 +558,8 @@ pub struct TerminalView {
     output_tap: Option<OutputTap>,
     /// Runs when the program's output ends (the process exited).
     closed_tap: Option<ClosedTap>,
+    /// Play the failure sound when a shell command fails (live setting; `None`: never).
+    failure_sound: Option<Arc<AtomicBool>>,
 
     /// Content metrics from the last paint (for mouse → cell).
     hit_layout: Arc<Mutex<Option<TermHitLayout>>>,
@@ -653,6 +655,7 @@ impl TerminalView {
         let (prompt_flag, prompt_writer) = (answer_prompts.clone(), stdin_writer.clone());
         let reader_task = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let mut prompt_tail = String::new();
+            let mut marks = super::shell_marks::ShellMarks::default();
             loop {
                 // Wait for bytes from the background reader (blocks until data arrives)
                 match next_bytes(&bytes_rx, cx).await {
@@ -674,8 +677,18 @@ impl TerminalView {
                                 prompt_tail.drain(..cut);
                             }
                         }
+                        // Our shell hooks mark where a command ends and how.
+                        let failed = marks.feed(&bytes).is_some();
                         // Process bytes and notify the view
                         let result = this.update(cx, |view: &mut Self, cx: &mut Context<Self>| {
+                            if failed
+                                && view
+                                    .failure_sound
+                                    .as_ref()
+                                    .is_some_and(|on| on.load(Ordering::Relaxed))
+                            {
+                                crate::notify::play_failure_sound();
+                            }
                             view.state.process_bytes(&bytes);
                             if let Some(tap) = view.output_tap.as_mut() {
                                 tap(&bytes, cx);
@@ -720,6 +733,7 @@ impl TerminalView {
             exit_callback: None,
             output_tap: None,
             closed_tap: None,
+            failure_sound: None,
             hit_layout: Arc::new(Mutex::new(None)),
             selecting: false,
             hovered_link: None,
@@ -861,6 +875,12 @@ impl TerminalView {
     ///     // Close the terminal tab or show exit message
     /// })
     /// ```
+    /// Play the failure sound when a command in this shell fails, while `flag` is set.
+    pub fn with_failure_sound(mut self, flag: Arc<AtomicBool>) -> Self {
+        self.failure_sound = Some(flag);
+        self
+    }
+
     /// Observe program output and its end (task tabs: port detection, "running" state).
     pub fn with_taps(
         mut self,
@@ -1194,6 +1214,14 @@ impl TerminalView {
 
     pub fn type_text(&mut self, text: &str, cx: &mut Context<Self>) {
         self.paste_text(text, cx);
+    }
+
+    /// Test: the Enter key (a paste alone never runs the line).
+    #[cfg(test)]
+    pub fn press_enter_for_test(&self) {
+        let mut writer = self.stdin_writer.lock();
+        let _ = writer.write_all(b"\r");
+        let _ = writer.flush();
     }
 
     fn paste_text(&mut self, text: &str, cx: &mut Context<Self>) {

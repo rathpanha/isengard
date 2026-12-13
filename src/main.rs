@@ -183,10 +183,10 @@ fn main() {
     let initial_path = std::env::args_os().nth(1).map(PathBuf::from);
     // Already open in another running window: raise that one instead.
     // A bare launch wakes a process that only lives on in the tray.
-    if initial_path.as_deref().map_or_else(
-        instance::wake_windowless,
-        instance::forward_to_running,
-    ) {
+    if initial_path
+        .as_deref()
+        .map_or_else(instance::wake_windowless, instance::forward_to_running)
+    {
         return;
     }
 
@@ -205,23 +205,23 @@ fn main() {
         }
     });
     application.run(move |cx| {
-            gpui_kit::init(cx); // must come before any component is used
-            editor::highlights::init();
-            branding::set_dock_icon();
-            cx.set_app_identity(branding::APP_ID, "Isengard");
-            theme::load_fonts(cx);
-            let config = AppConfig::load();
-            theme::apply(&config, None, cx);
-            app::init(cx);
-            let app_menu_bar = menus::init(cx);
-            cx.set_global(MainMenuBar(app_menu_bar.clone()));
-            // Dock right-click → "New Window" (ignored off macOS).
-            cx.set_dock_menu(vec![MenuItem::action("New Window", app::NewWindow)]);
+        gpui_kit::init(cx); // must come before any component is used
+        editor::highlights::init();
+        branding::set_dock_icon();
+        cx.set_app_identity(branding::APP_ID, "Isengard");
+        theme::load_fonts(cx);
+        let config = AppConfig::load();
+        theme::apply(&config, None, cx);
+        app::init(cx);
+        let app_menu_bar = menus::init(cx);
+        cx.set_global(MainMenuBar(app_menu_bar.clone()));
+        // Dock right-click → "New Window" (ignored off macOS).
+        cx.set_dock_menu(vec![MenuItem::action("New Window", app::NewWindow)]);
 
-            open_main_window(config, initial_path, app_menu_bar.clone(), cx);
-            start_tray(app_menu_bar, cx);
-            cx.activate(true);
-        });
+        open_main_window(config, initial_path, app_menu_bar.clone(), cx);
+        start_tray(app_menu_bar, cx);
+        cx.activate(true);
+    });
 }
 
 /// The menu bar entity every window shares, for opening windows after startup.
@@ -382,6 +382,8 @@ fn screenshot_without_window(
                 open_main_window(AppConfig::load(), None, app_menu_bar, cx);
                 cx.activate(true);
                 app::open_screenshot_on_active(img, cx);
+                // A window made for this capture is not focused by Wayland.
+                app::screenshot_ready_alert(true, cx);
             }
             Ok(None) => log::info!("screenshot: cancelled"),
             Err(err) => log::warn!("screenshot: failed: {err:#}"),

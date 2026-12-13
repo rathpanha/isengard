@@ -1842,6 +1842,24 @@ impl AgentPanel {
         cx.notify();
     }
 
+    /// Failed-command sound on/off (Agent settings); the app saves it.
+    pub fn set_failure_sound(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.settings.failure_sound == on {
+            return;
+        }
+        self.settings.failure_sound = on;
+        cx.emit(AgentPanelEvent::SettingsChanged);
+        cx.notify();
+    }
+
+    /// Sync the sound setting from another panel without echoing a save.
+    pub fn set_shared_failure_sound(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.settings.failure_sound != on {
+            self.settings.failure_sound = on;
+            cx.notify();
+        }
+    }
+
     /// Global utility model for silent jobs (`None` = inherit chat model).
     pub fn set_silent_model(&mut self, id: Option<String>, cx: &mut Context<Self>) {
         let next = id.filter(|s| !s.is_empty());
@@ -4345,7 +4363,11 @@ impl AgentPanel {
                     self.push_notice(note, false, cx);
                 }
                 if ok {
-                    alert_if_in_background("Agent finished", "The agent completed its run.", cx);
+                    crate::notify::alert_if_in_background(
+                        "Agent finished",
+                        "The agent completed its run.",
+                        cx,
+                    );
                 }
                 self.home_turn_finished(ok, cx);
             }
@@ -4362,7 +4384,7 @@ impl AgentPanel {
                 self.silent_job_finished(ok, cx);
             }
             AgentEvent::TurnFailed(message) => {
-                alert_if_in_background("Agent stopped", "The agent run failed.", cx);
+                crate::notify::alert_if_in_background("Agent stopped", "The agent run failed.", cx);
                 self.push_notice(message, true, cx);
                 self.home_turn_finished(false, cx);
             }
@@ -4560,7 +4582,9 @@ impl AgentPanel {
     fn upsert_tool_call(&mut self, call: ToolCall, cx: &mut Context<Self>) {
         let location = call.locations.first().map(|l| l.path.clone());
         if let Some(ix) = self.tool_index(&call.tool_call_id) {
+            let mut was = None;
             let tracked = if let Entry::Tool(tool) = &mut self.entries[ix] {
+                was = Some(tool.status);
                 tool.title = call.title.into();
                 tool.kind = call.kind;
                 tool.status = call.status;
@@ -4570,6 +4594,7 @@ impl AgentPanel {
                 None
             };
             if let Some((kind, status, loc)) = tracked {
+                self.note_tool_failure(kind, was, status);
                 self.track_tool_file_change(kind, status, loc.as_deref(), cx);
             }
             self.touched(ix, cx);
@@ -4583,8 +4608,23 @@ impl AgentPanel {
             location,
             permission: None,
         };
+        self.note_tool_failure(tool.kind, None, tool.status);
         self.track_tool_file_change(tool.kind, tool.status, tool.location.as_deref(), cx);
         self.push_entry(Entry::Tool(tool), cx);
+    }
+
+    /// A command the agent ran just failed: play the failure sound. Skipped
+    /// for replayed history and silent background jobs.
+    fn note_tool_failure(&self, kind: ToolKind, was: Option<ToolCallStatus>, now: ToolCallStatus) {
+        if self.settings.failure_sound
+            && kind == ToolKind::Execute
+            && now == ToolCallStatus::Failed
+            && was != Some(ToolCallStatus::Failed)
+            && self.turn_running
+            && self.tracking_file_changes()
+        {
+            crate::notify::play_failure_sound();
+        }
     }
 
     fn update_tool_call(&mut self, update: ToolCallUpdate, cx: &mut Context<Self>) {
@@ -4602,11 +4642,14 @@ impl AgentPanel {
                     .map(|l| l.path),
                 permission: None,
             };
+            self.note_tool_failure(tool.kind, None, tool.status);
             self.track_tool_file_change(tool.kind, tool.status, tool.location.as_deref(), cx);
             self.push_entry(Entry::Tool(tool), cx);
             return;
         };
+        let mut was = None;
         let tracked = if let Entry::Tool(tool) = &mut self.entries[ix] {
+            was = Some(tool.status);
             let fields = update.fields;
             if let Some(title) = fields.title {
                 tool.title = title.into();
@@ -4625,6 +4668,7 @@ impl AgentPanel {
             None
         };
         if let Some((kind, status, loc)) = tracked {
+            self.note_tool_failure(kind, was, status);
             self.track_tool_file_change(kind, status, loc.as_deref(), cx);
         }
         self.touched(ix, cx);
@@ -6901,6 +6945,21 @@ impl AgentPanel {
             .p_2()
             .child(self.render_utility_model_setting_row(cx))
             .child(self.render_subagent_model_setting_row(cx))
+            .child(self.render_failure_sound_setting_row(cx))
+            .into_any_element()
+    }
+
+    /// `Play a sound when a command fails` — on by default.
+    fn render_failure_sound_setting_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let panel = cx.entity().downgrade();
+        Switch::new("agent-settings-failure-sound")
+            .checked(self.settings.failure_sound)
+            .label("Play a sound when a command fails")
+            .cursor_pointer()
+            .on_click(move |on, _, cx| {
+                let on = *on;
+                _ = panel.update(cx, |this, cx| this.set_failure_sound(on, cx));
+            })
             .into_any_element()
     }
 
@@ -8595,28 +8654,4 @@ mod improve_prompt_tests {
         assert_eq!(content.text().as_ref(), "Tighten the error message");
         assert!(content.tokens().is_empty());
     }
-}
-
-/// OS notification + sound, only when Isengard is not the focused app.
-fn alert_if_in_background(title: &str, body: &str, cx: &App) {
-    if cx.active_window().is_some() {
-        return;
-    }
-    // Clicking the notification brings the app back to the front.
-    let (tx, rx) = futures::channel::oneshot::channel::<Option<String>>();
-    crate::notify::alert(title, body, move |token| {
-        let _ = tx.send(token);
-    });
-    cx.spawn(async move |cx| {
-        if let Ok(token) = rx.await {
-            cx.update(|cx| {
-                if let Some(window) = cx.windows().first() {
-                    let _ = window.update(cx, |_, window, _| {
-                        crate::notify::raise(window, token.as_deref());
-                    });
-                }
-            });
-        }
-    })
-    .detach();
 }

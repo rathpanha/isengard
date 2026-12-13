@@ -4114,6 +4114,245 @@ fn stop_interrupts_a_running_task(cx: &mut TestAppContext) {
     assert_eq!(wait_for(&proj.join("stopped.txt")).trim(), "stopped");
 }
 
+/// A task that ends with an error plays the failure sound; one the user
+/// stops (even though its handler exits non-zero) does not.
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_task_that_exits_non_zero_plays_the_failure_sound(cx: &mut TestAppContext) {
+    let failing = |h: &Harness, name: &str, body: &str, cx: &mut TestAppContext| {
+        let proj = maven_project(h, name, body);
+        h.open_folder(&proj, cx);
+        let jdk = fake_jdk(h, &format!("jdk-{name}"), "21.0.2");
+        h.with_app(cx, |app, window, cx| {
+            app.register_jdk(&jdk, window, cx);
+            app.run_java_task(0, 0, window, cx);
+        });
+        proj
+    };
+    let h = Harness::new(cx);
+    let before = crate::notify::failure_sounds_for_test();
+    failing(&h, "fails", "echo ran > ran.txt\nexit 3", cx);
+    h.wait_for(cx, "failure sound after exit 3", |_| {
+        crate::notify::failure_sounds_for_test() == before + 1
+    });
+
+    let proj = failing(
+        &h,
+        "stopped",
+        "trap 'echo stopped > stopped.txt; exit 3' INT\necho started > started.txt\nwhile true; do sleep 0.1; done",
+        cx,
+    );
+    wait_for(&proj.join("started.txt"));
+    h.with_app(cx, |app, window, cx| app.stop_java_tasks(window, cx));
+    wait_for(&proj.join("stopped.txt"));
+    h.wait_for(cx, "stopped task gone", |cx| {
+        running_tasks(&h, cx).is_empty()
+    });
+    assert_eq!(
+        crate::notify::failure_sounds_for_test(),
+        before + 1,
+        "a task the user stopped is not a failure"
+    );
+
+    // Terminal settings off: a failing task stays silent too.
+    h.with_app(cx, |app, _, cx| {
+        app.terminal.update(cx, |t, _| t.set_failure_sound(false))
+    });
+    let proj = failing(&h, "muted", "echo ran > ran.txt\nexit 3", cx);
+    h.wait_for(cx, "muted task ran", |_| proj.join("ran.txt").exists());
+    let ticks = std::cell::Cell::new(0);
+    h.wait_for(cx, "task exit seen", |_| {
+        ticks.set(ticks.get() + 1);
+        ticks.get() > 100
+    });
+    assert_eq!(crate::notify::failure_sounds_for_test(), before + 1);
+}
+
+/// A failing command typed into a shell tab plays the failure sound through
+/// the real PTY, the shell hooks and the view's reader.
+#[cfg(all(unix, not(target_os = "macos")))]
+#[gpui_kit::test]
+fn a_failed_shell_command_plays_the_failure_sound(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    h.open_folder(h.dir.path(), cx);
+    let hermetic_home = empty_home(&h);
+    h.with_app(cx, |app, w, cx| {
+        app.terminal.update(cx, |t, _| {
+            t.set_shell(Some("bash".into()));
+            t.set_shell_env(hermetic_home);
+        });
+        app.on_toggle_terminal(&crate::app::ToggleTerminal, w, cx);
+    });
+    let before = crate::notify::failure_sounds_for_test();
+    let type_line = |line: &'static str, cx: &mut TestAppContext| {
+        h.with_app(cx, |app, _, cx| {
+            app.terminal
+                .update(cx, |t, cx| t.run_line_for_test(line, cx))
+        });
+    };
+    // Wait for the first prompt so the hooks are loaded before we type.
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    type_line("true", cx);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(crate::notify::failure_sounds_for_test(), before);
+    type_line("false", cx);
+    h.wait_for(cx, "failure sound after `false`", |_| {
+        crate::notify::failure_sounds_for_test() == before + 1
+    });
+}
+
+/// Environment for a shell tab that must not read the developer's own rc files.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn empty_home(h: &Harness) -> Vec<(String, String)> {
+    let home = h.folder("shell-home");
+    std::fs::write(home.join(".bashrc"), "PS1='$ '\n").unwrap();
+    vec![("HOME".into(), home.to_string_lossy().into_owned())]
+}
+
+/// Terminal settings: the sound switch is in the dialog, on by default, and
+/// turning it off silences shell tabs at once (and is remembered).
+#[cfg(all(unix, not(target_os = "macos")))]
+#[gpui_kit::test]
+fn terminal_failure_sound_can_be_turned_off(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    h.open_folder(h.dir.path(), cx);
+    let hermetic_home = empty_home(&h);
+    h.with_app(cx, |app, w, cx| {
+        assert!(app.config.terminal_failure_sound, "on by default");
+        app.terminal.update(cx, |t, _| {
+            t.set_shell(Some("bash".into()));
+            t.set_shell_env(hermetic_home);
+        });
+        app.on_toggle_terminal(&crate::app::ToggleTerminal, w, cx);
+    });
+    h.click("terminal-shell", cx);
+    assert!(
+        h.has("terminal-failure-sound", cx),
+        "switch is in the dialog"
+    );
+    h.click("terminal-failure-sound", cx);
+    h.with_app(cx, |app, _, cx| {
+        assert!(!app.config.terminal_failure_sound);
+        assert!(!app.terminal.read(cx).failure_sound());
+    });
+    let say = |line: String, cx: &mut TestAppContext| {
+        h.with_app(cx, |app, _, cx| {
+            app.terminal
+                .update(cx, |t, cx| t.run_line_for_test(&line, cx))
+        });
+    };
+    let marker = |name: &str| h.dir.path().join(name);
+    // Pump the app while waiting: the terminal's reader runs on the test thread.
+    let until = |path: PathBuf, cx: &mut TestAppContext| {
+        h.wait_for(cx, "marker file", |_| path.exists());
+    };
+    let settle = |cx: &mut TestAppContext| {
+        let ticks = std::cell::Cell::new(0);
+        h.wait_for(cx, "settle", |_| {
+            ticks.set(ticks.get() + 1);
+            ticks.get() > 60
+        });
+    };
+    // Prove the shell is up (hooks loaded) before the real commands.
+    say(format!("echo up > {}", marker("up").display()), cx);
+    until(marker("up"), cx);
+    let before = crate::notify::failure_sounds_for_test();
+    // One line per command: a multi-line paste would be a single command.
+    say("false".into(), cx);
+    say(format!("echo one > {}", marker("one").display()), cx);
+    until(marker("one"), cx);
+    settle(cx);
+    assert_eq!(
+        crate::notify::failure_sounds_for_test(),
+        before,
+        "muted shell tab stays silent"
+    );
+    // Back on: the same tab sounds again.
+    h.click("terminal-failure-sound", cx);
+    h.with_app(cx, |app, _, cx| {
+        assert!(app.config.terminal_failure_sound);
+        assert!(app.terminal.read(cx).failure_sound());
+    });
+    say("false".into(), cx);
+    say(format!("echo two > {}", marker("two").display()), cx);
+    until(marker("two"), cx);
+    settle(cx);
+    assert_eq!(crate::notify::failure_sounds_for_test(), before + 1);
+}
+
+/// Agent settings: the sound switch is on by default; off silences a failing
+/// agent command and is saved to the config.
+#[gpui_kit::test]
+fn agent_failure_sound_can_be_turned_off(cx: &mut TestAppContext) {
+    let agent = FakeAgent::new();
+    crate::acp::testing::install(&agent);
+    let h = Harness::new(cx);
+    h.open_folder(h.dir.path(), cx);
+    h.press("secondary-shift-b", cx);
+    h.wait_ready(cx);
+    h.click("agent-settings-button", cx);
+    assert!(
+        h.has("agent-settings-failure-sound", cx),
+        "switch in settings"
+    );
+    h.with_app(cx, |app, _, cx| {
+        assert!(app.config.agent.failure_sound, "on by default");
+        let panel = app.agent.clone().expect("agent");
+        assert!(panel.read(cx).settings().failure_sound);
+    });
+    h.click("agent-settings-failure-sound", cx);
+    h.with_app(cx, |app, _, cx| {
+        assert!(!app.config.agent.failure_sound, "saved to the config");
+        let panel = app.agent.clone().expect("agent");
+        assert!(!panel.read(cx).settings().failure_sound);
+    });
+    h.press("escape", cx);
+    let before = crate::notify::failure_sounds_for_test();
+    h.ask("fail", cx);
+    assert_eq!(crate::notify::failure_sounds_for_test(), before, "muted");
+}
+
+/// A command the agent runs that fails plays the failure sound while the
+/// turn is live; the same update arriving outside a turn (replayed history)
+/// stays silent.
+#[gpui_kit::test]
+fn a_failed_agent_command_plays_the_failure_sound(cx: &mut TestAppContext) {
+    use agent_client_protocol::schema::v1::{
+        SessionUpdate, ToolCall, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields, ToolKind,
+    };
+    let agent = FakeAgent::new();
+    crate::acp::testing::install(&agent);
+    let h = Harness::new(cx);
+    h.open_folder(h.dir.path(), cx);
+    h.press("secondary-shift-b", cx);
+    h.wait_ready(cx);
+    let before = crate::notify::failure_sounds_for_test();
+
+    h.ask("fail", cx);
+    assert_eq!(crate::notify::failure_sounds_for_test(), before + 1);
+    h.ask("hello", cx);
+    assert_eq!(
+        crate::notify::failure_sounds_for_test(),
+        before + 1,
+        "a normal turn is silent"
+    );
+
+    // Outside a running turn (history replay, nothing live): silent.
+    let panel = cx.read(|cx| h.app.read(cx).agent.clone()).unwrap();
+    panel.update(cx, |panel, cx| {
+        let call = ToolCall::new("old", "ls /nope").kind(ToolKind::Execute);
+        panel.apply_update_for_test(SessionUpdate::ToolCall(call), cx);
+        panel.apply_update_for_test(
+            SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+                "old",
+                ToolCallUpdateFields::new().status(ToolCallStatus::Failed),
+            )),
+            cx,
+        );
+    });
+    assert_eq!(crate::notify::failure_sounds_for_test(), before + 1);
+}
+
 #[gpui_kit::test]
 fn plain_terminals_get_the_project_jdk_env(cx: &mut TestAppContext) {
     let h = Harness::new(cx);
@@ -5641,12 +5880,7 @@ fn git_suggest_ai_runs_for_ready_claude_slot(cx: &mut TestAppContext) {
         .filter(|c| c.starts_with("new "))
         .count();
     h.with_app(cx, |app, window, cx| {
-        app.suggest_git_commit_ai(
-            folder.clone(),
-            vec!["a.rs".into()],
-            window,
-            cx,
-        );
+        app.suggest_git_commit_ai(folder.clone(), vec!["a.rs".into()], window, cx);
     });
     h.wait_for(cx, "commit suggest opened a throwaway session", |_| {
         agent
@@ -6804,6 +7038,24 @@ fn several_format_edits_land_on_the_original_text(cx: &mut TestAppContext) {
         ),
         "{text}"
     );
+}
+
+/// Wayland can't raise a window without a token, so after a capture the app
+/// raises a notification whose click does: always for a window opened just for
+/// the capture, otherwise only when Isengard is not the focused app. Linux only.
+#[gpui_kit::test]
+fn a_finished_screenshot_notifies_so_the_app_can_be_raised(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    h.open_folder(h.dir.path(), cx);
+    let before = crate::notify::alerts_for_test();
+    let linux = usize::from(cfg!(target_os = "linux"));
+    // A window made for the capture: always.
+    cx.update(|cx| crate::app::screenshot_ready_alert(true, cx));
+    assert_eq!(crate::notify::alerts_for_test(), before + linux);
+    // Headless, no window is ever focused, so the "only when in the background"
+    // form notifies as well (the focused case can't be set up here).
+    cx.update(|cx| crate::app::screenshot_ready_alert(false, cx));
+    assert_eq!(crate::notify::alerts_for_test(), before + 2 * linux);
 }
 
 #[gpui_kit::test]

@@ -1032,9 +1032,15 @@ mod tests {
     #[test]
     fn claude_sessions_carry_the_opusplan_setting_and_others_do_not() {
         let want = serde_json::Value::Object(claude_session_meta(std::path::Path::new("/w")));
-        assert_eq!(want["claudeCode"]["options"]["settings"]["model"], "opusplan");
+        assert_eq!(
+            want["claudeCode"]["options"]["settings"]["model"],
+            "opusplan"
+        );
         let append = want["systemPrompt"]["append"].as_str().unwrap();
-        assert!(append.contains("Never prefix commands with `cd /w`"), "{append}");
+        assert!(
+            append.contains("Never prefix commands with `cd /w`"),
+            "{append}"
+        );
         for (claude, expected) in [(true, Some(want)), (false, None)] {
             let agent = FakeAgent::new();
             let conn =

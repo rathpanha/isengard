@@ -545,7 +545,7 @@ impl Default for UpdateSettings {
 /// `command` only for a custom ACP binary (tests / gemini / …); empty means
 /// the built-in Claude adapter. The agent owns the model and login; Isengard
 /// never stores API keys.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AgentSettings {
     /// Custom ACP executable (absolute or `PATH`), e.g. `"gemini"` with
@@ -567,6 +567,22 @@ pub struct AgentSettings {
     /// Also sets `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1` so Explore/Plan follow it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subagent_model: Option<String>,
+    /// Play a sound when a command the agent runs fails (Agent settings).
+    #[serde(default = "default_true")]
+    pub failure_sound: bool,
+}
+
+impl Default for AgentSettings {
+    fn default() -> Self {
+        Self {
+            command: None,
+            args: Vec::new(),
+            env: BTreeMap::new(),
+            silent_model: None,
+            subagent_model: None,
+            failure_sound: true,
+        }
+    }
 }
 
 /// User-facing settings, persisted as JSON in the platform config directory.
@@ -585,6 +601,9 @@ pub struct AppConfig {
     /// Draw a scrollbar in terminal tabs (applies to tabs opened afterwards).
     #[serde(default = "default_true")]
     pub terminal_scrollbar: bool,
+    /// Play a sound when a command in a terminal tab fails (Terminal settings).
+    #[serde(default = "default_true")]
+    pub terminal_failure_sound: bool,
     /// Agent panel launch command — see [`AgentSettings`].
     #[serde(default)]
     pub agent: AgentSettings,
@@ -689,6 +708,7 @@ impl Default for AppConfig {
             tab_size: default_tab_size(),
             terminal_shell: None,
             terminal_scrollbar: true,
+            terminal_failure_sound: true,
             agent: AgentSettings::default(),
             agent_prefs: AgentPrefs::default(),
             lsp: LspSettings::default(),
@@ -1060,6 +1080,31 @@ mod tests {
     }
 
     #[test]
+    fn failure_sound_is_on_by_default_and_remembers_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        // An older config without the settings keeps the sound on.
+        std::fs::write(
+            &path,
+            r#"{"font_size": 14.0, "agent": {"silent_model": "haiku"}}"#,
+        )
+        .unwrap();
+        let config = AppConfig::load_from(&path);
+        assert!(config.terminal_failure_sound);
+        assert!(config.agent.failure_sound);
+        assert!(AppConfig::default().terminal_failure_sound);
+        assert!(AgentSettings::default().failure_sound);
+
+        let mut config = config;
+        config.terminal_failure_sound = false;
+        config.agent.failure_sound = false;
+        config.sync_to(&path).unwrap();
+        let loaded = AppConfig::load_from(&path);
+        assert!(!loaded.terminal_failure_sound);
+        assert!(!loaded.agent.failure_sound);
+    }
+
+    #[test]
     fn terminal_shell_round_trips_and_is_omitted_when_unset() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("config.json");
@@ -1280,10 +1325,7 @@ mod tests {
         );
         assert_eq!(session.agent_chats[0].id, "c1");
         assert!(!session.agent_slots.contains_key("claude"));
-        assert_eq!(
-            session.agent_slot("gemini").chats[0].title,
-            "Gemini chat"
-        );
+        assert_eq!(session.agent_slot("gemini").chats[0].title, "Gemini chat");
         assert_eq!(session.agent_slot("claude").chats[0].title, "Claude chat");
     }
 

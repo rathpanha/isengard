@@ -262,4 +262,3 @@ impl IsengardApp {
         .detach();
     }
 }
-

@@ -57,7 +57,12 @@ pub fn agent_slot_id(settings: &AgentSettings) -> String {
     if is_builtin_claude(settings) {
         return "claude".into();
     }
-    settings.command.as_deref().map(str::trim).unwrap_or("claude").to_owned()
+    settings
+        .command
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or("claude")
+        .to_owned()
 }
 
 /// In-memory panel map key: workspace session key + agent slot.
@@ -229,6 +234,7 @@ mod tests {
             env: BTreeMap::from([("A".into(), "1".into())]),
             silent_model: None,
             subagent_model: None,
+            failure_sound: true,
         };
         let Resolved::Launch(launch) = resolve_in(&settings, tmp.path(), None) else {
             panic!("expected a launch");

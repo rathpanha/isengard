@@ -478,7 +478,12 @@ What works today:
   cancels the pending close / quit / switch.
 - **Agent panel:** right-hand panel (View > Toggle Agent Panel /
   `⌘⇧B` / `Ctrl+Shift+B` / status-bar `Bot`) chatting with an external agent.
-  over the Agent Client Protocol, like Zed's external agents. A finished or failed
+  over the Agent Client Protocol, like Zed's external agents. A command the agent
+  runs that fails (live `Execute` tool call → `Failed`, not replayed history) plays
+  `command-failed.wav` at once, focused or not (Agent settings popover switch
+  "Play a sound when a command fails", `agent.failure_sound`, default on; the
+  Terminal settings dialog has the same switch for shell and task tabs,
+  `terminal_failure_sound`, default on; both apply live). A finished or failed
   run raises an OS notification + sound when the app is in the background
   (Linux: posted over D-Bus; clicking raises the window with the daemon's activation token)
   (`src/notify.rs`; Mixkit pop sound, logo icon; Linux `notify-send`+`paplay`; macOS
@@ -660,7 +665,11 @@ Center, Control Center etc. are background apps and are left out) and skip
 minimized, tiny and untitled
   windows. Capture is `xcap` (`src/screenshot.rs`, pixel work
   unit-tested; `app/screenshot.rs`, UI test
-  `screenshot_menu_sets_delay_and_editor_copies_an_image`). Gaps: **Linux has no
+  `screenshot_menu_sets_delay_and_editor_copies_an_image`). **Linux (Wayland)
+  cannot raise a window without an activation token**, so after a capture a
+  "Screenshot ready" notification is posted (always for the window opened just
+  for a tray capture, else only when no Isengard window is focused); clicking it
+  raises Isengard (`notify::alert_and_raise`). Gaps: **Linux has no
   Display / Window capture** (`xcap` links pipewire there, which needs
   `libpipewire-dev` + clang in the Linux build; other Unixes still show "not
   supported"); macOS needs the Screen
@@ -697,6 +706,12 @@ minimized, tiny and untitled
 
 ## Known issues / TODO
 
+- Failure sound in shell tabs needs our `OSC 133` hooks: none on Windows
+  (PowerShell / cmd / Git Bash) and none for macOS bash (login shell, no
+  `--rcfile`); other shells (nu, …) are not hooked either. Task tabs and the
+  agent still play it. zsh / fish hooks were not run (not installed on the dev
+  machine). A user `PS0` / `PROMPT_COMMAND` reset after `~/.bashrc` would drop
+  them.
 - Large files (> 256 KB, e.g. `pnpm-lock.yaml`): open as plain highlighted text
   with no language server and no indent guides. Reported to freeze the app;
   not reproduced headless or on open, so whether the language server was the

@@ -342,11 +342,13 @@ pub mod clipboard;
 pub mod colors;
 pub mod event;
 pub mod input;
+pub mod integration;
 pub mod links;
 pub mod mouse;
 pub mod panel;
 pub mod pty;
 pub mod render;
+pub mod shell_marks;
 pub mod state;
 pub mod view;
 

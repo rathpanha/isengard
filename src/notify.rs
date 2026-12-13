@@ -8,26 +8,108 @@ use std::process::Stdio;
 /// Mixkit "Long pop" (see docs/credits.md).
 const DONE_SOUND: &[u8] = include_bytes!("../assets/sounds/agent-done.wav");
 
-/// The chime written to the cache dir so a player can open it.
-fn sound_file() -> Option<PathBuf> {
-    let path = dirs::cache_dir()?.join("isengard").join("agent-done.wav");
-    let current = std::fs::metadata(&path).is_ok_and(|m| m.len() == DONE_SOUND.len() as u64);
+/// Played when a terminal or agent command fails (see docs/credits.md).
+const FAILED_SOUND: &[u8] = include_bytes!("../assets/sounds/command-failed.wav");
+
+/// A bundled sound written to the cache dir so a player can open it.
+fn sound_file(name: &str, bytes: &[u8]) -> Option<PathBuf> {
+    let path = dirs::cache_dir()?.join("isengard").join(name);
+    let current = std::fs::metadata(&path).is_ok_and(|m| m.len() == bytes.len() as u64);
     if !current {
         std::fs::create_dir_all(path.parent()?).ok()?;
-        std::fs::write(&path, DONE_SOUND).ok()?;
+        std::fs::write(&path, bytes).ok()?;
     }
     Some(path)
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_ALERTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many notifications this test thread raised (nothing is shown in tests).
+#[cfg(test)]
+pub fn alerts_for_test() -> usize {
+    TEST_ALERTS.with(|n| n.get())
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_FAILURE_SOUNDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How often this test thread asked for the failure sound (no debounce, no audio).
+#[cfg(test)]
+pub fn failure_sounds_for_test() -> usize {
+    TEST_FAILURE_SOUNDS.with(|n| n.get())
+}
+
+/// Play the "command failed" sound. Never blocks, needs no focus, and a burst
+/// of failures sounds once.
+pub fn play_failure_sound() {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    #[cfg(test)]
+    TEST_FAILURE_SOUNDS.with(|n| n.set(n.get() + 1));
+    if cfg!(test) {
+        return;
+    }
+    {
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+        if last.is_some_and(|t| now.duration_since(t) < Duration::from_millis(1500)) {
+            return;
+        }
+        *last = Some(now);
+    }
+    std::thread::spawn(|| {
+        if let Some(file) = sound_file("command-failed.wav", FAILED_SOUND) {
+            play_file(&file);
+        }
+    });
 }
 
 /// Show `title` / `body` and play the "complete" sound. Never blocks.
 /// `on_click` runs off the UI thread when the user clicks the notification,
 /// with the compositor's activation token where there is one (Linux).
 pub fn alert(title: &str, body: &str, on_click: impl FnOnce(Option<String>) + Send + 'static) {
+    #[cfg(test)]
+    TEST_ALERTS.with(|n| n.set(n.get() + 1));
     if cfg!(test) {
         return;
     }
     let (title, body) = (title.to_string(), body.to_string());
     std::thread::spawn(move || platform(&title, &body, Box::new(on_click)));
+}
+
+/// OS notification + sound, only when Isengard is not the focused app.
+pub fn alert_if_in_background(title: &str, body: &str, cx: &crate::gpui::App) {
+    if cx.active_window().is_some() {
+        return;
+    }
+    alert_and_raise(title, body, cx);
+}
+
+/// OS notification + sound whose click brings the app to the front.
+pub fn alert_and_raise(title: &str, body: &str, cx: &crate::gpui::App) {
+    // Clicking the notification brings the app back to the front.
+    let (tx, rx) = futures::channel::oneshot::channel::<Option<String>>();
+    alert(title, body, move |token| {
+        let _ = tx.send(token);
+    });
+    cx.spawn(async move |cx| {
+        if let Ok(token) = rx.await {
+            cx.update(|cx| {
+                if let Some(window) = cx.windows().first() {
+                    let _ = window.update(cx, |_, window, _| {
+                        raise(window, token.as_deref());
+                    });
+                }
+            });
+        }
+    })
+    .detach();
 }
 
 type OnClick = Box<dyn FnOnce(Option<String>) + Send>;
@@ -67,7 +149,14 @@ fn platform(title: &str, body: &str, on_click: OnClick) {
             );
         }
     });
-    if let Some(file) = sound_file().as_deref().and_then(|p| p.to_str()) {
+    if let Some(file) = sound_file("agent-done.wav", DONE_SOUND) {
+        play_file(&file);
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn play_file(path: &std::path::Path) {
+    if let Some(file) = path.to_str() {
         let _ = run("paplay", &[file]) || run("pw-play", &[file]) || run("aplay", &["-q", file]);
     }
 }
@@ -86,7 +175,14 @@ fn platform(title: &str, body: &str, _on_click: OnClick) {
         );
         run("osascript", &["-e", &script]);
     }
-    if let Some(file) = sound_file().as_deref().and_then(|p| p.to_str()) {
+    if let Some(file) = sound_file("agent-done.wav", DONE_SOUND) {
+        play_file(&file);
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn play_file(path: &std::path::Path) {
+    if let Some(file) = path.to_str() {
         run("afplay", &[file]);
     }
 }
@@ -166,18 +262,9 @@ $toast = New-Object Windows.UI.Notifications.ToastNotification $xml
 /// toast itself is silent). Clicking the toast does not raise the window.
 #[cfg(windows)]
 fn platform(title: &str, body: &str, _on_click: OnClick) {
-    let show = |script: &str, envs: &[(&str, &str)]| {
-        let mut cmd = crate::process::command("powershell.exe");
-        cmd.args(["-NoProfile", "-NonInteractive", "-Command", script])
-            .envs(envs.iter().copied())
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        cmd.status().is_ok_and(|s| s.success())
-    };
     let (t, b) = (title.to_string(), body.to_string());
     std::thread::spawn(move || {
-        show(
+        powershell(
             TOAST_SCRIPT,
             &[
                 ("ISENGARD_TOAST_TITLE", &t),
@@ -186,8 +273,26 @@ fn platform(title: &str, body: &str, _on_click: OnClick) {
             ],
         );
     });
-    if let Some(file) = sound_file().as_deref().and_then(|p| p.to_str()) {
-        show(
+    if let Some(file) = sound_file("agent-done.wav", DONE_SOUND) {
+        play_file(&file);
+    }
+}
+
+#[cfg(windows)]
+fn powershell(script: &str, envs: &[(&str, &str)]) -> bool {
+    let mut cmd = crate::process::command("powershell.exe");
+    cmd.args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .envs(envs.iter().copied())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    cmd.status().is_ok_and(|s| s.success())
+}
+
+#[cfg(windows)]
+fn play_file(path: &std::path::Path) {
+    if let Some(file) = path.to_str() {
+        powershell(
             "(New-Object System.Media.SoundPlayer $env:ISENGARD_SOUND).PlaySync()",
             &[("ISENGARD_SOUND", file)],
         );
@@ -196,6 +301,9 @@ fn platform(title: &str, body: &str, _on_click: OnClick) {
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn platform(_: &str, _: &str, _: OnClick) {}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+fn play_file(_: &std::path::Path) {}
 
 #[cfg(all(test, target_os = "macos"))]
 mod tests {

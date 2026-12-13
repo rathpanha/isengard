@@ -1,6 +1,8 @@
 //! Bottom terminal panel: multi-tab shells + Kit chrome.
 
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui_kit::component::{
     ActiveTheme as _, IconName, Sizable as _, WindowExt as _,
@@ -221,6 +223,9 @@ pub struct TerminalPanel {
     shell_env: Vec<(String, String)>,
     /// Draw a scrollbar in new terminal tabs (`config.json` `terminal_scrollbar`).
     show_scrollbar: bool,
+    /// Play a sound when a command fails (`config.json` `terminal_failure_sound`);
+    /// shared with every tab so a change applies at once.
+    failure_sound: Arc<AtomicBool>,
     /// Program new plain shells run (`None` → system default).
     shell: Option<String>,
     /// Latest RAM / CPU sample (labels on the tabs, Run menu).
@@ -242,6 +247,7 @@ impl TerminalPanel {
             next_id: 1,
             shell_env: Vec::new(),
             show_scrollbar: true,
+            failure_sound: Arc::new(AtomicBool::new(true)),
             shell: None,
             usage: Usage::default(),
             sampler: std::sync::Arc::new(parking_lot::Mutex::new(Sampler::new())),
@@ -306,6 +312,14 @@ impl TerminalPanel {
     /// Shell for plain tabs opened from now on (existing tabs keep theirs).
     pub fn set_show_scrollbar(&mut self, show: bool) {
         self.show_scrollbar = show;
+    }
+
+    pub fn set_failure_sound(&mut self, on: bool) {
+        self.failure_sound.store(on, Ordering::Relaxed);
+    }
+
+    pub fn failure_sound(&self) -> bool {
+        self.failure_sound.load(Ordering::Relaxed)
     }
 
     pub fn set_shell(&mut self, shell: Option<String>) {
@@ -449,7 +463,7 @@ impl TerminalPanel {
         enum Check {
             Over,
             Waiting,
-            ShellGone,
+            ShellGone(Option<u32>),
             ShellGoneStopping(Vec<Pid>),
         }
         let sampler = self.sampler.clone();
@@ -459,6 +473,7 @@ impl TerminalPanel {
                     .timer(std::time::Duration::from_millis(300))
                     .await;
                 let Ok(check) = this.update(cx, |this, _| {
+                    let sound = this.failure_sound();
                     let Some(tab) = this.tabs.iter_mut().find(|t| t.id == id) else {
                         return Check::Over;
                     };
@@ -472,7 +487,8 @@ impl TerminalPanel {
                     } else if stopping {
                         Check::ShellGoneStopping(tree)
                     } else {
-                        Check::ShellGone
+                        let code = tab._session.exit_code();
+                        Check::ShellGone(code.filter(|_| sound))
                     }
                 }) else {
                     break;
@@ -480,7 +496,13 @@ impl TerminalPanel {
                 let ended = match check {
                     Check::Over => break,
                     Check::Waiting => false,
-                    Check::ShellGone => true,
+                    Check::ShellGone(code) => {
+                        // 130 / 143: Ctrl+C or SIGTERM, not a failure.
+                        if code.is_some_and(|c| !matches!(c, 0 | 130 | 143)) {
+                            crate::notify::play_failure_sound();
+                        }
+                        true
+                    }
                     Check::ShellGoneStopping(tree) => {
                         let sampler = sampler.clone();
                         let left = cx
@@ -623,6 +645,17 @@ impl TerminalPanel {
     pub fn type_in_active(&mut self, text: &str, cx: &mut Context<Self>) {
         if let Some(tab) = self.tabs.get(self.active) {
             tab.view.update(cx, |view, cx| view.type_text(text, cx));
+        }
+    }
+
+    /// Test: type `line` into the active tab and press Enter.
+    #[cfg(test)]
+    pub fn run_line_for_test(&mut self, line: &str, cx: &mut Context<Self>) {
+        if let Some(tab) = self.tabs.get(self.active) {
+            tab.view.update(cx, |view, cx| {
+                view.type_text(line, cx);
+                view.press_enter_for_test();
+            });
         }
     }
 
@@ -935,6 +968,7 @@ impl TerminalPanel {
 
         let id = self.next_id;
         let panel = cx.entity().downgrade();
+        let failure_sound = self.failure_sound.clone();
         let view = cx.new(|cx| {
             let view =
                 TerminalView::new(writer, reader, config, cx).with_resize_callback(move |c, r| {
@@ -945,6 +979,7 @@ impl TerminalPanel {
                         pixel_height: 0,
                     });
                 });
+            let view = view.with_failure_sound(failure_sound);
             let view = if task {
                 // Task tabs report the port the program announces and when it ends.
                 let out_panel = panel;
@@ -1067,7 +1102,7 @@ impl Render for TerminalPanel {
                             .cursor_pointer()
                             .xsmall()
                             .icon(IconName::Settings)
-                            .tooltip("Terminal shell…")
+                            .tooltip("Terminal settings…")
                             .on_click(|_, window, cx| {
                                 window
                                     .dispatch_action(Box::new(crate::app::ChooseTerminalShell), cx);

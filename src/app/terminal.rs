@@ -1,7 +1,10 @@
 //! Bottom integrated terminal: show/hide, create, multi-root cwd.
+use super::java_menu::menu_row;
 use super::terminal_cwd::TerminalCwdPicker;
 use super::*;
 use crate::terminal::pty::interactive_shell;
+use gpui_kit::component::Icon;
+use gpui_kit::component::switch::Switch as SwitchControl;
 
 impl IsengardApp {
     pub(super) fn on_toggle_terminal(
@@ -49,47 +52,80 @@ impl IsengardApp {
                 )
         });
         let app = cx.entity().downgrade();
-        window.open_dialog(cx, move |dialog, window, _| {
+        window.open_dialog(cx, move |dialog, window, cx| {
+            let sound_on = app
+                .upgrade()
+                .is_none_or(|a| a.read(cx).config.terminal_failure_sound);
+            let sound_app = app.clone();
+            let mute = cx.theme().muted_foreground;
+            let border = cx.theme().border;
             let row = |id: String, label: String, program: Option<String>| {
                 let selected = program == current;
                 let app = app.clone();
-                Button::new(SharedString::from(id))
-                    .ghost()
-                    .cursor_pointer()
-                    .w_full()
-                    .justify_start()
-                    .when(selected, |b| b.icon(LucideIcon::Check))
-                    .label(label)
+                menu_row(SharedString::from(id), cx)
                     .on_click(move |_, window, cx| {
                         window.close_dialog(cx);
                         _ = app.update(cx, |this, cx| {
                             this.save_terminal_shell(program.clone(), window, cx)
                         });
                     })
+                    // Fixed slot so labels line up whether or not a row is ticked.
+                    .child(div().size_4().flex_none().when(selected, |d| {
+                        d.child(Icon::new(LucideIcon::Check).small())
+                    }))
+                    .child(div().flex_1().min_w_0().truncate().child(label))
+                    .test_support()
             };
             let (app_ok, custom_ok) = (app.clone(), custom.clone());
             center_dialog(
                 dialog
-                    .title("Terminal shell")
+                    .title("Terminal settings")
                     .child(
                         v_flex()
-                            .gap_1()
+                            .gap_3()
                             .min_w(px(420.))
-                            .child(row(
-                                "terminal-shell-auto".into(),
-                                "System default".into(),
-                                None,
-                            ))
-                            .children(shells.iter().enumerate().map(|(i, s)| {
-                                row(
-                                    format!("terminal-shell-{i}"),
-                                    format!("{} — {}", s.label, s.program),
-                                    Some(s.program.clone()),
-                                )
-                            }))
-                            .child("Other (path or command)")
-                            .child(Input::new(&custom).w_full())
-                            .child("Applies to new terminal tabs. Services keep their own shell."),
+                            .child(
+                                v_flex()
+                                    .gap_1()
+                                    .child(row(
+                                        "terminal-shell-auto".into(),
+                                        "System default".into(),
+                                        None,
+                                    ))
+                                    .children(shells.iter().enumerate().map(|(i, s)| {
+                                        row(
+                                            format!("terminal-shell-{i}"),
+                                            format!("{} — {}", s.label, s.program),
+                                            Some(s.program.clone()),
+                                        )
+                                    })),
+                            )
+                            .child(
+                                v_flex()
+                                    .gap_1()
+                                    .child(div().text_sm().child("Other (path or command)"))
+                                    .child(Input::new(&custom).w_full())
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(mute)
+                                            .child("Applies to new terminal tabs. Services keep their own shell."),
+                                    ),
+                            )
+                            .child(
+                                div().pt_3().border_t_1().border_color(border).child(
+                                    SwitchControl::new("terminal-failure-sound")
+                                        .checked(sound_on)
+                                        .label("Play a sound when a command fails")
+                                        .cursor_pointer()
+                                        .on_click(move |on, _, cx| {
+                                            let on = *on;
+                                            _ = sound_app.update(cx, |this, cx| {
+                                                this.save_terminal_failure_sound(on, cx)
+                                            });
+                                        }),
+                                ),
+                            ),
                     )
                     .footer(
                         DialogFooter::new()
@@ -143,6 +179,18 @@ impl IsengardApp {
         self.config.save();
         self.terminal.update(cx, |term, _| term.set_shell(shell));
         notify_success("Terminal shell saved — applies to new tabs", window, cx);
+        cx.notify();
+    }
+
+    /// Turn the failed-command sound in terminal tabs on or off (applies at once).
+    pub(super) fn save_terminal_failure_sound(&mut self, on: bool, cx: &mut Context<Self>) {
+        if on == self.config.terminal_failure_sound {
+            return;
+        }
+        self.config.terminal_failure_sound = on;
+        self.config.save();
+        self.terminal
+            .update(cx, |term, _| term.set_failure_sound(on));
         cx.notify();
     }
 

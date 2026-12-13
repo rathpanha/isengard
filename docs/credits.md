@@ -53,6 +53,9 @@ License: [`assets/icons/material/LICENSE`](../assets/icons/material/LICENSE).
   [Mixkit](https://mixkit.co/free-sound-effects/), used under the
   [Mixkit Sound Effects Free License](https://mixkit.co/license/#sfxFree).
 
+- `assets/sounds/command-failed.wav` — supplied by the project owner (converted
+  from their `faaah.mp3`); played when a terminal or agent command fails.
+
 ## Screen capture
 
 | Project | Who | License | How we use it |

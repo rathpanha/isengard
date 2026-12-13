@@ -10,9 +10,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::*;
 
-use super::{
-    IsengardApp, NewFile, NewWorkspace, OpenFile, OpenFolder, OpenWorkspace,
-};
+use super::{IsengardApp, NewFile, NewWorkspace, OpenFile, OpenFolder, OpenWorkspace};
 
 #[derive(Clone, Copy)]
 enum RecentKind {

@@ -330,7 +330,8 @@ src/
 ├── watch.rs             `FsWatcher`: non-recursive watches per dir (skips
 │                        `node_modules`/… so Linux inotify does not blow up)
 │                        → flume of `FsChange`
-├── notify.rs            agent-done OS notification + sound (Linux / macOS;
+├── notify.rs            agent-done OS notification + sound, and `play_failure_sound`
+│                        (debounced, no focus needed) (Linux / macOS;
 │                        Windows: PowerShell toast + SoundPlayer, untested)
 ├── shell_env.rs         macOS: merge login-shell PATH for Finder launches
 ├── theme.rs             bundled font loading + Theme overrides (font, radius 8 / radius_lg 12, sizes, `PANEL_GAP`)
@@ -409,6 +410,10 @@ src/
 │   ├── diff_highlight.rs line ranges + conflict hunks via `similar`
 │   └── panel.rs         GitPanel: stacked repos, conflict banner, list
 ├── terminal/            bottom integrated PTY panel (adapted from gpui-terminal)
+│                        shell tabs report failed commands: `integration.rs` writes
+│                        bash/zsh/fish hooks under `<cache>/isengard/shell/` (they source
+│                        the user's own rc first) that print `OSC 133` C/D marks;
+│                        `shell_marks.rs` scans PTY output for them (view.rs reader task)
 │   ├── panel.rs         TerminalPanel: Kit chrome, show/hide, restart on switch; task
 │   │                    tabs (group / instance, `TaskPhase`, port + readiness sniffing,
 │   │                    stop closes the tab) and the `TaskExited` event
