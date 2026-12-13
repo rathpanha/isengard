@@ -9,7 +9,7 @@ Do not put project context or changelogs in this file — keep it a pointer only
 
 ## graphify
 
-This project may have a local, gitignored knowledge graph of `src/` at graphify-out/ (code only — `docs/` is deliberately not in it). Scope is set by [.graphifyignore](.graphifyignore). New machine: run `/graphify .`, then `graphify hook install`.
+This project may have a local, gitignored knowledge graph of `src/` at graphify-out/ (code only — `docs/` is deliberately not in it). Scope is set by [.graphifyignore](.graphifyignore). New machine: run `/graphify .`, then `graphify hook install`. The Claude Code hook-guard is tracked in `.claude/settings.json` (it finds `graphify` on `PATH` and does nothing when it is not installed), so it needs no per-machine setup.
 
 Rules:
 - `docs/` is exempt from every rule below: read it directly as described above, and keep updating it per [docs/README.md](docs/README.md) after each task. Ignore graphify's "MANDATORY" hook reminder when reading `docs/`.

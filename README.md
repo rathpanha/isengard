@@ -29,7 +29,9 @@ Ships for **Linux** (`.deb`, `.rpm`, and a binary tarball), **macOS** (universal
 - **The rest of the daily loop** — multi-tab terminal (tabs in a resizable
   vertical list, with a choice of shell such as Git Bash or PowerShell),
   project search, and Source Control with stacked multi-root repos, all in
-  the same window.
+  the same window. A short sound tells you when a command fails (an agent
+  command, a task, or a command in a terminal tab); switch it off in the Agent
+  or Terminal settings.
 - **See what it costs** — the footer shows the RAM and CPU (as a share of your
   whole machine) used by Isengard and everything it started; click for a breakdown per language server, service
   and terminal tab (a Next.js dev server, a Spring service, …).
@@ -40,7 +42,9 @@ Ships for **Linux** (`.deb`, `.rpm`, and a binary tarball), **macOS** (universal
   (stock GNOME needs the AppIndicator extension to show tray icons). The tray
   keeps running after you close the last window, with one icon shared by all
   open windows; with no window open, a screenshot is taken first and the window
-  opens afterwards, so it never covers what you wanted to capture.
+  opens afterwards, so it never covers what you wanted to capture. On Linux a
+  "Screenshot ready" notification follows, and clicking it brings the window
+  forward.
 - **Several windows, one config** — one window per folder (opening it again
   raises the existing one; after you close the last window, launching Isengard
   or clicking its Dock icon reopens a window instead of starting a second
