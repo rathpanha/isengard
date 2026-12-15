@@ -20,7 +20,7 @@ The README is install and license only. This file is the stack map.
 | Syntax | Tree-sitter (Kit `tree-sitter-languages`) + Ayu Darker | Highlight scopes; not IntelliSense |
 | IntelliSense | External LSP servers over stdio (`src/lsp/`) | Completions, diagnostics, rename, format (non-JS) |
 | JDK | User-installed JDKs found by `src/jdk.rs`; picker in `src/app/java.rs` | Per-workspace project JDK (never downloaded by Isengard) |
-| JS runtime | **Bun 1.4.4** (`src/runtime.rs`) | Package install, run npm-packaged CLIs, `bun fmt` |
+| JS runtime | **Bun 1.4.5** (`src/runtime.rs`) | Package install, run npm-packaged CLIs, `bun fmt` |
 | Agent | ACP host (`src/acp/`) + panel (`src/agent/`) | External agent process; default = Claude adapter |
 | Terminal | `alacritty_terminal` + `portable-pty` (`src/terminal/`) | Bottom PTY panel (local adaptation, not crates.io gpui-terminal) |
 | Git | System `git` CLI (`src/git/`) | Status, commit, pull/push, conflict sides — no libgit2 |

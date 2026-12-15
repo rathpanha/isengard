@@ -70,7 +70,7 @@ License: [`assets/icons/material/LICENSE`](../assets/icons/material/LICENSE).
 
 | Project | Who | License | How we use it |
 | --- | --- | --- | --- |
-| [Bun](https://bun.com) (pinned 1.4.4) | Oven | MIT (runtime; see bun.com) | App-local install; `bun add` for agent + npm-packaged LSPs; run those CLIs; `bun fmt` for web/markup format-on-save |
+| [Bun](https://bun.com) (pinned 1.4.5) | Oven | MIT (runtime; see bun.com) | App-local install; `bun add` for agent + npm-packaged LSPs; run those CLIs; `bun fmt` for web/markup format-on-save |
 
 ## AI agents
 

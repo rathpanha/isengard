@@ -502,8 +502,8 @@ fn host_os_arch() -> Option<(&'static str, &'static str)> {
 }
 
 fn bun_asset() -> Option<BinaryAsset> {
-    // Pinned release: https://github.com/oven-sh/bun/releases/tag/bun-v1.4.4
-    const TAG: &str = "bun-v1.4.4";
+    // Pinned release: https://github.com/oven-sh/bun/releases/tag/bun-v1.4.5
+    const TAG: &str = "bun-v1.4.5";
     let (os, arch) = host_os_arch()?;
     let arch = if arch == "x86_64" { "x64" } else { arch };
     Some(BinaryAsset {
@@ -1018,6 +1018,14 @@ pub fn bun_install_with(pkg: &Path, specs: &[String], extra: &[&str]) -> Result<
         crate::runtime::bun_path().ok_or("Bun is not installed — restart Isengard to set it up")?;
     let _ = fs::remove_dir_all(pkg);
     fs::create_dir_all(pkg).map_err(|e| e.to_string())?;
+    // Without a `package.json` here, bun walks up to the nearest one (a stray
+    // `C:\Users\<name>\package.json`) and installs there, still reporting
+    // success while `pkg` stays empty.
+    fs::write(
+        pkg.join("package.json"),
+        "{\"name\":\"isengard-pkg\",\"private\":true}\n",
+    )
+    .map_err(|e| e.to_string())?;
 
     let output = bun_add_command(&bun, pkg, specs, extra)
         .stdout(std::process::Stdio::piped())
@@ -1241,7 +1249,23 @@ mod tests {
             .arg("--version")
             .output()
             .unwrap();
-        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "1.4.4");
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "1.4.5");
+    }
+
+    /// A stray `package.json` in a parent folder must not capture the install
+    /// (it did on Windows: bun said "installed", the agent folder stayed empty).
+    /// Network, needs bun on PATH or ~/.bun: `cargo test -- --ignored bun_add_ignores_a_parent_package_json`.
+    #[test]
+    #[ignore]
+    fn bun_add_ignores_a_parent_package_json() {
+        let home = tempfile::tempdir().unwrap();
+        let user = home.path().join("ASUS 15");
+        let pkg = user.join("isengard").join("agents").join("claude");
+        fs::create_dir_all(&user).unwrap();
+        fs::write(user.join("package.json"), "{\"name\":\"stray\"}").unwrap();
+        bun_install_with(&pkg, &["left-pad@1.3.0".into()], &[]).unwrap();
+        assert!(pkg.join("node_modules/left-pad/package.json").is_file());
+        assert!(!user.join("node_modules").exists(), "install escaped to the parent");
     }
 
     #[test]

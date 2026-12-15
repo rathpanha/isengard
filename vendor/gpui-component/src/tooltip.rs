@@ -269,7 +269,7 @@ pub(crate) trait ManagedTooltipExt:
                                 build(window, cx)
                             });
                             let request = match preferred_placement {
-                                Some(placement) => request.placement(placement),
+                                Some(placement) => request.with_placement(placement),
                                 None => request,
                             };
                             o.request_show(request, window, cx);
