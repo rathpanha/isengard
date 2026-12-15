@@ -666,15 +666,21 @@ minimized, tiny and untitled
   windows. Capture is `xcap` (`src/screenshot.rs`, pixel work
   unit-tested; `app/screenshot.rs`, UI test
   `screenshot_menu_sets_delay_and_editor_copies_an_image`). **Linux (Wayland)
-  cannot raise a window without an activation token**, so after a capture a
-  "Screenshot ready" notification is posted (always for the window opened just
-  for a tray capture, else only when no Isengard window is focused); clicking it
-  raises Isengard (`notify::alert_and_raise`). **macOS:** GPUI's
-  `activate_window` only orders the window front inside an inactive app, so every
-  tray / wake / screenshot raise goes through `app::raise_window`
-  (`cx.activate(true)` + `activate_window`); checked by backgrounding the app and
-  waking it with a second launch (frontmost became Isengard); the tray click and
-  the region UI themselves were not driven. Gaps: **Linux has no
+  cannot raise a window without an activation token**: the tray (GNOME
+  AppIndicator extension, KDE) hands one over with each menu click, `tray.rs`
+  reads it (`ksni::current_xdg_activation_token`, short retry) into
+  `tray::Pick`, and it is carried through the capture to `app::raise_window` ->
+  `notify::raise` (`xdg_activation_v1`). If the window is still unfocused 700 ms
+  after the capture (no token, or refused), a "Screenshot ready" notification is
+  posted as a fallback; clicking it raises Isengard (`notify::alert_and_raise`).
+  **macOS / Windows:** `activate_window` alone can leave the window behind
+  other apps once the OS refuses focus to a background app, so every tray / wake /
+  screenshot raise goes through `app::raise_window` (`cx.activate(true)` +
+  `notify::raise`, which also does `orderFrontRegardless` on macOS and a
+  TOPMOST -> NOTOPMOST `SetWindowPos` on Windows). Verified: unit / UI tests,
+  Linux build; the Windows and macOS code was **not compiled or run** (no mingw
+  windres / no Mac here) and the real tray click on Wayland was not driven (an
+  installed Isengard owned the tray). Gaps: **Linux has no
   Display / Window capture** (`xcap` links pipewire there, which needs
   `libpipewire-dev` + clang in the Linux build; other Unixes still show "not
   supported"); macOS needs the Screen

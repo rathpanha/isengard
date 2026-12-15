@@ -7040,22 +7040,21 @@ fn several_format_edits_land_on_the_original_text(cx: &mut TestAppContext) {
     );
 }
 
-/// Wayland can't raise a window without a token, so after a capture the app
-/// raises a notification whose click does: always for a window opened just for
-/// the capture, otherwise only when Isengard is not the focused app. Linux only.
+/// Wayland can't raise a window without a token, so when the tray click's token
+/// did not get the editor up, a "Screenshot ready" notification follows (only
+/// when Isengard is not the focused app). Linux only.
 #[gpui_kit::test]
-fn a_finished_screenshot_notifies_so_the_app_can_be_raised(cx: &mut TestAppContext) {
+fn a_finished_screenshot_notifies_when_the_app_is_not_focused(cx: &mut TestAppContext) {
     let h = Harness::new(cx);
     h.open_folder(h.dir.path(), cx);
     let before = crate::notify::alerts_for_test();
     let linux = usize::from(cfg!(target_os = "linux"));
-    // A window made for the capture: always.
-    cx.update(|cx| crate::app::screenshot_ready_alert(true, cx));
+    // Headless, no window is ever focused (the focused case can't be set up here).
+    cx.update(|cx| crate::app::screenshot_ready_alert(cx));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
     assert_eq!(crate::notify::alerts_for_test(), before + linux);
-    // Headless, no window is ever focused, so the "only when in the background"
-    // form notifies as well (the focused case can't be set up here).
-    cx.update(|cx| crate::app::screenshot_ready_alert(false, cx));
-    assert_eq!(crate::notify::alerts_for_test(), before + 2 * linux);
 }
 
 #[gpui_kit::test]

@@ -107,8 +107,9 @@ impl IsengardApp {
                             if let Some(p) = popover.upgrade() {
                                 p.update(cx, |p, cx| p.dismiss(window, cx));
                             }
-                            _ = app
-                                .update(cx, |this, cx| this.start_screenshot(target, window, cx));
+                            _ = app.update(cx, |this, cx| {
+                                this.start_screenshot(target, None, window, cx)
+                            });
                         })
                         .test_support()
                 };
@@ -206,11 +207,22 @@ impl IsengardApp {
 
     /// Counts down the chosen delay, captures off the UI thread, opens the editor.
     /// Region capture with the current delay (the tray's "Take Screenshot").
-    pub(super) fn start_region_screenshot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.start_screenshot(Target::Region, window, cx);
+    pub(super) fn start_region_screenshot(
+        &mut self,
+        token: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.start_screenshot(Target::Region, token, window, cx);
     }
 
-    fn start_screenshot(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
+    fn start_screenshot(
+        &mut self,
+        target: Target,
+        token: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         log::info!("screenshot: start ({})", target_name(target));
         let delay = self.screenshot.delay;
         self.screenshot.open = false;
@@ -253,9 +265,9 @@ impl IsengardApp {
             this.update_in(cx, |this, window, cx| match captured {
                 Ok(Some(img)) => {
                     // Started from the tray, the window may be behind others.
-                    raise_window(window, cx);
+                    raise_window(window, token.as_deref(), cx);
                     this.open_screenshot_editor(img, window, cx);
-                    screenshot_ready_alert(false, cx)
+                    screenshot_ready_alert(cx)
                 }
                 Ok(None) => {}
                 Err(err) => notify_error(format!("Screenshot failed: {err:#}"), window, cx),
@@ -677,21 +689,27 @@ mod tests {
     }
 }
 
-/// Wayland refuses to raise a window without an activation token, so after a
-/// capture the editor can open behind other windows and look like nothing
-/// happened. A notification click carries a token (`notify::raise`). Only when
-/// no Isengard window is focused; other platforms raise the window directly.
-pub fn screenshot_ready_alert(always: bool, cx: &App) {
+/// Wayland refuses to raise a window without an activation token. The tray
+/// click's token normally gets the window up (`raise_window`); when it did not
+/// (no token from the shell, or the compositor said no) the editor sits behind
+/// other windows and looks like nothing happened, so a moment later, if no
+/// Isengard window is focused, post a notification whose click carries a fresh
+/// token (`notify::alert_and_raise`). Linux only; other platforms raise directly.
+pub fn screenshot_ready_alert(cx: &App) {
     if !cfg!(target_os = "linux") {
         return;
     }
-    let (title, body) = (
-        "Screenshot ready",
-        "Copied to the clipboard. Click to open it in Isengard.",
-    );
-    if always {
-        crate::notify::alert_and_raise(title, body, cx);
-    } else {
-        crate::notify::alert_if_in_background(title, body, cx);
-    }
+    cx.spawn(async move |cx| {
+        cx.background_executor()
+            .timer(Duration::from_millis(700))
+            .await;
+        cx.update(|cx| {
+            crate::notify::alert_if_in_background(
+                "Screenshot ready",
+                "Copied to the clipboard. Click to open it in Isengard.",
+                cx,
+            )
+        });
+    })
+    .detach();
 }

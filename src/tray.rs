@@ -25,6 +25,23 @@ pub enum Command {
     Quit,
 }
 
+/// A tray pick plus the compositor's activation token for the click (Wayland
+/// only gets a window to the front with one; `None` where there is no such thing).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pick {
+    pub command: Command,
+    pub token: Option<String>,
+}
+
+impl From<Command> for Pick {
+    fn from(command: Command) -> Self {
+        Pick {
+            command,
+            token: None,
+        }
+    }
+}
+
 /// Menu entries in display order: (command, label). Quit is added last, after
 /// a separator, by each backend.
 const ITEMS: [(Command, &str); 5] = [
@@ -68,7 +85,7 @@ pub fn claim() -> Option<std::fs::File> {
 }
 
 /// Shows the tray icon. `None` when the platform has no tray to show it in.
-pub fn start() -> Option<(Tray, flume::Receiver<Command>)> {
+pub fn start() -> Option<(Tray, flume::Receiver<Pick>)> {
     let (tx, rx) = flume::unbounded();
     match backend::start(tx) {
         Ok(inner) => Some((Tray { _inner: inner }, rx)),
@@ -90,7 +107,7 @@ mod backend {
 
     const QUIT_ID: &str = "quit";
 
-    pub fn start(tx: flume::Sender<Command>) -> Result<Inner> {
+    pub fn start(tx: flume::Sender<Pick>) -> Result<Inner> {
         let menu = Menu::new();
         for (cmd, label) in ITEMS {
             menu.append(&MenuItem::with_id(id_of(cmd), label, true, None))?;
@@ -107,7 +124,7 @@ mod backend {
                 ITEMS.iter().find(|(c, _)| id_of(*c) == id).map(|(c, _)| *c)
             };
             if let Some(cmd) = cmd {
-                _ = menu_tx.send(cmd);
+                _ = menu_tx.send(cmd.into());
             }
         }));
 
@@ -130,7 +147,7 @@ mod backend {
                     ..
                 } = ev
                 {
-                    _ = tx.send(Command::Show);
+                    _ = tx.send(Command::Show.into());
                 }
             }));
             builder.with_menu_on_left_click(false)
@@ -163,7 +180,7 @@ mod backend {
     pub type Inner = Handle<LinuxTray>;
 
     pub struct LinuxTray {
-        tx: flume::Sender<Command>,
+        tx: flume::Sender<Pick>,
         icon: Vec<ksni::Icon>,
     }
 
@@ -178,13 +195,13 @@ mod backend {
             self.icon.clone()
         }
         fn activate(&mut self, _x: i32, _y: i32) {
-            _ = self.tx.send(Command::Show);
+            _ = self.tx.send(pick(Command::Show));
         }
         fn menu(&self) -> Vec<MenuItem<Self>> {
             let item = |label: &str, cmd: Command| -> MenuItem<Self> {
                 StandardItem {
                     label: label.into(),
-                    activate: Box::new(move |this: &mut Self| _ = this.tx.send(cmd)),
+                    activate: Box::new(move |this: &mut Self| _ = this.tx.send(pick(cmd))),
                     ..Default::default()
                 }
                 .into()
@@ -196,7 +213,20 @@ mod backend {
         }
     }
 
-    pub fn start(tx: flume::Sender<Command>) -> Result<Inner> {
+    /// The click's activation token. The shell hands it over around the click
+    /// (KDE can be a moment late), so look for it briefly.
+    fn pick(command: Command) -> Pick {
+        let token = (0..50).find_map(|_| {
+            ksni::current_xdg_activation_token().or_else(|| {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+                None
+            })
+        });
+        log::info!("tray: {command:?} (activation token: {})", token.is_some());
+        Pick { command, token }
+    }
+
+    pub fn start(tx: flume::Sender<Pick>) -> Result<Inner> {
         // StatusNotifierItem wants ARGB32 in network byte order.
         let icon = icon_rgba(64)
             .map(|img| {
@@ -218,7 +248,7 @@ mod backend {
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 mod backend {
     pub type Inner = ();
-    pub fn start(_: flume::Sender<super::Command>) -> anyhow::Result<Inner> {
+    pub fn start(_: flume::Sender<super::Pick>) -> anyhow::Result<Inner> {
         Err(anyhow::anyhow!("not supported on this platform"))
     }
 }

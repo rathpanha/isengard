@@ -4365,6 +4365,7 @@ dependencies = [
  "wayland-backend",
  "wayland-client",
  "wayland-protocols",
+ "windows-sys 0.61.2",
  "xcap",
  "xz2",
  "zbus 5.19.0",

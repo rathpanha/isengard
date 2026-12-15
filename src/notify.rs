@@ -114,7 +114,8 @@ pub fn alert_and_raise(title: &str, body: &str, cx: &crate::gpui::App) {
 
 type OnClick = Box<dyn FnOnce(Option<String>) + Send>;
 
-/// Bring `window` to the front after a notification click.
+/// Bring `window` to the front after a notification or tray click. `token` is
+/// the compositor's activation token for that click (Wayland).
 pub fn raise(window: &crate::gpui::Window, token: Option<&str>) {
     #[cfg(target_os = "linux")]
     crate::notify_linux::raise(window, token);
@@ -122,8 +123,58 @@ pub fn raise(window: &crate::gpui::Window, token: Option<&str>) {
     {
         let _ = token;
         window.activate_window();
+        order_front(window);
     }
 }
+
+/// `activate_window` leaves a window behind others when the OS refuses focus
+/// to a background app (right after the screenshot overlay, say), so also put
+/// it at the top of the stack without asking for focus.
+#[cfg(target_os = "macos")]
+fn order_front(window: &crate::gpui::Window) {
+    use objc2::rc::Retained;
+    use objc2_app_kit::NSView;
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    let RawWindowHandle::AppKit(h) = handle.as_raw() else {
+        return;
+    };
+    // SAFETY: GPUI's live NSView, used on the main (UI) thread.
+    let view: Option<Retained<NSView>> = unsafe { Retained::retain(h.ns_view.as_ptr().cast()) };
+    if let Some(ns_window) = view.and_then(|v| v.window()) {
+        if ns_window.isMiniaturized() {
+            ns_window.deminiaturize(None);
+        }
+        ns_window.orderFrontRegardless();
+    }
+}
+
+#[cfg(windows)]
+fn order_front(window: &crate::gpui::Window) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos,
+    };
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    let RawWindowHandle::Win32(h) = handle.as_raw() else {
+        return;
+    };
+    let hwnd = h.hwnd.get() as *mut std::ffi::c_void;
+    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW;
+    // SAFETY: GPUI's live window handle. Topmost-then-not puts the window above
+    // the others even when Windows refuses it the foreground.
+    unsafe {
+        SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags);
+        SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, flags);
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+fn order_front(_: &crate::gpui::Window) {}
 
 fn run(program: &str, args: &[&str]) -> bool {
     crate::process::command(program)

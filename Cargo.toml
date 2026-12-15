@@ -67,6 +67,9 @@ xcap = "0.9.11"
 tray-icon = { version = "0.21", default-features = false }
 
 [target.'cfg(target_os = "windows")'.dependencies]
+# Put the window at the top of the z-order after a screenshot (see `notify::raise`).
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
+raw-window-handle = "0.6"
 # Region screenshot: Snipping Tool (`ms-screenclip:`) puts its result on the clipboard.
 arboard = { version = "3", default-features = false, features = ["image-data"] }
 
@@ -75,6 +78,7 @@ arboard = { version = "3", default-features = false, features = ["image-data"] }
 objc2 = "0.6"
 objc2-app-kit = "0.3"
 objc2-foundation = "0.3"
+raw-window-handle = "0.6"
 # Native notifications (UNUserNotificationCenter) so they carry the app's icon;
 # `osascript display notification` shows Script Editor's instead.
 objc2-user-notifications = "0.3"

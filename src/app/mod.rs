@@ -135,9 +135,10 @@ pub(super) type AfterSaveAll = Rc<dyn Fn(&mut IsengardApp, &mut Window, &mut Con
 
 /// Brings `window` in front of other apps. macOS `activate_window` only orders the
 /// window front inside an inactive app, so the app has to be activated too.
-pub(super) fn raise_window(window: &mut Window, cx: &mut App) {
+/// `token` is the tray click's Wayland activation token, when there is one.
+pub(super) fn raise_window(window: &mut Window, token: Option<&str>, cx: &mut App) {
     cx.activate(true);
-    window.activate_window();
+    crate::notify::raise(window, token);
 }
 
 // Action types live in `actions` but must stay at `crate::app::*` for menus/UI.

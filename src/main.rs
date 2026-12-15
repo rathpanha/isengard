@@ -341,9 +341,10 @@ fn start_tray(app_menu_bar: Entity<gpui_kit::component::menu::AppMenuBar>, cx: &
             cx.on_window_closed(move |cx, _| park(bar.clone(), cx))
                 .detach();
         });
-        while let Ok(command) = commands.recv_async().await {
+        while let Ok(pick) = commands.recv_async().await {
             cx.update(|cx| {
-                if app::run_tray_command_on_active(command, cx) {
+                let command = pick.command;
+                if app::run_tray_command_on_active(&pick, cx) {
                     return;
                 }
                 // No window left: Quit just exits, anything else opens one first.
@@ -352,13 +353,13 @@ fn start_tray(app_menu_bar: Entity<gpui_kit::component::menu::AppMenuBar>, cx: &
                     return;
                 }
                 if command == tray::Command::Screenshot {
-                    screenshot_without_window(app_menu_bar.clone(), cx);
+                    screenshot_without_window(pick.token, app_menu_bar.clone(), cx);
                     return;
                 }
                 open_main_window(AppConfig::load(), None, app_menu_bar.clone(), cx);
                 // With no window left, "New Window" is just this window.
                 if command != tray::Command::NewWindow {
-                    app::run_tray_command_on_active(command, cx);
+                    app::run_tray_command_on_active(&pick, cx);
                 }
             });
         }
@@ -370,6 +371,7 @@ fn start_tray(app_menu_bar: Entity<gpui_kit::component::menu::AppMenuBar>, cx: &
 /// covers what the user wants to grab; the window opens once there is a shot
 /// to edit. Esc / failure leave no window behind.
 fn screenshot_without_window(
+    token: Option<String>,
     app_menu_bar: Entity<gpui_kit::component::menu::AppMenuBar>,
     cx: &mut App,
 ) {
@@ -381,9 +383,9 @@ fn screenshot_without_window(
             Ok(Some(img)) => {
                 open_main_window(AppConfig::load(), None, app_menu_bar, cx);
                 cx.activate(true);
-                app::open_screenshot_on_active(img, cx);
-                // A window made for this capture is not focused by Wayland.
-                app::screenshot_ready_alert(true, cx);
+                app::open_screenshot_on_active(img, token.as_deref(), cx);
+                // Still unfocused (no token / refused): fall back to a notification.
+                app::screenshot_ready_alert(cx);
             }
             Ok(None) => log::info!("screenshot: cancelled"),
             Err(err) => log::warn!("screenshot: failed: {err:#}"),
