@@ -1005,39 +1005,69 @@ fn install_npm(recipe: &InstallRecipe, packages: &[NpmSpec], root: &Path) -> Res
     Ok(())
 }
 
-/// Fresh `bun add --cwd <pkg> <specs…>` (wipes `pkg` first; never global, and the
-/// package cache stays in the app data dir). Shared with the agent installer
-/// (`acp::install`).
+/// Fresh `bun add <specs…>` run inside `pkg` (wipes `pkg` first; never global,
+/// and the package cache stays in the app data dir). Shared with the agent
+/// installer (`acp::install`).
 pub fn bun_install(pkg: &Path, specs: &[String]) -> Result<(), String> {
+    bun_install_with(pkg, specs, &[]).map(drop)
+}
+
+/// [`bun_install`] with extra `bun add` flags; returns bun's own output.
+pub fn bun_install_with(pkg: &Path, specs: &[String], extra: &[&str]) -> Result<String, String> {
     let bun =
         crate::runtime::bun_path().ok_or("Bun is not installed — restart Isengard to set it up")?;
     let _ = fs::remove_dir_all(pkg);
     fs::create_dir_all(pkg).map_err(|e| e.to_string())?;
 
-    let output = crate::process::command(bun)
-        .args(["add", "--cwd"])
-        .arg(pkg)
-        .args(specs)
-        .env("BUN_INSTALL_CACHE_DIR", crate::runtime::bun_cache_dir())
+    let output = bun_add_command(&bun, pkg, specs, extra)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .output()
         .map_err(|e| format!("Could not run `bun`: {e}"))?;
-    if output.status.success() {
-        return Ok(());
-    }
     let err = String::from_utf8_lossy(&output.stderr);
     let out = String::from_utf8_lossy(&output.stdout);
-    let detail = if err.trim().is_empty() {
-        out.trim()
-    } else {
-        err.trim()
-    };
+    let detail = [err.trim(), out.trim()]
+        .iter()
+        .filter(|t| !t.is_empty())
+        .copied()
+        .collect::<Vec<_>>()
+        .join("\n");
+    log::info!(
+        "bun add {specs:?} in {}: {} {detail}",
+        pkg.display(),
+        output.status
+    );
+    if output.status.success() {
+        return Ok(detail);
+    }
     Err(if detail.is_empty() {
         format!("`bun add` failed ({})", output.status)
     } else {
         detail.chars().take(400).collect()
     })
+}
+
+/// The `bun add` command. It runs *in* `pkg` instead of passing `--cwd <pkg>`,
+/// so no path goes through bun's argument parsing (a Windows user name with a
+/// space, `C:\Users\ASUS 15`, got "installed" into an empty tree). A cache
+/// path with a space moves into `pkg` for the same reason.
+fn bun_add_command(
+    bun: &Path,
+    pkg: &Path,
+    specs: &[String],
+    extra: &[&str],
+) -> std::process::Command {
+    let mut cache = crate::runtime::bun_cache_dir();
+    if cache.to_string_lossy().contains(' ') {
+        cache = pkg.join(".bun-cache");
+    }
+    let mut cmd = crate::process::command(bun);
+    cmd.current_dir(pkg)
+        .arg("add")
+        .args(extra)
+        .args(specs)
+        .env("BUN_INSTALL_CACHE_DIR", cache);
+    cmd
 }
 
 fn bin_path(root: &Path, name: &str) -> PathBuf {
@@ -1188,6 +1218,11 @@ pub fn run_uninstall_in(recipe: &InstallRecipe, root: &Path) -> Result<(), Strin
         fs::remove_dir_all(&pkg).map_err(|e| format!("remove pkg: {e}"))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+pub fn bun_add_command_for_test(pkg: &Path, specs: &[String]) -> std::process::Command {
+    bun_add_command(Path::new("bun"), pkg, specs, &[])
 }
 
 #[cfg(test)]

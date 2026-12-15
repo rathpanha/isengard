@@ -42,16 +42,34 @@ pub fn install_claude() -> Result<(), String> {
 }
 
 pub fn install_claude_in(root: &Path) -> Result<(), String> {
-    crate::lsp::bun_install(
-        &claude_dir(root),
-        &[format!("{CLAUDE_PACKAGE}@{CLAUDE_VERSION}")],
-    )?;
+    let specs = [format!("{CLAUDE_PACKAGE}@{CLAUDE_VERSION}")];
+    let dir = claude_dir(root);
     let bin = claude_bin_in(root);
+    let first = crate::lsp::bun_install_with(&dir, &specs, &[])?;
     if bin.is_file() {
-        Ok(())
-    } else {
-        let dir = claude_dir(root).join("node_modules");
-        let found: Vec<String> = fs::read_dir(&dir)
+        return Ok(());
+    }
+    // bun can exit 0 and leave nothing behind (seen on Windows). Retry once
+    // copying files instead of hardlinking them out of the cache.
+    log::warn!(
+        "claude agent: bun add left no {}; retrying with copyfile",
+        bin.display()
+    );
+    let _ = fs::remove_dir_all(crate::runtime::bun_cache_dir());
+    let second = crate::lsp::bun_install_with(&dir, &specs, &["--backend=copyfile"])?;
+    if bin.is_file() {
+        return Ok(());
+    }
+    let msg = missing_entry_message(&dir, &bin, &first, &second);
+    log::warn!("{msg}");
+    Err(msg)
+}
+
+/// What to tell the user (and the log) when bun reported success but the
+/// adapter's entry script is not there.
+fn missing_entry_message(dir: &Path, bin: &Path, first: &str, second: &str) -> String {
+    let names = |p: &Path| -> String {
+        let found: Vec<String> = fs::read_dir(p)
             .map(|entries| {
                 entries
                     .flatten()
@@ -59,16 +77,33 @@ pub fn install_claude_in(root: &Path) -> Result<(), String> {
                     .collect()
             })
             .unwrap_or_default();
-        Err(format!(
-            "bun add succeeded but {} is missing (node_modules has: {})",
-            bin.display(),
-            if found.is_empty() {
-                "nothing".into()
-            } else {
-                found.join(", ")
-            }
-        ))
-    }
+        if found.is_empty() {
+            "nothing".into()
+        } else {
+            found.join(", ")
+        }
+    };
+    let bun_version = crate::runtime::bun_path()
+        .and_then(|bun| crate::process::command(bun).arg("--version").output().ok())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+        .unwrap_or_else(|| "unknown".into());
+    let output: String = format!("{first}\n{second}")
+        .trim()
+        .chars()
+        .take(600)
+        .collect();
+    format!(
+        "bun add ran twice but {} is missing.\nbun {bun_version}; {} has: {}; node_modules has: {}\nbun said: {}",
+        bin.display(),
+        dir.display(),
+        names(dir),
+        names(&dir.join("node_modules")),
+        if output.is_empty() {
+            "nothing"
+        } else {
+            &output
+        },
+    )
 }
 
 #[cfg(test)]
@@ -81,6 +116,18 @@ mod tests {
         assert!(bin.starts_with("/data/agents/claude/node_modules"));
         assert!(!bin.components().any(|c| c.as_os_str() == ".bin"));
         assert!(bin.ends_with("dist/index.js"));
+    }
+
+    #[test]
+    fn bun_add_runs_inside_the_folder_and_never_gets_cwd() {
+        let pkg = Path::new("/data/ASUS 15/agents/claude");
+        let cmd = crate::lsp::bun_add_command_for_test(pkg, &["a@1".into()]);
+        assert_eq!(cmd.get_current_dir(), Some(pkg));
+        let args: Vec<_> = cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(args, ["add", "a@1"]);
     }
 
     /// Network: `cargo test claude_adapter_installs_app_locally -- --ignored`

@@ -36,8 +36,10 @@ pub use host::{
     AttachOutcome, CatalogServer, LspEvent, LspHost, MissingServerOffer, ServerDisplayStatus,
     apply_diagnostics, path_for_diagnostics,
 };
+#[cfg(test)]
+pub use install::bun_add_command_for_test;
 pub use install::{
-    InstallRecipe, bun_install, install_lombok, is_app_local, lsp_root, recipe_for_command,
+    InstallRecipe, bun_install_with, install_lombok, is_app_local, lsp_root, recipe_for_command,
     resolve_command, run_install, run_uninstall,
 };
 pub use java::{JDTLS_MIN_JAVA, JavaLaunch, data_dir as java_data_dir, find_lombok};

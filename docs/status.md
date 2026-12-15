@@ -110,7 +110,7 @@ What works today:
   pip / rustup into the user toolchain. Resolve: app-local first, then system
   `PATH`. Recipes: native release assets (rust-analyzer, taplo, marksman, zls,
   lua-language-server), `GOBIN=…/lsp/bin go install` (gopls), and
-  `bun add --cwd …/lsp/pkg/…` for npm-packaged servers, which then run as
+  `bun add` run inside `…/lsp/pkg/…` for npm-packaged servers, which then run as
   `bun <script>` (Node is no longer used; the Bun package cache stays under
   `…/isengard/runtime/bun-cache`). Existing npm-era installs keep working until
   Remove + Install; they run on Bun too once it is present. Only the agent
@@ -508,7 +508,7 @@ What works today:
   opens straight to Claude, with **Install** when the adapter is missing; a
   custom `agent.command` (tests / non-built-in) replaces it. Claude uses
   Claude Agent (`@agentclientprotocol/claude-agent-acp`, pinned 0.94.0):
-  **Install** runs `bun add --cwd …/isengard/agents/claude` (never global) and
+  **Install** runs `bun add` inside `…/isengard/agents/claude` (never global; no `--cwd`, and a cache path with a space moves into the folder — a Windows user name like `ASUS 15` once got "installed" into an empty tree; if the entry script is still missing it retries once with `--backend=copyfile`, then reports bun's own output, version and the folder listing; not verified on Windows — only on Linux with a space in the path) and
   the adapter launches as `bun <script>`, else `claude-agent-acp` on `PATH`. Uses the user's
   Claude Code login — no API key in Isengard. Not signed in → login buttons
   run the agent's own `--cli auth login …` in a terminal tab; when that
