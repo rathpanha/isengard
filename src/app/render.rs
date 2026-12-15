@@ -423,35 +423,40 @@ impl IsengardApp {
                         ),
                     )
                 }
-                DiffKind::Change => (Vec::new(), Vec::new()),
+                DiffKind::Change { .. } => (Vec::new(), Vec::new()),
             };
+            let only = kind.only_side();
             h_flex()
                 .size_full()
                 .min_w_0()
-                .child(Self::render_diff_pane(
-                    kind.left_title(),
-                    &old,
-                    &old_marks,
-                    del,
-                    muted,
-                    border,
-                    mono.clone(),
-                    mono_size,
-                    true,
-                    old_accepts,
-                ))
-                .child(Self::render_diff_pane(
-                    kind.right_title(),
-                    &new,
-                    &new_marks,
-                    add,
-                    muted,
-                    border,
-                    mono,
-                    mono_size,
-                    false,
-                    new_accepts,
-                ))
+                .when(only != Some(HunkSide::New), |row| {
+                    row.child(Self::render_diff_pane(
+                        kind.left_title(),
+                        &old,
+                        &old_marks,
+                        del,
+                        muted,
+                        border,
+                        mono.clone(),
+                        mono_size,
+                        only.is_none(),
+                        old_accepts,
+                    ))
+                })
+                .when(only != Some(HunkSide::Old), |row| {
+                    row.child(Self::render_diff_pane(
+                        kind.right_title(),
+                        &new,
+                        &new_marks,
+                        add,
+                        muted,
+                        border,
+                        mono,
+                        mono_size,
+                        false,
+                        new_accepts,
+                    ))
+                })
                 .into_any_element()
         } else if rendered_preview {
             let language = active.language().expect("text tab");
@@ -498,7 +503,9 @@ impl IsengardApp {
         } else {
             let state = active.editor_state().expect("text tab");
             let bulb = self.code_action_bulb(state, &active.path, cx);
-            let menu_state = state.clone();
+            // Read here, not in the menu closure: the editor builds its context
+            // menu while its own state is being updated, and reading it then panics.
+            let cursor_line = state.read(cx).cursor_position().line;
             let fix_line = self.quick_fixes.line();
             let fixes: Vec<lsp_types::CodeAction> = self
                 .quick_fixes
@@ -516,10 +523,9 @@ impl IsengardApp {
                 .h_full()
                 .font_family(cx.theme().mono_font_family.clone())
                 .text_size(cx.theme().mono_font_size)
-                .context_menu(move |menu, _, cx| {
-                    // Fetched ahead for the cursor line (right-click is synchronous).
-                    let here = menu_state.read(cx).cursor_position().line;
-                    let menu = if fix_line == Some(here) && !fixes.is_empty() {
+                .context_menu(move |menu, _, _| {
+                    // Fixes were fetched ahead for the cursor line.
+                    let menu = if fix_line == Some(cursor_line) && !fixes.is_empty() {
                         quick_fix::append_quick_fixes(menu.separator(), &fixes)
                     } else {
                         menu
@@ -812,11 +818,7 @@ impl IsengardApp {
                         cursor.character + 1
                     ))
                     .when_some(tab.indent(), |this, indent| {
-                        this.child(if indent.hard_tabs {
-                            format!("Tab Size: {}", indent.tab_size)
-                        } else {
-                            format!("Spaces: {}", indent.tab_size)
-                        })
+                        this.child(self.indent_button(tab.path.clone(), indent, cx))
                     })
                     .when(document::is_large(state.read(cx).text().len()), |this| {
                         this.child(

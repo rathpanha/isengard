@@ -49,6 +49,8 @@ pub enum PopupMenuItem {
     /// A menu item with custom element render.
     ElementItem {
         icon: Option<Icon>,
+        /// Name the item answers to in [`PopupMenu::item_labels`] (tests).
+        label: Option<SharedString>,
         disabled: bool,
         checked: bool,
         action: Option<Box<dyn Action>>,
@@ -89,6 +91,7 @@ impl PopupMenuItem {
     {
         PopupMenuItem::ElementItem {
             icon: None,
+            label: None,
             disabled: false,
             checked: false,
             action: None,
@@ -583,6 +586,27 @@ impl PopupMenu {
         self
     }
 
+    /// Add Menu Item with custom element render, named `label` for
+    /// [`Self::item_labels`]. For rows with a full-colour icon, which the
+    /// monochrome [`Icon`] cannot draw.
+    pub fn menu_element_labelled<F, E>(
+        mut self,
+        label: impl Into<SharedString>,
+        action: Box<dyn Action>,
+        builder: F,
+    ) -> Self
+    where
+        F: Fn(&mut Window, &mut App) -> E + 'static,
+        E: IntoElement,
+    {
+        let mut item = PopupMenuItem::element(builder).action(action);
+        if let PopupMenuItem::ElementItem { label: l, .. } = &mut item {
+            *l = Some(label.into());
+        }
+        self.menu_items.push(item);
+        self
+    }
+
     /// Add Menu Item with custom element render.
     pub fn menu_element<F, E>(self, action: Box<dyn Action>, builder: F) -> Self
     where
@@ -696,7 +720,10 @@ impl PopupMenu {
         let mut out = Vec::new();
         for item in &self.menu_items {
             match item {
-                PopupMenuItem::Item { label, .. } => out.push(label.to_string()),
+                PopupMenuItem::Item { label, .. }
+                | PopupMenuItem::ElementItem {
+                    label: Some(label), ..
+                } => out.push(label.to_string()),
                 PopupMenuItem::Submenu { label, menu, .. } => {
                     for inner in menu.read(cx).item_labels(cx) {
                         out.push(format!("{label}/{inner}"));

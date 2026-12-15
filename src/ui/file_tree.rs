@@ -1206,6 +1206,22 @@ impl FileTreePanel {
     }
 }
 
+/// A menu row with the tree's full-colour icon in front of the label.
+fn icon_item(
+    menu: PopupMenu,
+    icon: &'static str,
+    label: &'static str,
+    action: Box<dyn Action>,
+) -> PopupMenu {
+    menu.menu_element_labelled(label, action, move |_, _| {
+        h_flex()
+            .gap_2()
+            .items_center()
+            .child(material_icon(icon, 16.))
+            .child(label)
+    })
+}
+
 /// The folder menu's creation entries. In a Java source root or a module they
 /// become a **New ▸** submenu with the Java items; elsewhere just New File /
 /// New Folder.
@@ -1218,10 +1234,19 @@ pub(crate) fn new_menu(
     let source = java_project::source_root_of(dir);
     let tool = java_project::module_tool(dir);
     if source.is_none() && tool.is_none() {
-        return menu
-            .menu("New File", Box::new(NewFileIn(dir.to_path_buf())))
-            .menu("New Folder", Box::new(NewFolderIn(dir.to_path_buf())))
-            .separator();
+        let menu = icon_item(
+            menu,
+            "file",
+            "New File",
+            Box::new(NewFileIn(dir.to_path_buf())),
+        );
+        return icon_item(
+            menu,
+            "folder",
+            "New Folder",
+            Box::new(NewFolderIn(dir.to_path_buf())),
+        )
+        .separator();
     }
     let dir = dir.to_path_buf();
     let in_source = source.is_some();
@@ -1230,13 +1255,14 @@ pub(crate) fn new_menu(
     let spring_module =
         tool == Some(ModuleTool::Maven) && java_project::can_add_spring_module(&dir);
     menu.submenu("New", window, cx, move |m, _, _| {
-        let mut m = m
-            .menu("File", Box::new(NewFileIn(dir.clone())))
-            .menu("Folder", Box::new(NewFolderIn(dir.clone())));
+        let mut m = icon_item(m, "file", "File", Box::new(NewFileIn(dir.clone())));
+        m = icon_item(m, "folder", "Folder", Box::new(NewFolderIn(dir.clone())));
         if in_source {
             m = m.separator();
             for kind in JavaKind::PLAIN {
-                m = m.menu(
+                m = icon_item(
+                    m,
+                    kind.icon_name(),
                     kind.label(),
                     Box::new(NewJavaIn {
                         dir: dir.clone(),
@@ -1245,7 +1271,9 @@ pub(crate) fn new_menu(
                 );
             }
             if in_tests {
-                m = m.menu(
+                m = icon_item(
+                    m,
+                    JavaKind::JunitTest.icon_name(),
                     JavaKind::JunitTest.label(),
                     Box::new(NewJavaIn {
                         dir: dir.clone(),
@@ -1253,12 +1281,19 @@ pub(crate) fn new_menu(
                     }),
                 );
             }
-            m = m.menu("Package", Box::new(NewPackageIn(dir.clone())));
+            m = icon_item(
+                m,
+                "folder-packages",
+                "Package",
+                Box::new(NewPackageIn(dir.clone())),
+            );
         }
         if spring && !in_tests {
             m = m.separator();
             for kind in JavaKind::SPRING {
-                m = m.menu(
+                m = icon_item(
+                    m,
+                    kind.icon_name(),
                     kind.label(),
                     Box::new(NewJavaIn {
                         dir: dir.clone(),
@@ -1268,18 +1303,23 @@ pub(crate) fn new_menu(
             }
         }
         if let Some(tool) = tool {
-            m = m.separator().menu(
-                match tool {
-                    ModuleTool::Maven => "Maven Module…",
-                    ModuleTool::Gradle => "Gradle Module…",
-                },
+            let (icon, label) = match tool {
+                ModuleTool::Maven => ("maven", "Maven Module…"),
+                ModuleTool::Gradle => ("gradle", "Gradle Module…"),
+            };
+            m = icon_item(
+                m.separator(),
+                icon,
+                label,
                 Box::new(NewModuleIn {
                     dir: dir.clone(),
                     spring: false,
                 }),
             );
             if spring_module {
-                m = m.menu(
+                m = icon_item(
+                    m,
+                    "maven",
                     "Spring Boot Module…",
                     Box::new(NewModuleIn {
                         dir: dir.clone(),

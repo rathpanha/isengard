@@ -40,8 +40,9 @@ pub(super) enum TabBody {
 /// What the two panes of a [`TabBody::Diff`] represent.
 #[derive(Clone)]
 pub(super) enum DiffKind {
-    /// HEAD | Working Tree
-    Change,
+    /// HEAD | Working Tree. `only` is the single side shown when the other has
+    /// nothing to compare: the new side of an added file, the old of a deleted one.
+    Change { only: Option<HunkSide> },
     /// Current (ours) | Incoming (theirs)
     Conflict {
         repo: PathBuf,
@@ -59,16 +60,26 @@ pub(super) fn conflict_side_to_hunk(side: ConflictSide) -> HunkSide {
 }
 
 impl DiffKind {
+    /// The only pane to show, `None` for a two-pane compare.
+    pub(super) fn only_side(&self) -> Option<HunkSide> {
+        match self {
+            Self::Change { only } => *only,
+            Self::Conflict { .. } => None,
+        }
+    }
+
     pub(super) fn left_title(&self) -> &'static str {
         match self {
-            Self::Change => "HEAD",
+            Self::Change { only: Some(_) } => "Deleted",
+            Self::Change { only: None } => "HEAD",
             Self::Conflict { .. } => "Current",
         }
     }
 
     pub(super) fn right_title(&self) -> &'static str {
         match self {
-            Self::Change => "Working Tree",
+            Self::Change { only: Some(_) } => "New File",
+            Self::Change { only: None } => "Working Tree",
             Self::Conflict { .. } => "Incoming",
         }
     }

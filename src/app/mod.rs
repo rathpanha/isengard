@@ -281,6 +281,8 @@ pub struct IsengardApp {
     java_builds: Vec<crate::java_tasks::Build>,
     /// Open Java status-bar popover (Maven / Gradle / Services).
     java_menu: Option<java_menu::JavaMenu>,
+    /// Footer tab-size popover is open.
+    indent_menu_open: bool,
     /// Every runnable `main` class in the workspace (the Run menu's Services list).
     java_services: Vec<crate::java_tasks::Service>,
     /// Bumps per scan so a slow, stale scan is dropped.
@@ -572,6 +574,7 @@ impl IsengardApp {
             java_lombok_offered: false,
             java_builds: Vec::new(),
             java_menu: None,
+            indent_menu_open: false,
             java_services: Vec::new(),
             java_services_gen: 0,
             java_runs: Vec::new(),

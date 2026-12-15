@@ -436,10 +436,9 @@ impl IsengardApp {
             {
                 // Code the server writes uses its own indent (jdtls: tabs);
                 // follow the file, or the configured size when it has none.
-                let (tab_size, hard_tabs) = indent.map_or(
-                    (self.effective_config().tab_size.max(1) as usize, false),
-                    |i| (i.tab_size, i.hard_tabs),
-                );
+                let (tab_size, hard_tabs) = indent.map_or((self.tab_size_for(&path), false), |i| {
+                    (i.tab_size, i.hard_tabs)
+                });
                 let edits = if hard_tabs {
                     edits
                 } else {
@@ -705,7 +704,7 @@ impl IsengardApp {
         let (tab_size, hard_tabs) = indent.map_or((2, false), |i| (i.tab_size, i.hard_tabs));
         // `bun fmt` normalizes indentation, so it gets the configured size — the
         // detected one comes from the very file being fixed.
-        let configured = self.effective_config().tab_size.max(1) as usize;
+        let configured = self.tab_size_for(path);
         if crate::runtime::fmt_supported(path)
             && let Some(out) = crate::runtime::bun_fmt(path, text, configured)?
         {

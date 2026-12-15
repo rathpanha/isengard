@@ -594,6 +594,10 @@ pub struct AppConfig {
     /// Editor tab width (spaces). Overridable per workspace file.
     #[serde(default = "default_tab_size")]
     pub tab_size: u32,
+    /// Tab width picked for one project (root folder → spaces); wins over
+    /// `tab_size` for files under that root.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub project_tab_sizes: BTreeMap<String, u32>,
     /// Program new terminal tabs run (path or name on `PATH`). `None` → the
     /// system default (`$SHELL`; `ComSpec` on Windows). Services ignore it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -706,6 +710,7 @@ impl Default for AppConfig {
         Self {
             font_size: DEFAULT_EDITOR_FONT_SIZE,
             tab_size: default_tab_size(),
+            project_tab_sizes: BTreeMap::new(),
             terminal_shell: None,
             terminal_scrollbar: true,
             terminal_failure_sound: true,

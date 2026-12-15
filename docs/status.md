@@ -42,7 +42,12 @@ What works today:
   Abstract Class, Exception, Package, in a test root JUnit Test, in a Spring
   Boot project Spring REST Controller / Service / Repository / Configuration /
   JPA Entity, on a build folder Maven / Gradle Module… and, for a Spring Boot
-  Maven parent, Spring Boot Module…). Names are typed inline; `sub.Name` creates
+  Maven parent, Spring Boot Module…), each row with the tree's full-colour icon
+  (`ui/file_tree.rs::icon_item` over the vendored `menu_element_labelled`).
+  Generated code (types, module poms / build files) is written with the
+  project's tab size, 2 spaces unless the footer says otherwise
+  (`java_project::reindent`; an existing parent pom keeps its own indent).
+  Names are typed inline; `sub.Name` creates
   the sub-package; the `package` line comes from the folder, invalid Java names
   are refused. **Package** takes `a.b.c`. A new **Maven module** writes the child
   `pom.xml`, adds `<module>` (and `<packaging>pom`) to the parent pom and creates
@@ -125,9 +130,14 @@ What works today:
   Status bar: one LSP icon → short list with Install / Remove (Remove deletes
   app-local files only; ready/PATH probes are cached — never re-run every
   paint). Go-to-definition defers cross-file opens (avoids GPUI nested-update
-  panic). **Code Actions / quick fixes:** shown as a normal context menu (`src/app/quick_fix.rs`), not Kit's popup: `Alt+Enter` or the red lightbulb (over the line number of a line with a reported problem) opens it at the cursor, and the right-click menu gets the same entries on such a line (fetched ahead, since right-click builds synchronously). Grouped quick fix / refactor / source with icons, ending in "Add to agent context". The request carries the server's diagnostics for the cursor line (`lsp/bridge.rs` keeps the raw `publishDiagnostics`) — without them jdtls offers no quick fixes. Kit's popup is still on `Ctrl+.` / `⌘.`. Our own fix on top of jdtls: "Add public no-args constructor to <Super>" for the "Implicit super constructor X() is undefined" problem (`lsp/super_ctor.rs`; edit computed from go-to-definition on the `extends` name, so only for source classes, not jars). jdtls hands out actions as handles into one request and any `didChange` (hover / completion send one) voids them, so a resolve that comes back empty repeats the request and resolves the fresh action. Gaps: jdtls words its fixes its own way (`Add constructor 'X(int)'`), no Unimplement or Seal class; the bulb shows on any problem line (a fix may not exist); no preview pane. Format Document
+  panic). **Code Actions / quick fixes:** shown as a normal context menu (`src/app/quick_fix.rs`), not Kit's popup: `Alt+Enter` or the red lightbulb (over the line number of a line with a reported problem) opens it at the cursor, and the right-click menu gets the same entries on such a line (fetched ahead and the cursor line read at render time: the editor builds its context menu inside its own state update, and reading that state there panicked — "cannot read InputBaseState while it is already being updated" on every editor right-click, fixed; test `right_clicking_the_editor_does_not_panic`). Grouped quick fix / refactor / source with icons, ending in "Add to agent context". The request carries the server's diagnostics for the cursor line (`lsp/bridge.rs` keeps the raw `publishDiagnostics`) — without them jdtls offers no quick fixes. Kit's popup is still on `Ctrl+.` / `⌘.`. Our own fix on top of jdtls: "Add public no-args constructor to <Super>" for the "Implicit super constructor X() is undefined" problem (`lsp/super_ctor.rs`; edit computed from go-to-definition on the `extends` name, so only for source classes, not jars). jdtls hands out actions as handles into one request and any `didChange` (hover / completion send one) voids them, so a resolve that comes back empty repeats the request and resolves the fresh action. Gaps: jdtls words its fixes its own way (`Add constructor 'X(int)'`), no Unimplement or Seal class; the bulb shows on any problem line (a fix may not exist); no preview pane. Format Document
   (`⇧⌘I` / `Ctrl+Shift+I`; format-on-save default on via `lsp.format_on_save`;
-  sends the tab's detected indent, footer shows `Spaces: N` / `Tab Size: N`).
+  sends the tab's indent, footer shows `Spaces: N` / `Tab Size: N`).
+  **Tab size per project:** clicking that footer item opens a 2 / 4 / 8 popover;
+  the pick is saved in `config.json` as `project_tab_sizes[<root folder>]`, wins
+  over `tab_size` and over the size detected from a file (hard tabs are still
+  detected), re-sizes that project's open tabs and drives new Java code; existing
+  text is not reindented (`app/files.rs::tab_size_for` / `set_project_tab_size`).
   **`bun fmt`** formats js/ts/jsx/tsx/json/css/html/yaml/md first (Prettier-
   compatible; project `.prettierrc` / `.editorconfig` win, else the configured
   `tab_size`); other files use the language server. No formatter → plain save,
@@ -447,7 +457,9 @@ What works today:
   Open File + discard;
   Pull(N)/Push(N) (Push becomes "Publish Branch" for a branch with no upstream; runs `push -u origin HEAD`) (push/pull/fetch/clone use the interactive shell's `SSH_AUTH_SOCK` on
   unix, so SSH agents set in `~/.bashrc` work from a desktop launch);
-  side-by-side diff preview (scroll locked; active row
+  side-by-side diff preview (an added / untracked or deleted file opens just
+  the one pane, "New File" / "Deleted", since the other side is empty;
+  scroll locked; active row
   highlighted in the change list; restored across sessions while still
   dirty); refreshes when the agent touches the worktree **or** a turn
   ends, and when `.git` repo state changes (HEAD, index, refs, merge / rebase

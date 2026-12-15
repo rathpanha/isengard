@@ -175,10 +175,16 @@ impl IsengardApp {
                     return notify_error(format!("Diff failed: {err}"), window, cx);
                 }
             };
+        // Nothing to compare against: show just the file.
+        let only = match status {
+            '?' | 'A' => Some(HunkSide::New),
+            'D' => Some(HunkSide::Old),
+            _ => None,
+        };
         self.open_side_by_side_diff(
             document::diff_preview_path(&file),
             Language::from_path(&file),
-            DiffKind::Change,
+            DiffKind::Change { only },
             old_text,
             new_text,
             preview,
@@ -607,7 +613,7 @@ impl IsengardApp {
             DiffKind::Conflict { hunk_choices, .. } => {
                 Self::apply_conflict_highlights(old, new, old_text, new_text, hunk_choices, cx)
             }
-            DiffKind::Change => {
+            DiffKind::Change { .. } => {
                 let (old_ranges, new_ranges) = line_highlight_ranges(old_text, new_text);
                 let del = cx.theme().danger.opacity(0.28);
                 let add = cx.theme().success.opacity(0.28);

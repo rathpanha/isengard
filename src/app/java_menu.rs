@@ -919,3 +919,72 @@ fn build_menu_body(
                 )
         }))
 }
+
+impl IsengardApp {
+    /// Footer "Spaces: N" / "Tab Size: N": a popover to pick this project's tab
+    /// size (2 / 4 / 8). The pick is saved per project and applied to its open
+    /// tabs; existing text is not reindented.
+    pub(super) fn indent_button(
+        &self,
+        path: PathBuf,
+        indent: TabSize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let label = if indent.hard_tabs {
+            format!("Tab Size: {}", indent.tab_size)
+        } else {
+            format!("Spaces: {}", indent.tab_size)
+        };
+        let app = cx.entity().downgrade();
+        let current = indent.tab_size;
+        Popover::new("indent-menu")
+            .anchor(Anchor::BottomRight)
+            .open(self.indent_menu_open)
+            .on_open_change(cx.listener(|this, open, window, cx| {
+                this.indent_menu_open = *open;
+                if !*open {
+                    this.focus_active_editor(window, cx);
+                }
+                cx.notify();
+            }))
+            .trigger(
+                Button::new("status-indent")
+                    .ghost()
+                    .cursor_pointer()
+                    .small()
+                    .label(label)
+                    .tooltip("Tab size for this project"),
+            )
+            .content(move |_state: &mut PopoverState, _, cx| {
+                let popover = cx.weak_entity();
+                let mut col = v_flex()
+                    .w(px(200.))
+                    .gap_1()
+                    .child(menu_heading("Tab size for this project", cx));
+                for size in [2usize, 4, 8] {
+                    let (app, popover, path) = (app.clone(), popover.clone(), path.clone());
+                    col = col.child(
+                        menu_row(SharedString::from(format!("indent-{size}")), cx)
+                            .child(
+                                div()
+                                    .size_4()
+                                    .flex_shrink_0()
+                                    .when(size == current, |d| d.child(Icon::new(IconName::Check))),
+                            )
+                            .child(format!("{size} spaces"))
+                            .on_click(move |_, window, cx| {
+                                if let Some(p) = popover.upgrade() {
+                                    p.update(cx, |p, cx| p.dismiss(window, cx));
+                                }
+                                _ = app.update(cx, |this, cx| {
+                                    this.set_project_tab_size(&path, size as u32, cx)
+                                });
+                            })
+                            .test_support(),
+                    );
+                }
+                col
+            })
+            .into_any_element()
+    }
+}

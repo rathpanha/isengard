@@ -6330,7 +6330,7 @@ impl Harness {
             } else {
                 (
                     crate::editor::document::diff_preview_path(&path),
-                    super::tab::DiffKind::Change,
+                    super::tab::DiffKind::Change { only: None },
                 )
             };
             app.open_side_by_side_diff(
@@ -7184,4 +7184,125 @@ fn title_bar_is_the_os_one_except_where_the_compositor_makes_us_draw_it() {
     );
     assert_eq!(title_bar_kind(false, true), None, "macOS: system menu bar");
     assert_eq!(title_bar_kind(true, false), Drawn, "GNOME on Wayland");
+}
+
+/// Right-clicking inside the editor builds its context menu while the editor
+/// state is still being updated, so the builder must not read that state.
+#[gpui_kit::test]
+fn right_clicking_the_editor_does_not_panic(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    let java = h.file("A.java", "public class A {\n}\n");
+    h.open(&java, cx);
+    let input = cx.read(|cx| {
+        let app = h.app.read(cx);
+        let tab = app.tabs.iter().find(|t| t.path == java).unwrap();
+        tab.editor_state().unwrap().entity_id().as_u64()
+    });
+    cx.update_window(h.window.into(), |_, window, cx| {
+        window
+            .within("isengard")
+            .right_click(gpui_kit::ElementId::NamedInteger("input".into(), input), cx)
+    })
+    .expect("window alive");
+    cx.run_until_parked();
+    assert!(h.tab(&java, cx).is_some());
+}
+
+/// A new (or deleted) file has nothing to compare, so its diff opens one pane;
+/// a modified file keeps both.
+#[gpui_kit::test]
+fn diff_of_an_added_file_shows_one_pane(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    let file = h.file("new.txt", "fresh\n");
+    let panes = |status: char, cx: &mut TestAppContext| -> (bool, bool) {
+        let (file, dir) = (file.clone(), h.dir.path().to_path_buf());
+        h.with_app(cx, |app, window, cx| {
+            app.open_git_diff(
+                dir,
+                file.clone(),
+                "new.txt".into(),
+                status,
+                None,
+                false,
+                window,
+                cx,
+            )
+        });
+        let ids = cx.read(|cx| {
+            let app = h.app.read(cx);
+            let tab = app.tabs.active().unwrap();
+            match &tab.body {
+                super::tab::TabBody::Diff { old, new, .. } => {
+                    (old.entity_id().as_u64(), new.entity_id().as_u64())
+                }
+                _ => panic!("not a diff tab"),
+            }
+        });
+        cx.update_window(h.window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let mut has = |id: u64| {
+                window
+                    .within("isengard")
+                    .try_find(gpui_kit::ElementId::NamedInteger("input".into(), id))
+                    .is_some()
+            };
+            (has(ids.0), has(ids.1))
+        })
+        .expect("window alive")
+    };
+    assert_eq!(panes('?', cx), (false, true), "untracked: new pane only");
+    assert_eq!(panes('M', cx), (true, true), "modified: both panes");
+}
+
+/// The footer's tab size is saved per project: it re-sizes the open tabs, wins
+/// over the configured size, and is what new Java files are generated with.
+#[gpui_kit::test]
+fn footer_tab_size_is_per_project(cx: &mut TestAppContext) {
+    use crate::java_project::JavaKind;
+    let h = Harness::new(cx);
+    let root = h.dir.path().to_path_buf();
+    let pkg = java_tree_fixture(&root);
+    let a = pkg.join("A.java");
+    std::fs::write(&a, "package com.acme;\n\npublic class A {\n}\n").unwrap();
+    h.open_folder(&root, cx);
+    h.open(&a, cx);
+    let indent = |cx: &mut TestAppContext| {
+        cx.read(|cx| {
+            h.app
+                .read(cx)
+                .tabs
+                .iter()
+                .find(|t| t.path == a)
+                .and_then(|t| t.indent())
+        })
+        .map(|i| (i.tab_size, i.hard_tabs))
+    };
+    assert_eq!(indent(cx), Some((2, false)), "default is 2 spaces");
+
+    h.with_app(cx, |app, window, cx| {
+        app.create_java_type_in(&pkg, JavaKind::Exception, "Plain", window, cx)
+            .unwrap()
+    });
+    let text = std::fs::read_to_string(pkg.join("Plain.java")).unwrap();
+    assert!(
+        text.contains("\n  public Plain(String message) {\n    super(message);"),
+        "{text}"
+    );
+
+    h.click("status-indent", cx);
+    h.click("indent-4", cx);
+    assert_eq!(indent(cx), Some((4, false)));
+    let saved = cx.read(|cx| h.app.read(cx).config.project_tab_sizes.clone());
+    assert_eq!(saved.get(root.to_string_lossy().as_ref()), Some(&4));
+
+    // New Java code follows the project's size; a reopened tab keeps it.
+    h.with_app(cx, |app, window, cx| {
+        app.create_java_type_in(&pkg, JavaKind::Exception, "Oops", window, cx)
+            .unwrap()
+    });
+    let text = std::fs::read_to_string(pkg.join("Oops.java")).unwrap();
+    assert!(
+        text.contains("\n    public Oops(String message) {\n        super(message);"),
+        "{text}"
+    );
 }

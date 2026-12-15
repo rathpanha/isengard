@@ -284,6 +284,24 @@ impl JavaKind {
         Self::Entity,
     ];
 
+    /// Tree icon of the type this creates (same set the file tree shows).
+    pub fn icon_name(self) -> &'static str {
+        match self {
+            Self::Interface | Self::Repository => "java-interface",
+            Self::Enum => "java-enum",
+            Self::Record => "java-record",
+            Self::Annotation => "java-annotation",
+            Self::Exception => "java-exception",
+            Self::Class
+            | Self::AbstractClass
+            | Self::JunitTest
+            | Self::Controller
+            | Self::Service
+            | Self::Configuration
+            | Self::Entity => "java-class",
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Class => "Java Class",
@@ -301,6 +319,23 @@ impl JavaKind {
             Self::Entity => "JPA Entity",
         }
     }
+}
+
+/// Templates are written with 4-space indents; this rewrites each indented
+/// level to `size` spaces. Lines whose indent is not a whole number of levels
+/// (aligned continuation lines) stay as they are.
+pub fn reindent(text: &str, size: usize) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let spaces = line.len() - line.trim_start_matches(' ').len();
+        if spaces > 0 && spaces % 4 == 0 && !line.trim().is_empty() {
+            out.push_str(&" ".repeat(spaces / 4 * size));
+            out.push_str(&line[spaces..]);
+        } else {
+            out.push_str(line);
+        }
+    }
+    out
 }
 
 /// Source of a new type. `package` is empty for the default package.
@@ -376,7 +411,12 @@ pub fn render_type(kind: JavaKind, package: &str, name: &str) -> String {
 
 /// Creates `<dir>/[sub/pkg/]Name.java` from the template. `typed` may be
 /// `sub.pkg.Name`. Returns the new file.
-pub fn create_type(dir: &Path, kind: JavaKind, typed: &str) -> Result<PathBuf, String> {
+pub fn create_type(
+    dir: &Path,
+    kind: JavaKind,
+    typed: &str,
+    indent: usize,
+) -> Result<PathBuf, String> {
     let (sub, name) = parse_type_name(typed)?;
     let mut target = dir.to_path_buf();
     for seg in &sub {
@@ -388,7 +428,7 @@ pub fn create_type(dir: &Path, kind: JavaKind, typed: &str) -> Result<PathBuf, S
     }
     std::fs::create_dir_all(&target).map_err(|e| format!("Could not create folder: {e}"))?;
     let package = package_of(&target).unwrap_or_default();
-    std::fs::write(&file, render_type(kind, &package, &name))
+    std::fs::write(&file, reindent(&render_type(kind, &package, &name), indent))
         .map_err(|e| format!("Could not create file: {e}"))?;
     Ok(file)
 }
@@ -531,7 +571,12 @@ fn package_segment(name: &str) -> String {
 /// Creates a Maven or Gradle sub-module `name` under `parent` (a folder with
 /// a `pom.xml` / `settings.gradle*`) and registers it. `spring` (Maven only)
 /// adds `spring-boot-starter` and an `Application` class. Returns the new folder.
-pub fn create_module(parent: &Path, name: &str, spring: bool) -> Result<PathBuf, String> {
+pub fn create_module(
+    parent: &Path,
+    name: &str,
+    spring: bool,
+    indent: usize,
+) -> Result<PathBuf, String> {
     let name = name.trim();
     if name.is_empty() {
         return Err("Name is required.".into());
@@ -565,7 +610,7 @@ pub fn create_module(parent: &Path, name: &str, spring: bool) -> Result<PathBuf,
                 "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<project xmlns=\"http://maven.apache.org/POM/4.0.0\"\n         xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"\n         xsi:schemaLocation=\"http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd\">\n    <modelVersion>4.0.0</modelVersion>\n\n    <parent>\n        <groupId>{g}</groupId>\n        <artifactId>{a}</artifactId>\n        <version>{v}</version>\n    </parent>\n\n    <artifactId>{name}</artifactId>\n{deps}</project>\n"
             );
             std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create module: {e}"))?;
-            std::fs::write(dir.join("pom.xml"), child)
+            std::fs::write(dir.join("pom.xml"), reindent(&child, indent))
                 .map_err(|e| format!("Could not write pom.xml: {e}"))?;
             std::fs::write(&pom_path, updated)
                 .map_err(|e| format!("Could not update the parent pom.xml: {e}"))?;
@@ -599,7 +644,7 @@ pub fn create_module(parent: &Path, name: &str, spring: bool) -> Result<PathBuf,
                     "plugins {\n    id 'java'\n}\n\nrepositories {\n    mavenCentral()\n}\n",
                 )
             };
-            std::fs::write(dir.join(file), body)
+            std::fs::write(dir.join(file), reindent(body, indent))
                 .map_err(|e| format!("Could not write {file}: {e}"))?;
             std::fs::write(&settings_path, settings)
                 .map_err(|e| format!("Could not update the settings file: {e}"))?;
@@ -616,9 +661,9 @@ pub fn create_module(parent: &Path, name: &str, spring: bool) -> Result<PathBuf,
         let class = format!("{}Application", camel(name));
         std::fs::write(
             main_dir.join(format!("{class}.java")),
-            format!(
+            reindent(&format!(
                 "package {package};\n\nimport org.springframework.boot.SpringApplication;\nimport org.springframework.boot.autoconfigure.SpringBootApplication;\n\n@SpringBootApplication\npublic class {class} {{\n\n    public static void main(String[] args) {{\n        SpringApplication.run({class}.class, args);\n    }}\n}}\n"
-            ),
+            ), indent),
         )
         .map_err(|e| format!("Could not write {class}.java: {e}"))?;
         std::fs::write(dir.join("src/main/resources/application.properties"), "")
@@ -1039,28 +1084,61 @@ mod tests {
     }
 
     #[test]
+    fn reindent_rewrites_whole_levels_only() {
+        let src = "class A {\n\n    void f() {\n        x();\n    }\n}\n";
+        assert_eq!(
+            reindent(src, 2),
+            "class A {\n\n  void f() {\n    x();\n  }\n}\n"
+        );
+        assert_eq!(reindent(src, 4), src);
+        // Aligned continuation lines (9 spaces) are left alone.
+        assert_eq!(reindent("a\n         b\n", 2), "a\n         b\n");
+    }
+
+    #[test]
+    fn generated_types_and_modules_follow_the_indent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let pkg = tmp.path().join("src/main/java");
+        std::fs::create_dir_all(&pkg).unwrap();
+        let file = create_type(&pkg, JavaKind::Exception, "Oops", 2).unwrap();
+        let text = std::fs::read_to_string(file).unwrap();
+        assert!(text.contains("\n  public Oops(String message) {\n    super(message);\n  }\n"));
+        assert!(!text.contains("    public"), "{text}");
+
+        std::fs::write(
+            tmp.path().join("pom.xml"),
+            "<project>\n    <groupId>g</groupId>\n    <artifactId>a</artifactId>\n    <version>1</version>\n</project>\n",
+        )
+        .unwrap();
+        let dir = create_module(tmp.path(), "orders", true, 2).unwrap();
+        let pom = std::fs::read_to_string(dir.join("pom.xml")).unwrap();
+        assert!(pom.contains("\n  <modelVersion>"), "{pom}");
+        assert!(pom.contains("\n    <groupId>g</groupId>"), "{pom}");
+    }
+
+    #[test]
     fn create_type_derives_the_package() {
         let tmp = tempfile::tempdir().unwrap();
         let pkg = tmp.path().join("m/src/main/java/com/foo");
         std::fs::create_dir_all(&pkg).unwrap();
-        let file = create_type(&pkg, JavaKind::Record, "Point").unwrap();
+        let file = create_type(&pkg, JavaKind::Record, "Point", 4).unwrap();
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(text.starts_with("package com.foo;\n"));
         assert!(text.contains("public record Point()"));
-        let nested = create_type(&pkg, JavaKind::Interface, "sub.Api").unwrap();
+        let nested = create_type(&pkg, JavaKind::Interface, "sub.Api", 4).unwrap();
         assert!(nested.ends_with("com/foo/sub/Api.java"));
         assert!(
             std::fs::read_to_string(nested)
                 .unwrap()
                 .starts_with("package com.foo.sub;")
         );
-        assert!(create_type(&pkg, JavaKind::Class, "Point").is_err());
+        assert!(create_type(&pkg, JavaKind::Class, "Point", 4).is_err());
     }
 
     #[test]
     fn create_type_outside_a_source_root_has_no_package() {
         let tmp = tempfile::tempdir().unwrap();
-        let file = create_type(tmp.path(), JavaKind::Class, "Main").unwrap();
+        let file = create_type(tmp.path(), JavaKind::Class, "Main", 4).unwrap();
         assert_eq!(
             std::fs::read_to_string(file).unwrap(),
             "public class Main {\n\n}\n"
@@ -1114,7 +1192,7 @@ mod tests {
     fn maven_module_is_created_and_registered() {
         let tmp = tempfile::tempdir().unwrap();
         std::fs::write(tmp.path().join("pom.xml"), PARENT_POM).unwrap();
-        let dir = create_module(tmp.path(), "orders", true).unwrap();
+        let dir = create_module(tmp.path(), "orders", true, 4).unwrap();
         let child = std::fs::read_to_string(dir.join("pom.xml")).unwrap();
         assert!(child.contains("<artifactId>shop</artifactId>"));
         assert!(child.contains("<artifactId>orders</artifactId>"));
@@ -1126,8 +1204,8 @@ mod tests {
         assert!(dir.join("src/test/java").is_dir());
         let parent = std::fs::read_to_string(tmp.path().join("pom.xml")).unwrap();
         assert!(parent.contains("<module>orders</module>"));
-        assert!(create_module(tmp.path(), "orders", false).is_err());
-        assert!(create_module(tmp.path(), "bad name", false).is_err());
+        assert!(create_module(tmp.path(), "orders", false, 4).is_err());
+        assert!(create_module(tmp.path(), "bad name", false, 4).is_err());
         assert!(can_add_spring_module(tmp.path()));
     }
 
@@ -1135,7 +1213,7 @@ mod tests {
     fn gradle_module_is_included() {
         let tmp = tempfile::tempdir().unwrap();
         std::fs::write(tmp.path().join("settings.gradle"), "rootProject.name = 'x'").unwrap();
-        let dir = create_module(tmp.path(), "core", false).unwrap();
+        let dir = create_module(tmp.path(), "core", false, 4).unwrap();
         assert!(dir.join("build.gradle").is_file());
         let settings = std::fs::read_to_string(tmp.path().join("settings.gradle")).unwrap();
         assert!(settings.contains("\ninclude 'core'\n"));
@@ -1144,7 +1222,7 @@ mod tests {
     #[test]
     fn module_needs_a_build_file() {
         let tmp = tempfile::tempdir().unwrap();
-        assert!(create_module(tmp.path(), "x", false).is_err());
+        assert!(create_module(tmp.path(), "x", false, 4).is_err());
     }
 
     #[test]

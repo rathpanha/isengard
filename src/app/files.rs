@@ -52,7 +52,7 @@ impl IsengardApp {
         };
 
         let language = Language::from_path(path);
-        let indent = self.editor_tab_size(&text);
+        let indent = self.editor_tab_size(path, &text);
         let large = document::is_large(text.len());
         let state = cx.new(|cx| {
             EditorState::new(window, cx)
@@ -993,7 +993,7 @@ impl IsengardApp {
         cx: &mut Context<Self>,
     ) {
         let language = Language::from_path(Path::new("untitled.txt"));
-        let indent = self.editor_tab_size(initial);
+        let indent = self.editor_tab_size(&path, initial);
         let state = cx.new(|cx| {
             EditorState::new(window, cx)
                 .language(language.highlighter_name())
@@ -1307,12 +1307,64 @@ impl IsengardApp {
         config
     }
 
-    /// Indent for a buffer: detected from `text`, else the configured tab size.
-    pub(super) fn editor_tab_size(&self, text: &str) -> TabSize {
-        crate::editor::indent::detect_indent(text).unwrap_or(TabSize {
-            tab_size: self.effective_config().tab_size.max(1) as usize,
-            hard_tabs: false,
-        })
+    /// The tab size picked for the project holding `path`, if any.
+    pub(super) fn project_tab_size(&self, path: &Path) -> Option<u32> {
+        let root = self.workspace.root_for(path)?;
+        self.config
+            .project_tab_sizes
+            .get(root.to_string_lossy().as_ref())
+            .copied()
+    }
+
+    /// Tab size for files under `path`: the project's own pick, else the
+    /// configured one (user config, overlaid by the workspace file).
+    pub(super) fn tab_size_for(&self, path: &Path) -> usize {
+        self.project_tab_size(path)
+            .unwrap_or_else(|| self.effective_config().tab_size)
+            .max(1) as usize
+    }
+
+    /// Indent for a buffer: the project's pick, else detected from `text`, else
+    /// the configured tab size. Hard tabs are only ever detected.
+    pub(super) fn editor_tab_size(&self, path: &Path, text: &str) -> TabSize {
+        let detected = crate::editor::indent::detect_indent(text);
+        match (self.project_tab_size(path), detected) {
+            (Some(n), found) => TabSize {
+                tab_size: n.max(1) as usize,
+                hard_tabs: found.is_some_and(|d| d.hard_tabs),
+            },
+            (None, Some(found)) => found,
+            (None, None) => TabSize {
+                tab_size: self.tab_size_for(path),
+                hard_tabs: false,
+            },
+        }
+    }
+
+    /// Footer pick: remember `size` for the project holding `path`, and apply
+    /// it to that project's open text tabs. Existing text is not reindented.
+    pub(super) fn set_project_tab_size(&mut self, path: &Path, size: u32, cx: &mut Context<Self>) {
+        let Some(root) = self.workspace.root_for(path).map(Path::to_path_buf) else {
+            return;
+        };
+        self.config
+            .project_tab_sizes
+            .insert(root.to_string_lossy().into_owned(), size);
+        self.config.save();
+        for ix in 0..self.tabs.len() {
+            let Some(tab) = self.tabs.get_mut(ix) else {
+                continue;
+            };
+            if !tab.path.starts_with(&root) {
+                continue;
+            }
+            if let TabBody::Text { state, indent, .. } = &mut tab.body {
+                indent.tab_size = size as usize;
+                let (state, indent) = (state.clone(), *indent);
+                state.update(cx, |state, cx| state.set_tab_size(indent, cx));
+            }
+        }
+        cx.notify();
     }
 }
 

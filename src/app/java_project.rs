@@ -77,7 +77,7 @@ impl IsengardApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let file = java_project::create_type(dir, kind, typed)?;
+        let file = java_project::create_type(dir, kind, typed, self.tab_size_for(dir))?;
         self.file_tree.set_creating(None, cx);
         self.file_tree.refresh_dir(file.parent().unwrap_or(dir), cx);
         self.file_tree.select_path(&file, cx);
@@ -110,7 +110,7 @@ impl IsengardApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let module = java_project::create_module(dir, name, spring)?;
+        let module = java_project::create_module(dir, name, spring, self.tab_size_for(dir))?;
         self.file_tree.set_creating(None, cx);
         self.file_tree.refresh_dir(dir, cx);
         self.file_tree.select_path(&module, cx);
