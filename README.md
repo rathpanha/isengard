@@ -8,8 +8,9 @@ Ships for **Linux** (`.deb`, `.rpm`, and a binary tarball), **macOS** (universal
 
 ## Why Isengard
 
-- **Already configured** — format on save, per-file indent detection, dark Ayu
-  theme, Material file icons. Open a folder and work; edit `config.json` only
+- **Already configured** — format on save, per-file indent detection (and a
+  tab size you can set per project from the footer), dark Ayu theme, Material
+  file icons. Open a folder and work; edit `config.json` only
   when you want to change a default.
 - **Workspaces that remember** — multi-root folders; tabs, sidebar, terminal
   layout, and agent chats restore per workspace.
@@ -25,7 +26,8 @@ Ships for **Linux** (`.deb`, `.rpm`, and a binary tarball), **macOS** (universal
   MapStruct work), JDKs found on your machine with a per-workspace picker,
   Maven and Gradle tasks, and a Services menu that starts, stops and restarts
   your `main` classes with their own environment variables (secrets masked).
-  Quick fixes on `Alt+Enter`, per-type file icons, and Windows-aware Stop.
+  Quick fixes on `Alt+Enter`, per-type file icons (also in the New menu), new
+  classes written with 2-space indents by default, and Windows-aware Stop.
 - **The rest of the daily loop** — multi-tab terminal (tabs in a resizable
   vertical list, with a choice of shell such as Git Bash or PowerShell),
   project search, and Source Control with stacked multi-root repos, all in
@@ -42,9 +44,10 @@ Ships for **Linux** (`.deb`, `.rpm`, and a binary tarball), **macOS** (universal
   (stock GNOME needs the AppIndicator extension to show tray icons). The tray
   keeps running after you close the last window, with one icon shared by all
   open windows; with no window open, a screenshot is taken first and the window
-  opens afterwards, so it never covers what you wanted to capture. On Linux a
-  "Screenshot ready" notification follows, and clicking it brings the window
-  forward.
+  opens afterwards, so it never covers what you wanted to capture. The window
+  comes to the front on its own on Linux, macOS and Windows; where Wayland
+  still refuses, a "Screenshot ready" notification follows and clicking it
+  brings the window forward.
 - **Several windows, one config** — one window per folder (opening it again
   raises the existing one; after you close the last window, launching Isengard
   or clicking its Dock icon reopens a window instead of starting a second
