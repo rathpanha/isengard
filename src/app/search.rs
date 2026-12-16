@@ -41,7 +41,7 @@ impl IsengardApp {
                 continue;
             }
             if let Some(state) = tab.editor_state() {
-                map.insert(tab.path.clone(), state.read(cx).value().to_string());
+                map.insert(tab.path.clone(), state.read(cx).text().to_string());
             }
         }
         map
@@ -202,17 +202,15 @@ impl IsengardApp {
     ) {
         let id = state.entity_id();
         // Cheap peek: selection only (no full-buffer copy).
-        let (range, needle, haystack_len) = {
+        let (range, haystack_len) = {
             let editor = state.read(cx);
-            (
-                editor.selected_range(),
-                editor.selected_text().to_string(),
-                editor.text().len(),
-            )
+            (editor.selected_range(), editor.text().len())
         };
         if self.selection_match_last_range.get(&id) == Some(&range) {
             return;
         }
+        // Only now (selection changed) copy the selected text.
+        let needle = state.read(cx).selected_text().to_string();
         self.selection_match_last_range.insert(id, range.clone());
 
         self.selection_match_gen = self.selection_match_gen.wrapping_add(1);
@@ -406,7 +404,7 @@ impl IsengardApp {
             .find(|t| t.path == *path)
             .and_then(|t| t.editor_state().cloned());
         if let Some(state) = open_state {
-            let text = state.read(cx).value().to_string();
+            let text = state.read(cx).text().to_string();
             let (new_text, count) = apply_replace(&text, query).map_err(anyhow::Error::msg)?;
             if count == 0 {
                 return Ok(());

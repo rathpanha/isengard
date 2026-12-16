@@ -42,7 +42,18 @@ static DIAGNOSTICS: LazyLock<Mutex<HashMap<String, Vec<Diagnostic>>>> =
 
 pub fn remember_diagnostics(uri: &lsp_types::Uri, diagnostics: &[Diagnostic]) {
     if let Ok(mut all) = DIAGNOSTICS.lock() {
-        all.insert(uri.to_string(), diagnostics.to_vec());
+        if diagnostics.is_empty() {
+            all.remove(&uri.to_string());
+        } else {
+            all.insert(uri.to_string(), diagnostics.to_vec());
+        }
+    }
+}
+
+/// Drop what the server last reported for a document that was closed.
+pub fn forget_diagnostics(uri: &lsp_types::Uri) {
+    if let Ok(mut all) = DIAGNOSTICS.lock() {
+        all.remove(&uri.to_string());
     }
 }
 
@@ -582,7 +593,7 @@ impl CodeActionProvider for DocBridge {
         let version = self.version.clone();
         let uri = self.uri.clone();
         let editor = state.read(cx);
-        let rope = Rope::from(editor.value().as_str());
+        let rope = editor.text().clone();
         let doc = rope.to_string();
         let doc_for_edit = doc.clone();
         let start = rope.offset_to_position(range.start.min(rope.len()));

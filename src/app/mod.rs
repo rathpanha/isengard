@@ -97,8 +97,8 @@ pub(super) use crate::editor::tabs::{self as tab_order, TabList};
 pub(super) use crate::file_tree::tree_icon;
 pub(super) use crate::git::{
     ConflictHunk, ConflictSide, GitPanel, GitPanelEvent, HunkSide, OverviewMark, RepoStatus,
-    apply_hunk_choices, change_at_path, conflict_file_sides, conflict_hunks, file_sides,
-    line_highlight_ranges, load_workspace_status, overview_marks,
+    apply_hunk_choices, change_at_path, conflict_file_sides, conflict_hunks, conflict_hunks_cached,
+    diff_view, file_sides, line_highlight_ranges, load_workspace_status,
 };
 pub(super) use crate::lsp::{
     AttachOutcome, CatalogServer, LspClient, LspEvent, LspHost, MissingServerOffer,
@@ -266,6 +266,10 @@ pub struct IsengardApp {
     lsp_catalog_open: bool,
     /// RAM / CPU popover open (same reason as `lsp_catalog_open`).
     usage_open: bool,
+    /// Window focus, kept for background work that can slow down when unseen.
+    window_active: bool,
+    /// Newest `repaint_lsp_status_later` call; older timers stay silent.
+    lsp_repaint_gen: std::cell::Cell<u64>,
     /// Latest RAM / CPU sample of the editor and what it started.
     usage: crate::resources::Usage,
     /// Installed JDKs (scanned lazily on the first Java context; Re-scan refreshes).
@@ -518,7 +522,8 @@ impl IsengardApp {
         });
         // Watcher can miss events while the window is inactive / after sleep.
         let activation_sub = cx.observe_window_activation(window, |this, window, cx| {
-            if window.is_window_active() {
+            this.window_active = window.is_window_active();
+            if this.window_active {
                 this.reconcile_open_tabs_with_disk(window, cx);
             }
         });
@@ -592,6 +597,8 @@ impl IsengardApp {
             jdtls_old_jdk_warned: false,
             lsp_catalog_open: false,
             usage_open: false,
+            window_active: true,
+            lsp_repaint_gen: std::cell::Cell::new(0),
             usage: crate::resources::Usage::default(),
             tabs: TabList::default(),
             app_menu_bar,

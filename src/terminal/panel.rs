@@ -289,7 +289,9 @@ impl TerminalPanel {
 
     /// Store the latest sample (tab labels, Run menu).
     pub fn set_usage(&mut self, usage: Usage, cx: &mut Context<Self>) {
-        let changed = usage.signature() != self.usage.signature();
+        // Only tab rows are shown here; editor / server changes need no repaint.
+        let tab_rows = |b: &Bucket| matches!(b, Bucket::Task(_) | Bucket::Shell(_));
+        let changed = usage.signature_of(tab_rows) != self.usage.signature_of(tab_rows);
         for tab in &mut self.tabs {
             let Some(task) = tab.task.as_mut() else {
                 continue;

@@ -10,6 +10,9 @@ use crate::watch::{FsChange, FsWatcher};
 /// agent turn) becomes one refresh.
 const DEBOUNCE: Duration = Duration::from_millis(300);
 
+/// A continuous stream (build, dev server) is flushed at least this often.
+const DEBOUNCE_MAX: Duration = Duration::from_secs(2);
+
 /// What a changed path means for an open tab.
 enum TabAction {
     /// Disk matches the buffer's saved text (our own save, or no real change).
@@ -75,9 +78,18 @@ impl IsengardApp {
         cx.spawn_in(window, async move |this, window| {
             // Async recv: no pool thread parked per wait.
             while let Ok(first) = events.recv_async().await {
-                window.background_executor().timer(DEBOUNCE).await;
+                // Trailing debounce: wait until the events go quiet (a build
+                // writes for seconds), but never longer than `DEBOUNCE_MAX`.
+                let started = std::time::Instant::now();
                 let mut batch = vec![first];
-                batch.extend(events.try_iter());
+                loop {
+                    window.background_executor().timer(DEBOUNCE).await;
+                    let seen = batch.len();
+                    batch.extend(events.try_iter());
+                    if batch.len() == seen || started.elapsed() >= DEBOUNCE_MAX {
+                        break;
+                    }
+                }
                 let alive = this
                     .update_in(window, |this, window, cx| {
                         if this.fs_watch_gen == generation {

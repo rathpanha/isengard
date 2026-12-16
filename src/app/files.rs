@@ -85,7 +85,7 @@ impl IsengardApp {
                     if let Some(path) = path
                         && !document::is_large(state.read(cx).text().len())
                     {
-                        let text = state.read(cx).value().to_string();
+                        let text = state.read(cx).text().to_string();
                         this.lsp.did_change(&path, &text);
                     }
                     // Buffer changed: occurrences may move even if range stays.
@@ -307,7 +307,7 @@ impl IsengardApp {
             let Some(state) = tab.editor_state() else {
                 return Ok(());
             };
-            let text = state.read(cx).value().to_string();
+            let text = state.read(cx).text().to_string();
             let saved_path = tab.path.clone();
             document::write_text(&saved_path, &text)?;
             tab.mark_saved(cx);

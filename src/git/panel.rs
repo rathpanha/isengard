@@ -339,6 +339,26 @@ impl GitPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Nothing changed since the last read (the common case after a build
+        // or an editor save): keep the sections, commit drafts and entities.
+        if self.pending_session_ui.is_none()
+            && statuses.len() == self.sections.len()
+            && self
+                .sections
+                .iter()
+                .zip(&statuses)
+                .all(|(section, status)| {
+                    section.busy.is_none()
+                        && section.status == *status
+                        && labels
+                            .get(&status.root)
+                            .is_none_or(|label| *label == section.label)
+                })
+        {
+            self.loading = false;
+            cx.notify();
+            return;
+        }
         let mut old_messages: HashMap<PathBuf, String> = HashMap::new();
         let mut old_selection: HashMap<PathBuf, (HashSet<String>, HashSet<String>)> =
             HashMap::new();

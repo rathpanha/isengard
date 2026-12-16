@@ -121,6 +121,12 @@ icon = ["assets/logo/Isengard.icns", "assets/logo/icon-1024.png"]
 category = "public.app-category.developer-tools"
 short_description = "The already configured editor"
 
+# Smaller binary / fewer resident code pages. Thin LTO keeps CI build time sane.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"
+
 [profile.dev]
 debug = "line-tables-only"
 

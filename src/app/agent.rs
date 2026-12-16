@@ -392,7 +392,7 @@ impl IsengardApp {
             return Err(format!("Path must be absolute: {}", path.display()));
         }
         if let Some(state) = self.open_text_buffer(path) {
-            return Ok(state.read(cx).value().to_string());
+            return Ok(state.read(cx).text().to_string());
         }
         document::read_text(path).map_err(|err| format!("{err:#}"))
     }

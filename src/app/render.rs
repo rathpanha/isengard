@@ -274,9 +274,9 @@ impl IsengardApp {
                 new,
                 ..
             } => {
-                let old_text = old.read(cx).value();
-                let new_text = new.read(cx).value();
-                let total = conflict_hunks(old_text.as_ref(), new_text.as_ref()).len();
+                let old_text = old.read(cx).text().to_string();
+                let new_text = new.read(cx).text().to_string();
+                let total = conflict_hunks_cached(&old_text, &new_text).len();
                 let done = hunk_choices.iter().filter(|c| c.is_some()).count();
                 let status = if total == 0 {
                     "No line changes — use whole file".to_owned()
@@ -392,11 +392,10 @@ impl IsengardApp {
                 TabBody::Diff { old, new, kind, .. } => (old.clone(), new.clone(), kind.clone()),
                 _ => unreachable!("is_diff"),
             };
-            let old_text = old.read(cx).value();
-            let new_text = new.read(cx).value();
-            let (old_ranges, new_ranges) = line_highlight_ranges(&old_text, &new_text);
-            let old_marks = overview_marks(&old_text, &old_ranges);
-            let new_marks = overview_marks(&new_text, &new_ranges);
+            let old_text = old.read(cx).text().to_string();
+            let new_text = new.read(cx).text().to_string();
+            let view = diff_view(&old_text, &new_text);
+            let (old_marks, new_marks) = (&view.old_marks, &view.new_marks);
             let muted = cx.theme().muted_foreground;
             let border = cx.theme().border;
             let del = cx.theme().danger;
@@ -405,7 +404,7 @@ impl IsengardApp {
             let mono_size = cx.theme().mono_font_size;
             let (old_accepts, new_accepts) = match &kind {
                 DiffKind::Conflict { hunk_choices, .. } => {
-                    let hunks = conflict_hunks(old_text.as_ref(), new_text.as_ref());
+                    let hunks = conflict_hunks_cached(&old_text, &new_text);
                     (
                         Self::conflict_hunk_accept_overlays(
                             &old,
@@ -433,7 +432,7 @@ impl IsengardApp {
                     row.child(Self::render_diff_pane(
                         kind.left_title(),
                         &old,
-                        &old_marks,
+                        old_marks,
                         del,
                         muted,
                         border,
@@ -447,7 +446,7 @@ impl IsengardApp {
                     row.child(Self::render_diff_pane(
                         kind.right_title(),
                         &new,
-                        &new_marks,
+                        new_marks,
                         add,
                         muted,
                         border,

@@ -94,6 +94,14 @@ impl Usage {
             .collect()
     }
 
+    /// Like [`Self::signature`], limited to the rows `keep` accepts.
+    pub fn signature_of(&self, keep: impl Fn(&Bucket) -> bool) -> Vec<(Bucket, u64, u32)> {
+        self.signature()
+            .into_iter()
+            .filter(|(bucket, ..)| keep(bucket))
+            .collect()
+    }
+
     pub fn row(&self, bucket: &Bucket) -> Option<&Row> {
         self.rows.iter().find(|r| &r.bucket == bucket)
     }

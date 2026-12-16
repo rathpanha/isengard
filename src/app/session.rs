@@ -497,7 +497,7 @@ fn session_open_entry(tab: &super::tab::EditorTab, cx: &App) -> Option<OpenFileE
     if document::is_untitled(&tab.path) {
         let text = tab
             .editor_state()
-            .map(|state| state.read(cx).value().to_string())
+            .map(|state| state.read(cx).text().to_string())
             .unwrap_or_default();
         if text.len() > MAX_SESSION_UNSAVED_BYTES {
             return None;
@@ -514,7 +514,7 @@ fn session_open_entry(tab: &super::tab::EditorTab, cx: &App) -> Option<OpenFileE
     if tab.is_modified
         && let Some(state) = tab.editor_state()
     {
-        let text = state.read(cx).value().to_string();
+        let text = state.read(cx).text().to_string();
         if text.len() <= MAX_SESSION_UNSAVED_BYTES {
             view.unsaved_text = Some(text);
         }

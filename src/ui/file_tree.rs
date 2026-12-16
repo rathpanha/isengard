@@ -700,7 +700,7 @@ impl FileTreePanel {
                 let path = PathBuf::from(entry.item().id.as_ref());
                 if !path.to_string_lossy().contains(PLACEHOLDER_SUFFIX)
                     && !path.to_string_lossy().contains(CREATING_SUFFIX)
-                    && self.gitignores.is_ignored(&path)
+                    && self.gitignores.is_ignored_as(&path, entry.is_folder())
                 {
                     set.insert(path);
                 }

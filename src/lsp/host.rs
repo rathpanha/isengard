@@ -774,6 +774,7 @@ impl LspHost {
         let Some(uri) = try_path_uri(path) else {
             return;
         };
+        super::bridge::forget_diagnostics(&uri);
         for server in self.servers.values_mut() {
             if server.versions.remove(path).is_none() {
                 continue;
@@ -1267,7 +1268,7 @@ pub fn apply_diagnostics(
 ) {
     super::bridge::remember_diagnostics(&params.uri, &params.diagnostics);
     state.update(cx, |state, cx| {
-        let rope = gpui_kit::component::input::Rope::from(state.value().as_str());
+        let rope = state.text().clone();
         if let Some(set) = state.diagnostics_mut() {
             set.reset(&rope);
             set.extend(params.diagnostics.into_iter().map(Diagnostic::from));

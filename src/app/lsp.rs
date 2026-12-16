@@ -64,12 +64,20 @@ impl IsengardApp {
     /// A quiet "starting" report, a stale task and a finished-import mark all
     /// expire by themselves: repaint when they do.
     pub(super) fn repaint_lsp_status_later(&self, cx: &mut Context<Self>) {
+        // A burst of reports schedules many timers; only the newest one repaints
+        // (the older ones would notify the whole app for nothing).
+        let generation = self.lsp_repaint_gen.get().wrapping_add(1);
+        self.lsp_repaint_gen.set(generation);
         for after in [crate::lsp::PROGRESS_STALE, crate::lsp::OUTCOME_SHOWN] {
             cx.spawn(async move |this, cx| {
                 cx.background_executor()
                     .timer(after + std::time::Duration::from_secs(1))
                     .await;
-                _ = this.update(cx, |_, cx| cx.notify());
+                _ = this.update(cx, |this, cx| {
+                    if this.lsp_repaint_gen.get() == generation {
+                        cx.notify();
+                    }
+                });
             })
             .detach();
         }
@@ -199,7 +207,7 @@ impl IsengardApp {
             self.check_jdk(window, cx);
             self.refresh_java_launch(window, cx);
         }
-        let text = state.read(cx).value().to_string();
+        let text = state.read(cx).text().to_string();
         let app = cx.entity().downgrade();
         match self.lsp.attach_editor(
             path,
@@ -268,7 +276,7 @@ impl IsengardApp {
                             })
                             .collect();
                         for (tab_path, lang, state) in pending {
-                            let text = state.read(cx).value().to_string();
+                            let text = state.read(cx).text().to_string();
                             let app = cx.entity().downgrade();
                             this.lsp.attach_open_document(
                                 &tab_path,
@@ -448,7 +456,7 @@ impl IsengardApp {
                     state.apply_lsp_edits(&crate::lsp::bottom_up(&edits), window, cx);
                 });
                 // Keep the language server in sync with the buffer.
-                let text = state.read(cx).value().to_string();
+                let text = state.read(cx).text().to_string();
                 self.lsp.did_change(&path, &text);
                 touched = true;
                 continue;
@@ -740,7 +748,7 @@ impl IsengardApp {
             after(self, path, window, cx);
             return;
         };
-        let text = state.read(cx).value().to_string();
+        let text = state.read(cx).text().to_string();
         let indent = self
             .tabs
             .iter()
@@ -763,7 +771,7 @@ impl IsengardApp {
             state.update(cx, |state, cx| {
                 state.apply_lsp_edits(&crate::lsp::bottom_up(&edits), window, cx);
             });
-            let new_text = state.read(cx).value().to_string();
+            let new_text = state.read(cx).text().to_string();
             self.lsp.did_change(&path, &new_text);
         }
         match self.save_tab(&path, window, cx) {
@@ -802,7 +810,7 @@ impl IsengardApp {
         }
 
         let editor = state.read(cx);
-        let text = editor.value().to_string();
+        let text = editor.text().to_string();
         let rope = Rope::from(text.as_str());
         let range = editor.selected_range();
         let selection_name = if range.start < range.end {
@@ -922,7 +930,7 @@ impl IsengardApp {
             return;
         };
         let indent = tab.indent();
-        let text = state.read(cx).value().to_string();
+        let text = state.read(cx).text().to_string();
         match self.format_edits(&path, &text, indent) {
             Ok(None) => notify_warning("No formatter for this file", window, cx),
             Ok(Some(edits)) if edits.is_empty() => {}
@@ -930,7 +938,7 @@ impl IsengardApp {
                 state.update(cx, |state, cx| {
                     state.apply_lsp_edits(&crate::lsp::bottom_up(&edits), window, cx);
                 });
-                let new_text = state.read(cx).value().to_string();
+                let new_text = state.read(cx).text().to_string();
                 self.lsp.did_change(&path, &new_text);
                 cx.notify();
             }

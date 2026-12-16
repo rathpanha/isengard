@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum JavaKind {
@@ -34,18 +34,28 @@ impl JavaKind {
 const HEAD_BYTES: u64 = 16 * 1024;
 
 type Stamp = (Option<SystemTime>, u64);
-type Cache = HashMap<PathBuf, (Stamp, Option<JavaKind>)>;
+type Cache = HashMap<PathBuf, (Stamp, Option<JavaKind>, Instant)>;
+
+/// A cached kind is trusted this long without looking at the file again; the
+/// tree asks for every visible row on every repaint.
+const RECHECK_AFTER: Duration = Duration::from_secs(2);
 
 /// Kind of the first type declared in `path`, `None` when it can't be read or
 /// has no declaration (e.g. `package-info.java`).
 pub fn java_kind(path: &Path) -> Option<JavaKind> {
     static CACHE: LazyLock<Mutex<Cache>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
+    if let Some((_, kind, seen)) = CACHE.lock().ok()?.get(path)
+        && seen.elapsed() < RECHECK_AFTER
+    {
+        return *kind;
+    }
     let meta = std::fs::metadata(path).ok()?;
     let stamp = (meta.modified().ok(), meta.len());
-    if let Some((s, kind)) = CACHE.lock().ok()?.get(path)
+    if let Some((s, kind, seen)) = CACHE.lock().ok()?.get_mut(path)
         && *s == stamp
     {
+        *seen = Instant::now();
         return *kind;
     }
 
@@ -57,7 +67,10 @@ pub fn java_kind(path: &Path) -> Option<JavaKind> {
         .ok()?;
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
     let kind = classify(&String::from_utf8_lossy(&buf), stem);
-    CACHE.lock().ok()?.insert(path.to_owned(), (stamp, kind));
+    CACHE
+        .lock()
+        .ok()?
+        .insert(path.to_owned(), (stamp, kind, Instant::now()));
     kind
 }
 

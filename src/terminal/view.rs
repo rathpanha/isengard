@@ -125,6 +125,9 @@ struct TermHitLayout {
     rows: usize,
 }
 
+/// Upper bound for the PTY chunks merged into one terminal update.
+const MAX_COALESCED_BYTES: usize = 256 * 1024;
+
 /// Feeds Kit's `Scrollbar` from the alacritty grid: the scrollback above the
 /// screen is the scrollable content, `display_offset` (lines up from the live
 /// bottom) the position.
@@ -659,7 +662,14 @@ impl TerminalView {
             loop {
                 // Wait for bytes from the background reader (blocks until data arrives)
                 match next_bytes(&bytes_rx, cx).await {
-                    Ok(bytes) => {
+                    Ok(mut bytes) => {
+                        // Chatty program: take what is already queued so one
+                        // repaint covers it (a notify per 4 KB read otherwise).
+                        while bytes.len() < MAX_COALESCED_BYTES
+                            && let Ok(more) = bytes_rx.try_recv()
+                        {
+                            bytes.extend_from_slice(&more);
+                        }
                         // After a Stop: answer cmd.exe's "Terminate batch job (Y/N)?"
                         // whenever it shows up (however late the program shuts down).
                         if cfg!(windows) && prompt_flag.load(Ordering::Relaxed) {

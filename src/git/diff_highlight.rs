@@ -1,6 +1,9 @@
 //! Line-level ranges for side-by-side diff fills + overview ruler.
 
+use std::cell::RefCell;
+use std::hash::{Hash as _, Hasher as _};
 use std::ops::Range;
+use std::rc::Rc;
 
 use similar::{ChangeTag, TextDiff};
 
@@ -328,6 +331,62 @@ fn offset_to_line(text: &str, offset: usize) -> usize {
         .bytes()
         .filter(|&b| b == b'\n')
         .count()
+}
+
+/// Everything a diff tab paints for one pair of texts.
+pub struct DiffView {
+    pub old_marks: Vec<OverviewMark>,
+    pub new_marks: Vec<OverviewMark>,
+}
+
+type Memo<T> = RefCell<Option<((u64, u64), Rc<T>)>>;
+
+fn text_key(old: &str, new: &str) -> (u64, u64) {
+    let hash = |s: &str| {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        s.hash(&mut h);
+        h.finish()
+    };
+    (hash(old), hash(new))
+}
+
+fn memoized<T>(
+    memo: &'static std::thread::LocalKey<Memo<T>>,
+    old: &str,
+    new: &str,
+    compute: impl FnOnce() -> T,
+) -> Rc<T> {
+    let key = text_key(old, new);
+    memo.with(|slot| {
+        if let Some((k, value)) = slot.borrow().as_ref()
+            && *k == key
+        {
+            return value.clone();
+        }
+        let value = Rc::new(compute());
+        *slot.borrow_mut() = Some((key, value.clone()));
+        value
+    })
+}
+
+/// [`line_highlight_ranges`] + [`overview_marks`] for both sides, recomputed
+/// only when a text changed. A diff tab repaints on every blink and scroll;
+/// the line diff (Myers) must not run each time.
+pub fn diff_view(old: &str, new: &str) -> Rc<DiffView> {
+    thread_local!(static MEMO: Memo<DiffView> = const { RefCell::new(None) });
+    memoized(&MEMO, old, new, || {
+        let (old_ranges, new_ranges) = line_highlight_ranges(old, new);
+        DiffView {
+            old_marks: overview_marks(old, &old_ranges),
+            new_marks: overview_marks(new, &new_ranges),
+        }
+    })
+}
+
+/// [`conflict_hunks`], recomputed only when a text changed.
+pub fn conflict_hunks_cached(old: &str, new: &str) -> Rc<Vec<ConflictHunk>> {
+    thread_local!(static MEMO: Memo<Vec<ConflictHunk>> = const { RefCell::new(None) });
+    memoized(&MEMO, old, new, || conflict_hunks(old, new))
 }
 
 #[cfg(test)]

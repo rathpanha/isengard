@@ -42,7 +42,11 @@ pub fn set_dock_icon() {}
 /// Decoded `icon-1024.png` for `WindowOptions::icon` (honoured on **X11** only;
 /// GPUI ignores it on Wayland / Windows / macOS). Harmless to set everywhere.
 pub fn window_icon() -> Option<Arc<RgbaImage>> {
-    match image::load_from_memory(include_bytes!("../assets/logo/icon-1024.png")) {
+    // Only X11 reads it: skip the decode (and its RGBA copy) elsewhere.
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    match image::load_from_memory(include_bytes!("../assets/logo/logo-512.png")) {
         Ok(img) => Some(Arc::new(img.into_rgba8())),
         Err(err) => {
             log::warn!("failed to decode window icon: {err}");
@@ -56,9 +60,10 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn icon_png_decodes() {
-        let icon = window_icon().expect("icon-1024.png should decode");
-        assert_eq!(icon.width(), 1024);
-        assert_eq!(icon.height(), 1024);
+        let icon = window_icon().expect("logo-512.png should decode");
+        assert_eq!(icon.width(), 512);
+        assert_eq!(icon.height(), 512);
     }
 }

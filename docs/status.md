@@ -417,7 +417,9 @@ What works today:
   popover; numbers are resident memory (RSS / Working Set) summed over each
   process subtree, CPU as a share of the whole machine (all cores = 100%, unlike `top`'s per-core scale; first reading is 0).
   Shared pages are counted per process, so totals run slightly high. Sampler
-  cost ~21 ms per 2 s on a background thread. Linux checked against `/proc`;
+  cost ~21 ms per 2 s on a background thread; every 10 s while the window is
+  not focused. With the popover closed the app repaints only when the footer
+  text (the two totals) changes; terminal tabs repaint only for their own rows. Linux checked against `/proc`;
   Windows / macOS untested.
 - **Terminal:** multi-tab bottom panel while a folder/workspace is open (not
   on welcome). Toggle show/hide (`Ctrl+\``); New Terminal (`Ctrl+Shift+\`` /

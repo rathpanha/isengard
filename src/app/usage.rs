@@ -6,6 +6,11 @@ use crate::resources::{Bucket, Root, Sampler, Usage, fmt_bytes, fmt_cpu};
 #[cfg_attr(test, allow(dead_code))]
 const SAMPLE_EVERY: Duration = Duration::from_secs(2);
 
+/// Sampling pace while the window is in the background (nobody reads the
+/// footer; tabs still collect the pids they own).
+#[cfg_attr(test, allow(dead_code))]
+const SAMPLE_EVERY_INACTIVE: Duration = Duration::from_secs(10);
+
 /// One line of the breakdown popover.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct UsageLine {
@@ -43,7 +48,15 @@ impl IsengardApp {
                 {
                     break;
                 }
-                cx.background_executor().timer(SAMPLE_EVERY).await;
+                let active = this
+                    .update(cx, |this, _| this.window_active)
+                    .unwrap_or(false);
+                let pace = if active {
+                    SAMPLE_EVERY
+                } else {
+                    SAMPLE_EVERY_INACTIVE
+                };
+                cx.background_executor().timer(pace).await;
             }
         })
         .detach();
@@ -60,13 +73,22 @@ impl IsengardApp {
     }
 
     pub(super) fn set_usage(&mut self, usage: Usage, cx: &mut Context<Self>) {
-        let changed = usage.signature() != self.usage.signature();
+        // Closed popover: the footer shows only the two totals.
+        let changed = if self.usage_open {
+            usage.signature() != self.usage.signature()
+        } else {
+            self.usage_footer(&usage) != self.usage_footer(&self.usage)
+        };
         self.terminal
             .update(cx, |term, cx| term.set_usage(usage.clone(), cx));
         self.usage = usage;
         if changed {
             cx.notify();
         }
+    }
+
+    fn usage_footer(&self, usage: &Usage) -> (String, String) {
+        (fmt_bytes(usage.total_mem()), fmt_cpu(usage.total_cpu()))
     }
 
     /// The breakdown, grouped: editor, language servers, agent, services,

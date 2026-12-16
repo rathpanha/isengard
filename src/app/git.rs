@@ -533,8 +533,8 @@ impl IsengardApp {
 
         choices[hunk_i] = Some(side);
 
-        let old_text = old.read(cx).value().to_string();
-        let new_text = new.read(cx).value().to_string();
+        let old_text = old.read(cx).text().to_string();
+        let new_text = new.read(cx).text().to_string();
         let all_done = choices.iter().all(|c| c.is_some());
 
         if all_done {

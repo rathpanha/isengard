@@ -36,6 +36,15 @@ const SKIP_COMPONENTS: &[&str] = &[
     ".venv",
     "venv",
     ".DS_Store",
+    // Tool caches. Matched on the absolute path, so generic names such as
+    // `build` / `out` / `.cache` stay out: a workspace under `~/build/` would vanish.
+    ".gradle",
+    ".idea",
+    ".turbo",
+    ".svelte-kit",
+    ".nuxt",
+    ".mypy_cache",
+    ".pytest_cache",
 ];
 
 /// One changed path.
@@ -92,7 +101,7 @@ impl FsWatcher {
                         Ok(()) | Err(mpsc::TryRecvError::Disconnected) => break,
                         Err(mpsc::TryRecvError::Empty) => {}
                     }
-                    match raw_rx.recv_timeout(std::time::Duration::from_millis(200)) {
+                    match raw_rx.recv_timeout(std::time::Duration::from_secs(1)) {
                         Ok(Ok(event)) => apply_raw_event(&mut watcher, event, &event_tx),
                         Ok(Err(err)) => log::warn!("file watch error: {err}"),
                         Err(mpsc::RecvTimeoutError::Timeout) => continue,
@@ -284,6 +293,9 @@ mod tests {
         assert!(is_ignored(Path::new("/p/web/node_modules/a/b.js")));
         assert!(is_ignored(Path::new("/p/app/.next/cache")));
         assert!(is_ignored(Path::new("/p/.venv/lib/x")));
+        assert!(is_ignored(Path::new("/p/.gradle/8.5/x")));
+        assert!(is_ignored(Path::new("/p/.idea/workspace.xml")));
+        assert!(!is_ignored(Path::new("/home/me/build/p/src/main.rs")));
         assert!(!is_ignored(Path::new("/p/src/main.rs")));
     }
 

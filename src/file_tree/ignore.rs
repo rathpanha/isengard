@@ -26,7 +26,14 @@ impl GitIgnoreIndex {
     }
 
     /// `true` if `path` is ignored by the workspace root that contains it.
+    #[cfg(test)]
     pub fn is_ignored(&self, path: &Path) -> bool {
+        self.is_ignored_as(path, path.is_dir())
+    }
+
+    /// [`Self::is_ignored`] when the caller already knows if `path` is a folder
+    /// (saves a `stat` per call; the tree renders thousands of rows).
+    pub fn is_ignored_as(&self, path: &Path, is_dir: bool) -> bool {
         let Some(root) = self
             .by_root
             .keys()
@@ -44,8 +51,7 @@ impl GitIgnoreIndex {
         if rel.as_os_str().is_empty() {
             return false;
         }
-        gi.matched_path_or_any_parents(rel, path.is_dir())
-            .is_ignore()
+        gi.matched_path_or_any_parents(rel, is_dir).is_ignore()
     }
 }
 
