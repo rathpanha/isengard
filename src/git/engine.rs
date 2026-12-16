@@ -949,7 +949,9 @@ mod tests {
     #[test]
     fn files_over_the_cap_are_not_tracked_for_a_turn() {
         let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path();
+        // macOS temp dirs sit behind a symlink (/var → /private/var); git reports the real path.
+        let root = tmp.path().canonicalize().unwrap();
+        let root = root.as_path();
         let git = |args: &[&str]| {
             assert!(
                 Command::new("git")
