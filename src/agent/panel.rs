@@ -32,7 +32,7 @@ use gpui_kit::component::{
     scroll::ScrollableElement as _,
     spinner::Spinner,
     switch::Switch,
-    text::{TextView, TextViewState},
+    text::{CodeBlock, TextView, TextViewState},
     v_flex,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
@@ -5591,6 +5591,76 @@ fn status_mark(color: Hsla) -> Div {
         .bg(color)
 }
 
+/// Copy-to-clipboard button shown in the corner of every fenced code block.
+/// Flips to a check mark for a moment so the click visibly did something.
+fn code_copy_button(block: &CodeBlock, window: &mut Window, cx: &mut App) -> AnyElement {
+    let code = block.code();
+    let copied = window.use_keyed_state(
+        SharedString::from(format!("agent-code-copied-{:?}", block.span)),
+        cx,
+        |_, _| false,
+    );
+    let is_copied = *copied.read(cx);
+    Button::new("copy")
+        .ghost()
+        .xsmall()
+        .icon(if is_copied {
+            LucideIcon::Check
+        } else {
+            LucideIcon::Copy
+        })
+        .tooltip("Copy code")
+        .cursor_pointer()
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            cx.write_to_clipboard(ClipboardItem::new_string(code.to_string()));
+            copied.update(cx, |v, cx| {
+                *v = true;
+                cx.notify();
+            });
+            let copied = copied.clone();
+            window
+                .spawn(cx, async move |cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(1500))
+                        .await;
+                    _ = copied.update(cx, |v, cx| {
+                        *v = false;
+                        cx.notify();
+                    });
+                })
+                .detach();
+        })
+        .into_any_element()
+}
+
+/// Markdown that renders as exactly `text`: a prompt is typed, not formatted,
+/// so `1. x` must not become a list and single newlines must stay breaks.
+fn literal_markdown(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() * 2);
+    let lines: Vec<&str> = text.lines().collect();
+    for (i, line) in lines.iter().enumerate() {
+        let body = line.trim_start_matches([' ', '\t']);
+        for _ in 0..line.len() - body.len() {
+            out.push('\u{a0}');
+        }
+        for c in body.chars() {
+            if c.is_ascii_punctuation() {
+                out.push('\\');
+            }
+            out.push(c);
+        }
+        let next_blank = lines.get(i + 1).is_none_or(|l| l.trim().is_empty());
+        if i + 1 < lines.len() {
+            if !body.is_empty() && !next_blank {
+                out.push('\\');
+            }
+            out.push('\n');
+        }
+    }
+    out
+}
+
 fn render_entry(panel: &WeakEntity<AgentPanel>, entry: &Entry, ix: usize, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let body: AnyElement = match entry {
@@ -5601,7 +5671,7 @@ fn render_entry(panel: &WeakEntity<AgentPanel>, entry: &Entry, ix: usize, cx: &A
                 div()
                     .text_sm()
                     .child(
-                        TextView::markdown(SharedString::from(id), body)
+                        TextView::markdown(SharedString::from(id), literal_markdown(&body))
                             .selectable(true)
                             .style(crate::theme::text_view_style(cx)),
                     )
@@ -5672,7 +5742,11 @@ fn render_entry(panel: &WeakEntity<AgentPanel>, entry: &Entry, ix: usize, cx: &A
             .w_full()
             .min_w_0()
             .text_sm()
-            .child(TextView::new(state).style(crate::theme::text_view_style(cx)))
+            .child(
+                TextView::new(state)
+                    .style(crate::theme::text_view_style(cx))
+                    .code_block_actions(code_copy_button),
+            )
             .into_any_element(),
         Entry::Thought(state) => render_thought(state, cx),
         Entry::Tool(tool) => render_tool(panel, tool, cx),
@@ -8653,5 +8727,18 @@ mod improve_prompt_tests {
         let content = improved_composer_content("Tighten the error message", &[]);
         assert_eq!(content.text().as_ref(), "Tighten the error message");
         assert!(content.tokens().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod literal_markdown_tests {
+    use super::literal_markdown;
+
+    #[test]
+    fn escapes_markup_and_keeps_line_breaks() {
+        assert_eq!(
+            literal_markdown("1. do\nnext\n\n- item\n  deep"),
+            "1\\. do\\\nnext\n\n\\- item\\\n\u{a0}\u{a0}deep"
+        );
     }
 }

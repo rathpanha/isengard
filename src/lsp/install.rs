@@ -1265,7 +1265,10 @@ mod tests {
         fs::write(user.join("package.json"), "{\"name\":\"stray\"}").unwrap();
         bun_install_with(&pkg, &["left-pad@1.3.0".into()], &[]).unwrap();
         assert!(pkg.join("node_modules/left-pad/package.json").is_file());
-        assert!(!user.join("node_modules").exists(), "install escaped to the parent");
+        assert!(
+            !user.join("node_modules").exists(),
+            "install escaped to the parent"
+        );
     }
 
     #[test]
