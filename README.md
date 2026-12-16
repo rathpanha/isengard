@@ -16,8 +16,8 @@ Ships for **Linux** (`.deb`, `.rpm`, and a binary tarball), **macOS** (universal
   layout, and agent chats restore per workspace.
 - **Claude Agent built in** — Agent panel over ACP; Install from the panel.
   It uses your Claude Code login (no API keys stored in Isengard). `@` files,
-  permissions, and tool runs live in the UI; Claude also shows plan usage and
-  Opus Plan.
+  permissions, and tool runs live in the UI (code blocks in replies have a
+  copy button); Claude also shows plan usage and Opus Plan.
 - **Model controls that matter** — pick the chat model, a separate utility
   model for quiet jobs (titles, Improve, Git Suggest), and Fast / Context /
   Effort (plus Opus Plan on Claude) without digging through the agent’s own
