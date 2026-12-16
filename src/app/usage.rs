@@ -200,7 +200,12 @@ impl IsengardApp {
                 fmt_cpu(self.usage.total_cpu())
             )
         };
-        let lines = self.usage_lines(cx);
+        // The breakdown is only drawn while the popover is open.
+        let lines = if self.usage_open {
+            self.usage_lines(cx)
+        } else {
+            Vec::new()
+        };
         Popover::new("usage")
             .anchor(Anchor::BottomRight)
             .open(self.usage_open)

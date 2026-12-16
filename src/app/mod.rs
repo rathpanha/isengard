@@ -268,6 +268,8 @@ pub struct IsengardApp {
     usage_open: bool,
     /// Window focus, kept for background work that can slow down when unseen.
     window_active: bool,
+    /// Last SVG preview image (keyed by path + text), so repaints reuse it.
+    svg_preview: std::cell::RefCell<Option<(u64, Arc<Image>)>>,
     /// Newest `repaint_lsp_status_later` call; older timers stay silent.
     lsp_repaint_gen: std::cell::Cell<u64>,
     /// Latest RAM / CPU sample of the editor and what it started.
@@ -378,7 +380,8 @@ impl IsengardApp {
         let tree_subscription =
             cx.subscribe(file_tree.state(), |this, _, event: &TreeEvent, cx| {
                 this.file_tree.handle_event(event, cx);
-                this.persist_session(cx);
+                // Expand / collapse bursts: one debounced save, not one per row.
+                this.schedule_persist_session(cx);
             });
 
         let search = cx.new(|cx| SearchPanel::new(window, cx));
@@ -598,6 +601,7 @@ impl IsengardApp {
             lsp_catalog_open: false,
             usage_open: false,
             window_active: true,
+            svg_preview: std::cell::RefCell::new(None),
             lsp_repaint_gen: std::cell::Cell::new(0),
             usage: crate::resources::Usage::default(),
             tabs: TabList::default(),

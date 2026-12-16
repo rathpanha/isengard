@@ -88,7 +88,8 @@ the user toolchain.
   OAuth / plan usage talk to Claude’s APIs using the user’s Claude Code login
   (no API key stored in Isengard).
 - **Vendoring** — `vendor/gpui-component` patches Kit (completion popover,
-  macOS native menu fallback, instant dialogs, Input context-menu append).
+  macOS native menu fallback, instant dialogs, Input context-menu append);
+  `vendor/gpui-base` stops the caret blink while the window is in the background.
   See [vendor/README.md](../vendor/README.md). Do not depend on crates.io
   `gpui-terminal`.
 
@@ -328,7 +329,9 @@ src/
 │                        `<data dir>/isengard/instances/<pid>` + loopback "raise"
 │                        listener; `main` forwards a CLI path and exits on `ok`
 ├── watch.rs             `FsWatcher`: non-recursive watches per dir (skips
-│                        `node_modules`/… so Linux inotify does not blow up)
+│                        `node_modules`/`build`/… *below the workspace root*, so
+│                        Linux inotify does not blow up and a root under
+│                        `~/build/` still works)
 │                        → flume of `FsChange`
 ├── notify.rs            agent-done OS notification + sound, and `play_failure_sound`
 │                        (debounced, no focus needed) (Linux / macOS;

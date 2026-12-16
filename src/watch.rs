@@ -36,8 +36,11 @@ const SKIP_COMPONENTS: &[&str] = &[
     ".venv",
     "venv",
     ".DS_Store",
-    // Tool caches. Matched on the absolute path, so generic names such as
-    // `build` / `out` / `.cache` stay out: a workspace under `~/build/` would vanish.
+    // Matched below the workspace root only (see `is_ignored`).
+    "build",
+    "out",
+    ".cache",
+    "coverage",
     ".gradle",
     ".idea",
     ".turbo",
@@ -93,7 +96,7 @@ impl FsWatcher {
                 let _ = ready_tx.send(Ok(()));
                 #[cfg(target_os = "linux")]
                 for root in &roots {
-                    watch_dir_tree(&mut watcher, root);
+                    watch_dir_tree(&mut watcher, root, &roots);
                 }
 
                 loop {
@@ -102,7 +105,7 @@ impl FsWatcher {
                         Err(mpsc::TryRecvError::Empty) => {}
                     }
                     match raw_rx.recv_timeout(std::time::Duration::from_secs(1)) {
-                        Ok(Ok(event)) => apply_raw_event(&mut watcher, event, &event_tx),
+                        Ok(Ok(event)) => apply_raw_event(&mut watcher, event, &event_tx, &roots),
                         Ok(Err(err)) => log::warn!("file watch error: {err}"),
                         Err(mpsc::RecvTimeoutError::Timeout) => continue,
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -129,7 +132,7 @@ impl FsWatcher {
 /// One watch per workspace root — O(roots), never walks the tree.
 fn watch_roots_shallow(watcher: &mut RecommendedWatcher, roots: &[PathBuf]) {
     for root in roots {
-        if is_ignored(root) {
+        if is_ignored(roots, root) {
             continue;
         }
         #[cfg(target_os = "linux")]
@@ -147,6 +150,7 @@ fn apply_raw_event(
     #[cfg(not(target_os = "linux"))] _watcher: &mut RecommendedWatcher,
     event: notify::Event,
     event_tx: &flume::Sender<FsChange>,
+    roots: &[PathBuf],
 ) {
     if matches!(event.kind, EventKind::Access(_) | EventKind::Other) {
         return;
@@ -170,13 +174,13 @@ fn apply_raw_event(
             });
             continue;
         }
-        if is_ignored(&path) {
+        if is_ignored(roots, &path) {
             continue;
         }
         // Linux: new directories are not covered by the parent's non-recursive watch.
         #[cfg(target_os = "linux")]
         if matches!(event.kind, EventKind::Create(_)) && path.is_dir() {
-            watch_dir_tree(watcher, &path);
+            watch_dir_tree(watcher, &path, roots);
         }
         let _ = event_tx.send(FsChange { path, structural });
     }
@@ -184,8 +188,8 @@ fn apply_raw_event(
 
 /// Non-recursive watch on `dir`, then the same for every non-ignored child dir.
 #[cfg(target_os = "linux")]
-fn watch_dir_tree(watcher: &mut RecommendedWatcher, dir: &Path) {
-    if is_ignored(dir) {
+fn watch_dir_tree(watcher: &mut RecommendedWatcher, dir: &Path, roots: &[PathBuf]) {
+    if is_ignored(roots, dir) {
         return;
     }
     if let Err(err) = watcher.watch(dir, RecursiveMode::NonRecursive) {
@@ -201,7 +205,7 @@ fn watch_dir_tree(watcher: &mut RecommendedWatcher, dir: &Path) {
         };
         // Skip symlinked dirs — following them can loop or escape the root.
         if ft.is_dir() && !ft.is_symlink() {
-            watch_dir_tree(watcher, &entry.path());
+            watch_dir_tree(watcher, &entry.path(), roots);
         }
     }
 }
@@ -265,8 +269,15 @@ fn is_git_state(path: &Path) -> bool {
     }
 }
 
-fn is_ignored(path: &Path) -> bool {
-    path.components().any(|c| {
+/// Whether `path` lies in a skipped directory *below its watched root*. The
+/// root's own ancestors never count: a project under `~/build/` is still watched.
+fn is_ignored(roots: &[PathBuf], path: &Path) -> bool {
+    let below = roots
+        .iter()
+        .filter_map(|root| path.strip_prefix(root).ok())
+        .min_by_key(|rest| rest.as_os_str().len())
+        .unwrap_or(path);
+    below.components().any(|c| {
         SKIP_COMPONENTS
             .iter()
             .any(|skip| c.as_os_str() == std::ffi::OsStr::new(*skip))
@@ -288,15 +299,29 @@ mod tests {
 
     #[test]
     fn ignores_build_and_vcs_dirs() {
-        assert!(is_ignored(Path::new("/p/.git/index")));
-        assert!(is_ignored(Path::new("/p/target/debug/x")));
-        assert!(is_ignored(Path::new("/p/web/node_modules/a/b.js")));
-        assert!(is_ignored(Path::new("/p/app/.next/cache")));
-        assert!(is_ignored(Path::new("/p/.venv/lib/x")));
-        assert!(is_ignored(Path::new("/p/.gradle/8.5/x")));
-        assert!(is_ignored(Path::new("/p/.idea/workspace.xml")));
-        assert!(!is_ignored(Path::new("/home/me/build/p/src/main.rs")));
-        assert!(!is_ignored(Path::new("/p/src/main.rs")));
+        let roots = [std::path::PathBuf::from("/p")];
+        let ignored = |p: &str| is_ignored(&roots, Path::new(p));
+        assert!(ignored("/p/.git/index"));
+        assert!(ignored("/p/target/debug/x"));
+        assert!(ignored("/p/web/node_modules/a/b.js"));
+        assert!(ignored("/p/app/.next/cache"));
+        assert!(ignored("/p/.venv/lib/x"));
+        assert!(ignored("/p/.gradle/8.5/x"));
+        assert!(ignored("/p/.idea/workspace.xml"));
+        assert!(ignored("/p/build/classes/A.class"));
+        assert!(ignored("/p/app/out/main.js"));
+        assert!(!ignored("/p/src/main.rs"));
+    }
+
+    #[test]
+    fn a_root_inside_a_skipped_name_is_still_watched() {
+        let roots = [std::path::PathBuf::from("/home/me/build/proj")];
+        assert!(!is_ignored(
+            &roots,
+            Path::new("/home/me/build/proj/src/main.rs")
+        ));
+        assert!(!is_ignored(&roots, Path::new("/home/me/build/proj")));
+        assert!(is_ignored(&roots, Path::new("/home/me/build/proj/build/x")));
     }
 
     #[test]
@@ -456,11 +481,11 @@ mod tests {
         )
         .unwrap();
 
-        watch_dir_tree(&mut watcher, &root);
+        watch_dir_tree(&mut watcher, &root, std::slice::from_ref(&root));
 
         let mut visited = Vec::new();
-        fn collect(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
-            if is_ignored(dir) {
+        fn collect(roots: &[std::path::PathBuf], dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+            if is_ignored(roots, dir) {
                 return;
             }
             out.push(dir.to_path_buf());
@@ -472,11 +497,11 @@ mod tests {
                     continue;
                 };
                 if ft.is_dir() && !ft.is_symlink() {
-                    collect(&entry.path(), out);
+                    collect(roots, &entry.path(), out);
                 }
             }
         }
-        collect(&root, &mut visited);
+        collect(std::slice::from_ref(&root), &root, &mut visited);
         assert!(visited.iter().any(|p| p.ends_with("src")));
         assert!(
             visited

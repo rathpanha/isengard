@@ -471,6 +471,19 @@ fn material_path_icon(path: &Path, is_dir: bool, is_root: bool, cx: &App) -> Any
     tree_icon(path, is_dir, false, is_root, cx.theme().is_dark())
 }
 
+/// Longest side of an attachment preview, in px (shown at ~48 px, so 2x).
+const THUMB_MAX_SIDE: u32 = 128;
+
+/// `bytes` decoded and scaled down to [`THUMB_MAX_SIDE`], as PNG. `None` for
+/// formats the `image` crate cannot read (SVG) or on any failure.
+fn shrunk_png(bytes: &[u8]) -> Option<Vec<u8>> {
+    let decoded = image::load_from_memory(bytes).ok()?;
+    let small = decoded.thumbnail(THUMB_MAX_SIDE, THUMB_MAX_SIDE);
+    let mut out = std::io::Cursor::new(Vec::new());
+    small.write_to(&mut out, image::ImageFormat::Png).ok()?;
+    Some(out.into_inner())
+}
+
 fn thumb_for_attachment(attachment: &Attachment) -> Option<ImageThumb> {
     match attachment {
         Attachment::Image {
@@ -481,6 +494,12 @@ fn thumb_for_attachment(attachment: &Attachment) -> Option<ImageThumb> {
             let bytes =
                 base64::Engine::decode(&base64::engine::general_purpose::STANDARD, data_b64)
                     .ok()?;
+            // A chip is ~48 px: keep a small PNG, not the full-size picture
+            // (a 4K screenshot is ~33 MB of RGBA once GPUI decodes it).
+            let (format, bytes) = match shrunk_png(&bytes) {
+                Some(small) => (ImageFormat::Png, small),
+                None => (format, bytes),
+            };
             Some(ImageThumb::Memory(std::sync::Arc::new(Image::from_bytes(
                 format, bytes,
             ))))
@@ -8739,6 +8758,28 @@ mod literal_markdown_tests {
         assert_eq!(
             literal_markdown("1. do\nnext\n\n- item\n  deep"),
             "1\\. do\\\nnext\n\n\\- item\\\n\u{a0}\u{a0}deep"
+        );
+    }
+}
+
+#[cfg(test)]
+mod thumb_tests {
+    use super::{THUMB_MAX_SIDE, shrunk_png};
+
+    #[test]
+    fn big_pictures_shrink_to_a_chip_sized_png() {
+        let big = image::RgbaImage::from_pixel(2000, 1000, image::Rgba([10, 200, 30, 255]));
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(big)
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        let small = shrunk_png(bytes.get_ref()).expect("png decodes");
+        let decoded = image::load_from_memory(&small).unwrap();
+        assert!(decoded.width() <= THUMB_MAX_SIDE && decoded.height() <= THUMB_MAX_SIDE);
+        assert_eq!(decoded.width(), THUMB_MAX_SIDE, "aspect ratio kept");
+        assert!(
+            shrunk_png(b"<svg/>").is_none(),
+            "not a raster: caller keeps the original"
         );
     }
 }

@@ -463,10 +463,29 @@ impl IsengardApp {
             match language {
                 Language::Svg => {
                     let id = SharedString::from(format!("svg-preview-{}", active.path.display()));
-                    let image = Arc::new(Image::from_bytes(
-                        ImageFormat::Svg,
-                        text.as_bytes().to_vec(),
-                    ));
+                    let image = {
+                        use std::hash::{Hash as _, Hasher as _};
+                        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                        (&active.path, text.as_str()).hash(&mut hasher);
+                        let key = hasher.finish();
+                        let mut slot = self.svg_preview.borrow_mut();
+                        match slot.as_ref() {
+                            Some((seen, image)) if *seen == key => image.clone(),
+                            _ => {
+                                // One raster stays cached; the one for the previous
+                                // text would otherwise live as long as the process.
+                                if let Some((_, old)) = slot.take() {
+                                    old.remove_asset(cx);
+                                }
+                                let image = Arc::new(Image::from_bytes(
+                                    ImageFormat::Svg,
+                                    text.as_bytes().to_vec(),
+                                ));
+                                *slot = Some((key, image.clone()));
+                                image
+                            }
+                        }
+                    };
                     div()
                         .size_full()
                         .flex()

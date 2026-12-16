@@ -1,5 +1,19 @@
 # Vendored crates
 
+## `gpui-base`
+
+Copy of crates.io `gpui-base` 0.7.2 (the input / editor core under Kit), wired
+by `[patch.crates-io]`. Drop it once upstream stops the blink on deactivation.
+
+**Why:** the editor caret blinks with a 500 ms timer that notifies the view on
+every toggle. Upstream only *starts* it when the window is activated and never
+stops it when the window loses focus, so a background Isengard repainted the
+whole window twice a second for as long as an editor held focus.
+
+**Change:** `src/input/base/state.rs`, in the `observe_window_activation`
+callback: an `else` branch calls `blink_cursor.stop(cx)`. Reactivation starts
+it again (the existing branch).
+
 ## `gpui-component`
 
 Patched copy of crates.io `gpui-component` 0.7.1 (wired by `[patch.crates-io]`

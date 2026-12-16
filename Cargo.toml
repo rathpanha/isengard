@@ -139,3 +139,6 @@ debug = false
 # stripped (Isengard wants instant modals). Patch until upstream lands options.
 [patch.crates-io]
 gpui-component = { path = "vendor/gpui-component" }
+# Kit's input keeps blinking its caret while the window is in the background
+# (a repaint every 500 ms). One `else` branch in `input/base/state.rs`.
+gpui-base = { path = "vendor/gpui-base" }

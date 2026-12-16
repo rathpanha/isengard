@@ -718,6 +718,10 @@ impl IsengardApp {
         indexes.dedup();
         for ix in indexes.into_iter().rev() {
             if let Some(tab) = self.tabs.get(ix) {
+                if tab.is_image() {
+                    // GPUI keeps every decoded image for the life of the process.
+                    gpui::ImageSource::from(tab.path.clone()).remove_asset(cx);
+                }
                 self.lsp.did_close(&tab.path);
                 if let Some(state) = tab.editor_state() {
                     self.clear_selection_matches(state.entity_id(), cx);

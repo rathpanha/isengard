@@ -829,6 +829,15 @@ fn unquote_path(s: &str) -> String {
     }
 }
 
+/// Files above this size are left out of the agent's per-turn change tracking:
+/// the snapshot holds every dirty file's text for the whole turn, and a log or
+/// a generated dump is not something the "N Files" card can show usefully.
+const MAX_TRACKED_BYTES: u64 = 1024 * 1024;
+
+fn too_big_to_track(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| m.len() > MAX_TRACKED_BYTES)
+}
+
 /// Dirty / untracked worktree texts at turn start (`None` = missing on disk).
 ///
 /// Used so agent shell edits (not just ACP write/Edit tools) can feed the
@@ -840,6 +849,9 @@ pub fn snapshot_dirty_contents(folders: &[PathBuf]) -> HashMap<PathBuf, Option<S
             continue;
         }
         for change in status.changes {
+            if too_big_to_track(&change.path) {
+                continue;
+            }
             let content = if change.status == 'D' || !change.path.is_file() {
                 None
             } else {
@@ -873,6 +885,9 @@ pub fn worktree_deltas_since_turn(
         }
         for change in &status.changes {
             seen.insert(change.path.clone());
+            if too_big_to_track(&change.path) {
+                continue;
+            }
             let after = if change.status == 'D' || !change.path.is_file() {
                 String::new()
             } else {
@@ -930,6 +945,33 @@ mod tests {
     use super::*;
     use std::fs;
     use std::process::Command;
+
+    #[test]
+    fn files_over_the_cap_are_not_tracked_for_a_turn() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let git = |args: &[&str]| {
+            assert!(
+                Command::new("git")
+                    .args(args)
+                    .current_dir(root)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        };
+        git(&["init", "-q"]);
+        fs::write(root.join("small.txt"), "hi\n").unwrap();
+        fs::write(root.join("big.log"), vec![b'x'; 2 * 1024 * 1024]).unwrap();
+        let folders = [root.to_path_buf()];
+        let baseline = snapshot_dirty_contents(&folders);
+        assert!(baseline.contains_key(&root.join("small.txt")));
+        assert!(!baseline.contains_key(&root.join("big.log")));
+        // Growing the big file during the turn must not show up as an edit.
+        fs::write(root.join("big.log"), vec![b'y'; 2 * 1024 * 1024]).unwrap();
+        let deltas = worktree_deltas_since_turn(&folders, &baseline);
+        assert!(deltas.iter().all(|d| !d.path.ends_with("big.log")));
+    }
 
     #[test]
     fn parse_porcelain_basic_and_rename() {
