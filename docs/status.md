@@ -625,9 +625,11 @@ What works today:
   Switching workspace
   parks the old panel: a
   running turn finishes in the background (approval requests toast), then its
-  agent stops; coming back resumes the chat (`session/resume`, no replay)
-  with the transcript still in memory. After a restart the active chat
-  reopens via `session/load` (history replays). Verified end to end against
+  agent stops. An idle parked panel is dropped at the next workspace switch
+  (its transcript was holding memory), so coming back reopens the saved chat
+  via `session/load` (history replays; an unsent composer draft is not kept).
+  A panel with a turn still running is kept until that turn ends and a later
+  switch. After a restart the active chat reopens the same way. Verified end to end against
   the real adapter on Linux (read + shell tool turn; load replays and the
   model keeps context; resume does not replay).
 - **System tray:** Isengard registers a tray icon (`src/tray.rs`,

@@ -1615,16 +1615,15 @@ fn agent_chats_belong_to_their_folder_and_survive_switching(cx: &mut TestAppCont
     assert!(h.transcript(cx).is_empty());
     assert_eq!(h.saved_chats(&b, cx).0, Vec::<String>::new());
 
-    // Back to A: same transcript, resumed without a replay.
+    // Back to A: the parked panel was dropped (idle), so the saved chat is
+    // loaded again and its history replays.
     h.open_folder(&a, cx);
     h.wait_ready(cx);
     assert_eq!(h.transcript(cx), ["you: hello", "agent: echo: hello"]);
-    h.wait_for(cx, "agent got resume", |_| {
-        agent.calls().iter().any(|c| c == "resume s1")
+    h.wait_for(cx, "agent got load", |_| {
+        agent.calls().iter().any(|c| c == "load s1")
     });
-    let calls = agent.calls();
-    assert!(calls.contains(&"resume s1".to_string()), "{calls:?}");
-    assert!(!calls.contains(&"load s1".to_string()), "{calls:?}");
+    assert!(!agent.calls().contains(&"resume s1".to_string()));
 
     // A fresh app (restart) loads the chat and replays its history.
     let config = cx.read(|cx| h.app.read(cx).config.clone());

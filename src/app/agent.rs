@@ -187,6 +187,12 @@ impl IsengardApp {
         if let Some(old) = self.agent.take() {
             old.update(cx, |agent, cx| agent.suspend(cx));
         }
+        // A parked panel keeps its whole transcript (one markdown entity per
+        // message) alive. Idle ones are dropped: coming back loads the saved chat
+        // again (`session/load`, history replays). Busy ones finish their turn
+        // first and are dropped on a later switch.
+        self.agents
+            .retain(|_, (panel, _)| !panel.read(cx).is_idle());
         if let Some((panel, _)) = self.agents.get(&key) {
             self.agent = Some(panel.clone());
             self.sync_git_agent_ready(cx);

@@ -2300,6 +2300,11 @@ impl AgentPanel {
         self.can_prompt()
     }
 
+    /// No turn and no silent job in flight: nothing is lost by dropping the panel.
+    pub fn is_idle(&self) -> bool {
+        !self.turn_running && self.silent.is_none()
+    }
+
     /// Whether a prompt turn is in flight (quitting would cut it off).
     pub fn is_turn_running(&self) -> bool {
         self.turn_running
