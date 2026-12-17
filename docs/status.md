@@ -1,6 +1,6 @@
 # Current status
 
-Shipping editor (v0.3.29): welcome, multi-root workspaces, file tree, tabs,
+Shipping editor (v0.3.30): welcome, multi-root workspaces, file tree, tabs,
 tree-sitter editor, LSP Install, Bun + `bun fmt`, terminal, search, Source
 Control, Claude Agent panel (ACP), and in-app updates on Linux /
 macOS / Windows. Early phased plan (egui → Kit → Agent v1) is finished — do
@@ -599,8 +599,9 @@ What works today:
   `agent.silent_model`; **Chat model** inherits the open chat). Composer:
   config row (icon+label taps:
   Mode icon tracks Ask/Auto/Plan/ accept-edits — Auto omitted for Claude
-  models older than 4.6; Model `Cpu` / Version/Context; Fast Switch;
-  Effort/agent/… on the left; OpusPlan Switch pinned right on **Claude**
+  models older than 4.6; Model `Cpu` / Version/Context; one options
+  dropdown (Fast Switch + Effort/agent/… choices, stays open across picks)
+  on the left so the row fits a narrow panel; OpusPlan Switch pinned right on **Claude**
   when advertised (built-in Claude always advertises it — session `_meta`
   sets flag-tier `model: opusplan`, no terminal `/model opusplan` needed, and
   appends a system-prompt line telling the model the Bash tool already starts

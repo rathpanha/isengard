@@ -10,7 +10,8 @@ Ships for **Linux** (`.deb`, `.rpm`, and a binary tarball), **macOS** (universal
 
 - **Already configured** — format on save, per-file indent detection (and a
   tab size you can set per project from the footer), dark Ayu theme, Material
-  file icons. Open a folder and work; edit `config.json` only
+  file icons, and a file tree whose open parent folders stay pinned at the
+  top as you scroll. Open a folder and work; edit `config.json` only
   when you want to change a default.
 - **Workspaces that remember** — multi-root folders; tabs, sidebar, terminal
   layout, and agent chats restore per workspace.
@@ -21,7 +22,8 @@ Ships for **Linux** (`.deb`, `.rpm`, and a binary tarball), **macOS** (universal
 - **Model controls that matter** — pick the chat model, a separate utility
   model for quiet jobs (titles, Improve, Git Suggest), and Fast / Context /
   Effort (plus Opus Plan on Claude) without digging through the agent’s own
-  settings.
+  settings; Fast, Effort and agent choices share one compact dropdown so the
+  row fits a narrow panel.
 - **Java without the setup** — Eclipse JDT LS IntelliSense (Lombok and
   MapStruct work), JDKs found on your machine with a per-workspace picker,
   Maven and Gradle tasks, and a Services menu that starts, stops and restarts
