@@ -584,12 +584,15 @@ Add a row here whenever a new shared component is created.
   tree keeps every folder's expand state when it re-lists after a
   create/remove/rename. No dialogs, no auto-save.
 - **Sidebar toggle:** file tree can be hidden while the workspace stays open.
-  Width + visibility + which strip (Explorer / Source Control / Search) are
+  Width + visibility + which strip (Explorer / Source Control / Search / SSH) are
   remembered per workspace in `sessions` (default 260px / visible /
   Explorer). Toggle via status-bar icon, View > Toggle Sidebar, or `⌘B` /
   `Ctrl+B`.
 - **Project Search (sidebar):** left panel switches between Explorer (file
-  tree), Search, and Source Control (same width — not a second column).
+  tree), Search, Source Control, and SSH Hosts (same width — not a second
+  column; SSH strip button is Lucide `Server`, rows are alias + muted
+  `user@host:port`; row click edits the block in the editor, a trailing
+  `SquareTerminal` ghost button connects).
   Toggle via the sidebar top strip (`FolderTree` / `Search` / `GitBranch`,
   `.small()`), View > Explorer / Search / Source Control, Edit > Find in
   Files, or `⌘⇧F` / `Ctrl+Shift+F`. Query + case/word/regex (+ replace

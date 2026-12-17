@@ -287,6 +287,11 @@ impl TerminalPanel {
             .map(|t| t.title.as_str())
     }
 
+    #[cfg(test)]
+    pub fn active_title_for_test(&self) -> Option<&str> {
+        self.tabs.get(self.active).map(|t| t.title.as_str())
+    }
+
     /// Store the latest sample (tab labels, Run menu).
     pub fn set_usage(&mut self, usage: Usage, cx: &mut Context<Self>) {
         // Only tab rows are shown here; editor / server changes need no repaint.

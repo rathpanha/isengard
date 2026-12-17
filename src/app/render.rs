@@ -55,6 +55,18 @@ impl IsengardApp {
                         this.on_find_in_files(&FindInFiles, window, cx);
                     })),
             )
+            .child(
+                Button::new("sidebar-ssh")
+                    .ghost()
+                    .cursor_pointer()
+                    .small()
+                    .icon(LucideIcon::Server)
+                    .tooltip("SSH Hosts")
+                    .selected(view == SidebarView::Ssh)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.on_show_ssh(&ShowSsh, window, cx);
+                    })),
+            )
             .into_any_element()
     }
     /// The strip above the window body. With the OS's own title bar (the normal
@@ -1354,6 +1366,7 @@ impl Render for IsengardApp {
                 }
                 SidebarView::Search => self.search.clone().into_any_element(),
                 SidebarView::Git => self.git.clone().into_any_element(),
+                SidebarView::Ssh => self.render_ssh_hosts(cx),
             };
             let sidebar = v_flex().size_full().min_w_0().child(chrome).child(
                 div()

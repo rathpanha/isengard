@@ -40,7 +40,7 @@ pub struct FileViewState {
     pub untitled_save_dir: Option<PathBuf>,
 }
 
-/// Which left sidebar strip is selected (Explorer / Source Control / Search).
+/// Which left sidebar strip is selected (Explorer / Source Control / Search / SSH).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SidebarPanel {
@@ -48,6 +48,7 @@ pub enum SidebarPanel {
     Files,
     Search,
     Git,
+    Ssh,
 }
 
 /// Project Search fields (results are recomputed on restore).

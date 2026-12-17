@@ -25,6 +25,7 @@ mod runtime;
 mod screenshot;
 mod search;
 mod shell_env;
+mod ssh_hosts;
 #[allow(dead_code, clippy::type_complexity, clippy::manual_range_contains)]
 mod terminal;
 mod theme;
@@ -113,6 +114,7 @@ gpui_kit::assets::icon_assets!(
         AppWindow, // Window rows
         Pen,       // Editor: pen tool
         Crop,      // Editor: crop tool
+        Server,    // Sidebar: SSH Hosts strip
     ]
 );
 
@@ -413,6 +415,7 @@ mod asset_tests {
             "app-window",
             "pen",
             "crop",
+            "server",
         ] {
             let path = format!("icons/{name}.svg");
             assert!(

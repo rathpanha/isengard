@@ -30,6 +30,8 @@ actions!(
         ShowFileTree,
         /// Switch the sidebar to Source Control.
         ShowGit,
+        /// Switch the sidebar to SSH Hosts.
+        ShowSsh,
         ToggleTerminal,
         NewTerminal,
         /// Pick the shell new terminal tabs run (dialog).
@@ -259,6 +261,9 @@ pub fn init(cx: &mut App) {
     });
     cx.on_action(|_: &ShowGit, cx| {
         with_active_app(cx, |app, window, cx| app.on_show_git(&ShowGit, window, cx));
+    });
+    cx.on_action(|_: &ShowSsh, cx| {
+        with_active_app(cx, |app, window, cx| app.on_show_ssh(&ShowSsh, window, cx));
     });
     cx.on_action(|_: &ToggleSidebar, cx| {
         with_active_app(cx, |app, window, cx| {

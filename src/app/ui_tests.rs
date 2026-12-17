@@ -2719,7 +2719,12 @@ fn custom_agent_config_shows_model_fast_context_effort(cx: &mut TestAppContext) 
     );
     h.click("agent-config-effort-item-0", cx);
     let effort = h.with_app(cx, |app, _, cx| {
-        let options = app.agent.as_ref().unwrap().read(cx).config_options_for_test();
+        let options = app
+            .agent
+            .as_ref()
+            .unwrap()
+            .read(cx)
+            .config_options_for_test();
         options.into_iter().find(|o| o.id.0.as_ref() == "effort")
     });
     let effort = match effort.map(|o| o.kind) {
@@ -2729,7 +2734,10 @@ fn custom_agent_config_shows_model_fast_context_effort(cx: &mut TestAppContext) 
         _ => String::new(),
     };
     assert_eq!(effort, "low", "Effort pick applies");
-    assert!(h.has("agent-fast-mode", cx), "dropdown stays open after a pick");
+    assert!(
+        h.has("agent-fast-mode", cx),
+        "dropdown stays open after a pick"
+    );
     h.click("agent-options-button", cx);
 
     // Utility settings mirror Context + Fast.
@@ -7347,4 +7355,52 @@ fn footer_tab_size_is_per_project(cx: &mut TestAppContext) {
         text.contains("\n    public Oops(String message) {\n        super(message);"),
         "{text}"
     );
+}
+
+#[gpui_kit::test]
+fn ssh_sidebar_click_shows_the_host_block_and_connect_button_opens_ssh(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    let folder = h.folder("proj");
+    h.open_folder(&folder, cx);
+    let config = h.dir.path().join("ssh_config");
+    let text = "Host first\n  HostName 1.1.1.1\n\nHost box\n  HostName 10.0.0.9\n  User me\n";
+    std::fs::write(&config, text).unwrap();
+    h.with_app(cx, |app, _, cx| {
+        // Seeded from a temp file: `on_show_ssh` would read the real `~/.ssh/config`.
+        app.ssh_hosts = crate::ssh_hosts::load_from(&config);
+        app.sidebar_view = super::SidebarView::Ssh;
+        app.sidebar_visible = true;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(h.has("sidebar-ssh", cx), "SSH strip button");
+    assert!(h.has("ssh-host-1", cx), "host row");
+    assert!(h.has("ssh-connect-1", cx), "connect button");
+
+    // Row click: shows the alias block in the editor, does not connect.
+    h.click("ssh-host-1", cx);
+    cx.run_until_parked();
+    assert_eq!(h.terminal_session_count(cx), 0, "row click must not connect");
+    let selected = h.with_app(cx, |app, _, cx| {
+        let tab = app.tabs.iter().find(|t| t.path == config).expect("config tab");
+        let state = tab.editor_state().expect("editor").clone();
+        let state = state.read(cx);
+        let range = state.selected_range();
+        state.value().to_string()[range].to_string()
+    });
+    assert_eq!(selected, "Host box\n  HostName 10.0.0.9\n  User me");
+
+    // Connect button: `ssh <alias>` in a terminal tab.
+    h.click("ssh-connect-1", cx);
+    cx.run_until_parked();
+    assert!(h.terminal_visible(cx), "terminal opens");
+    let title = cx.read(|cx| {
+        h.app
+            .read(cx)
+            .terminal
+            .read(cx)
+            .active_title_for_test()
+            .map(str::to_string)
+    });
+    assert_eq!(title.as_deref(), Some("ssh box"));
 }

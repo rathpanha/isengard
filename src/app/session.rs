@@ -205,6 +205,9 @@ impl IsengardApp {
         };
         self.sidebar_visible = session.sidebar_visible;
         self.sidebar_view = session.sidebar_panel.into();
+        if self.sidebar_view == SidebarView::Ssh {
+            self.reload_ssh_hosts();
+        }
         self.terminal_height = if session.terminal_height >= 100. {
             session.terminal_height
         } else {

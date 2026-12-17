@@ -38,6 +38,7 @@ mod render;
 mod screenshot;
 mod search;
 mod session;
+mod ssh;
 mod tab;
 mod terminal;
 mod terminal_cwd;
@@ -150,8 +151,8 @@ pub use actions::{
     IncreaseFontSize, NewAgentChat, NewFile, NewTerminal, NewWindow, NewWorkspace, NextTab,
     OpenFile, OpenFolder, OpenWorkspace, PasteIntoTreeSelection, PrevTab, Quit,
     RenameSelectedTreeItem, RenameSymbol, ResetFontSize, RunQuickFix, Save, SaveAll, SaveAs,
-    SaveWorkspaceAs, ShowFileTree, ShowGit, ShowQuickFixes, TerminalTabsChanged, ToggleAgentPanel,
-    TogglePreview, ToggleSidebar, ToggleTerminal,
+    SaveWorkspaceAs, ShowFileTree, ShowGit, ShowQuickFixes, ShowSsh, TerminalTabsChanged,
+    ToggleAgentPanel, TogglePreview, ToggleSidebar, ToggleTerminal,
 };
 pub use screenshot::screenshot_ready_alert;
 pub use tray::{open_screenshot_on_active, run_tray_command_on_active};
@@ -213,6 +214,7 @@ pub(super) enum SidebarView {
     Files,
     Search,
     Git,
+    Ssh,
 }
 
 impl From<SidebarView> for SidebarPanel {
@@ -221,6 +223,7 @@ impl From<SidebarView> for SidebarPanel {
             SidebarView::Files => Self::Files,
             SidebarView::Search => Self::Search,
             SidebarView::Git => Self::Git,
+            SidebarView::Ssh => Self::Ssh,
         }
     }
 }
@@ -231,6 +234,7 @@ impl From<SidebarPanel> for SidebarView {
             SidebarPanel::Files => Self::Files,
             SidebarPanel::Search => Self::Search,
             SidebarPanel::Git => Self::Git,
+            SidebarPanel::Ssh => Self::Ssh,
         }
     }
 }
@@ -244,6 +248,8 @@ pub struct IsengardApp {
     search: Entity<SearchPanel>,
     git: Entity<GitPanel>,
     sidebar_view: SidebarView,
+    /// Aliases from `~/.ssh/config`, reloaded when the SSH strip is shown.
+    ssh_hosts: Vec<crate::ssh_hosts::SshHost>,
     /// Bumps on each query change so stale background searches are ignored.
     search_generation: u64,
     /// Flipped to abort an in-flight `run_search` when a newer query arrives.
@@ -567,6 +573,7 @@ impl IsengardApp {
             } else {
                 SidebarView::Files
             },
+            ssh_hosts: Vec::new(),
             search_generation: 0,
             search_cancel: Arc::new(AtomicBool::new(false)),
             search_hit_decorations: None,

@@ -304,6 +304,7 @@ src/
 │   ├── lsp.rs           LSP attach, install/remove UI, event pump, format-on-save
 │   ├── search.rs        project search/replace + selection soft-highlight
 │   ├── git.rs           Source Control diff/conflict tabs
+│   ├── ssh.rs           SSH Hosts sidebar: list, row → edit block, button → `ssh <alias>` tab
 │   ├── watch.rs         watcher pump: reload clean tabs, refresh tree + Git
 │   ├── terminal.rs      bottom PTY panel show/create/cwd
 │   ├── java.rs          JDK picker, Run tasks / services / run configs, start·stop·restart
@@ -337,6 +338,7 @@ src/
 │                        (debounced, no focus needed) (Linux / macOS;
 │                        Windows: PowerShell toast + SoundPlayer, untested)
 ├── shell_env.rs         macOS: merge login-shell PATH for Finder launches
+├── ssh_hosts.rs         `~/.ssh/config` parser (Host aliases, Include) for the SSH sidebar
 ├── theme.rs             bundled font loading + Theme overrides (font, radius 8 / radius_lg 12, sizes, `PANEL_GAP`)
 ├── branding.rs          logo mark, APP_ID, Dock / window icon helpers
 ├── menus.rs             native menus + AppMenuBar (Windows/Linux)
