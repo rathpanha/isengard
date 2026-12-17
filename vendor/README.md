@@ -81,3 +81,15 @@ rebuilding it.
 row menu can add submenus (`PopupMenu::submenu` needs that context). Used for
 the file tree's **New ▸** menu. `PopupMenu::item_labels` lists a built menu's
 items (submenus as `Parent/Child`) so UI tests can assert what a menu offers.
+
+### Sticky tree folders
+
+**Why:** in a long, deep explorer, scrolling hides the folder rows, so you
+lose which folder the visible files belong to.
+
+**Change:** `gpui-base/src/tree.rs` — `Tree::sticky(style, separator)` adds a
+`UniformListDecoration` (`StickyFolders`) that re-renders the open ancestor
+folders of the top row through the same item closure, pinned and pushed up at
+the end of their subtree (`sticky_rows`, unit-tested). Clicks on a pin are
+captured: select + scroll to the folder. `gpui-component/src/tree.rs` passes
+`.sticky(..)` through; the file tree turns it on.

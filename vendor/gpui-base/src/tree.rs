@@ -3,10 +3,10 @@ use gpui::StatefulInteractiveElement as _;
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
 use gpui::{
-    AnyElement, App, Context, ElementId, Entity, EventEmitter, FocusHandle, InteractiveElement,
-    IntoElement, KeyBinding, MouseButton, ParentElement, Render, RenderOnce, SharedString,
-    StyleRefinement, Styled, UniformListScrollHandle, Window, div, prelude::FluentBuilder as _,
-    uniform_list,
+    AnyElement, App, Bounds, Context, ElementId, Entity, EventEmitter, FocusHandle, Hsla,
+    InteractiveElement, IntoElement, KeyBinding, MouseButton, ParentElement, Pixels, Point, Render,
+    RenderOnce, SharedString, StyleRefinement, Styled, UniformListDecoration,
+    UniformListScrollHandle, Window, div, prelude::FluentBuilder as _, px, uniform_list,
 };
 
 use crate::{
@@ -196,6 +196,8 @@ pub struct TreeState {
     right_clicked_ix: Option<usize>,
     render_item: Rc<RenderItem>,
     list_style: StyleRefinement,
+    /// Pinned-folder style + separator colour; `None` turns sticky folders off.
+    sticky: Option<(StyleRefinement, Hsla)>,
 }
 
 impl EventEmitter<TreeEvent> for TreeState {}
@@ -210,6 +212,7 @@ impl TreeState {
             right_clicked_ix: None,
             render_item: Rc::new(|_, _, _, _, _| div().into_any_element()),
             list_style: StyleRefinement::default(),
+            sticky: None,
         }
     }
 
@@ -448,6 +451,9 @@ impl TreeState {
 impl Render for TreeState {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let render_item = self.render_item.clone();
+        let sticky = self.sticky.is_some().then(|| StickyFolders {
+            state: cx.entity(),
+        });
         uniform_list("entries", self.entries.len(), {
             cx.processor(move |state, visible_range: Range<usize>, window, cx| {
                 visible_range
@@ -488,6 +494,140 @@ impl Render for TreeState {
         })
         .track_scroll(&self.scroll_handle)
         .refine_style(&self.list_style)
+        .when_some(sticky, |list, sticky| list.with_decoration(sticky))
+    }
+}
+
+/// Max pinned folder rows.
+const STICKY_MAX: usize = 8;
+
+/// The folder rows to pin over the top of the list: `(entry index, y from the
+/// viewport top)`, shallowest first. `rows` is `(depth, is_expanded_folder)` per
+/// entry; `scroll_y` is the (≤ 0) list offset. A folder is pinned while its own
+/// row is scrolled above its slot, and is pushed up by the first row after its
+/// subtree.
+fn sticky_rows(rows: &[(usize, bool)], scroll_y: f32, h: f32, viewport_h: f32) -> Vec<(usize, f32)> {
+    let mut out = Vec::new();
+    if rows.is_empty() || h <= 0. {
+        return out;
+    }
+    let cap = STICKY_MAX.min((viewport_h / h) as usize / 2);
+    let first = (-scroll_y / h).floor().max(0.) as usize;
+    for k in 0..cap {
+        let row = (first + k).min(rows.len() - 1);
+        let (depth, expanded) = rows[row];
+        let folder = if depth == k && expanded {
+            row
+        } else if depth > k {
+            match rows[..row].iter().rposition(|&(d, _)| d == k) {
+                Some(ix) => ix,
+                None => break,
+            }
+        } else {
+            break;
+        };
+        let slot = k as f32 * h;
+        if folder as f32 * h + scroll_y >= slot {
+            break;
+        }
+        // First row after the subtree, looking only as far as it can matter.
+        let window = row + cap + 2;
+        let after = rows[folder + 1..rows.len().min(window)]
+            .iter()
+            .position(|&(d, _)| d <= k)
+            .map(|n| folder + 1 + n);
+        let y = match after {
+            Some(after) => slot.min((after as f32 - 1.) * h + scroll_y),
+            None => slot,
+        };
+        out.push((folder, y));
+    }
+    out
+}
+
+struct StickyFolders {
+    state: Entity<TreeState>,
+}
+
+impl UniformListDecoration for StickyFolders {
+    fn compute(
+        &self,
+        _visible_range: Range<usize>,
+        bounds: Bounds<Pixels>,
+        scroll_offset: Point<Pixels>,
+        item_height: Pixels,
+        _item_count: usize,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let root = div().relative().w(bounds.size.width).h(bounds.size.height);
+        let state = self.state.clone();
+        state.update(cx, |this, cx| {
+            let Some((style, separator)) = this.sticky.clone() else {
+                return root.into_any_element();
+            };
+            let rows: Vec<(usize, bool)> = this
+                .entries
+                .iter()
+                .map(|e| (e.depth(), e.is_folder() && e.is_expanded()))
+                .collect();
+            let pinned = sticky_rows(
+                &rows,
+                f32::from(scroll_offset.y),
+                f32::from(item_height),
+                f32::from(bounds.size.height),
+            );
+            let render_item = this.render_item.clone();
+            let last = pinned.len().saturating_sub(1);
+            let mut root = root;
+            // Deepest first, so shallower rows paint over a row pushed under them.
+            for (n, (ix, y)) in pinned.into_iter().enumerate().rev() {
+                let entry = &this.entries[ix];
+                let entry_state = TreeEntryState {
+                    selected: Some(ix) == this.selected_ix,
+                    right_clicked: Some(ix) == this.right_clicked_ix,
+                };
+                let row = (render_item)(ix, entry, entry_state, window, cx);
+                let state = self.state.clone();
+                root = root.child(
+                    div()
+                        .absolute()
+                        .top(px(y) - scroll_offset.y)
+                        .left_0()
+                        .w_full()
+                        .h(item_height)
+                        .refine_style(&style)
+                        .block_mouse_except_scroll()
+                        // Capture phase: the row's own press handler would
+                        // otherwise toggle the folder. Jump to it instead.
+                        .capture_any_mouse_down(move |ev, _, cx| {
+                            if ev.button != MouseButton::Left {
+                                return;
+                            }
+                            cx.stop_propagation();
+                            state.update(cx, |this, cx| {
+                                this.selected_ix = Some(ix);
+                                this.scroll_handle
+                                    .scroll_to_item(ix, gpui::ScrollStrategy::Top);
+                                cx.notify();
+                            });
+                        })
+                        .child(row)
+                        .when(n == last, |d| {
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .bottom_0()
+                                    .left_0()
+                                    .right_0()
+                                    .h(px(1.))
+                                    .bg(separator),
+                            )
+                        }),
+                );
+            }
+            root.into_any_element()
+        })
     }
 }
 
@@ -499,6 +639,7 @@ pub struct Tree {
     style: StyleRefinement,
     list_style: StyleRefinement,
     render_item: Rc<RenderItem>,
+    sticky: Option<(StyleRefinement, Hsla)>,
 }
 
 impl Tree {
@@ -509,7 +650,15 @@ impl Tree {
             style: StyleRefinement::default(),
             list_style: StyleRefinement::default(),
             render_item: Rc::new(|_, _, _, _, _| div().into_any_element()),
+            sticky: None,
         }
+    }
+
+    /// Pins the expanded ancestor folders of the top visible row over the list.
+    /// `style` should be opaque; `separator` is the line under the last pinned row.
+    pub fn sticky(mut self, style: StyleRefinement, separator: Hsla) -> Self {
+        self.sticky = Some((style, separator));
+        self
     }
 
     /// Supplies the application-owned content for each visible entry.
@@ -540,6 +689,7 @@ impl RenderOnce for Tree {
         self.state.update(cx, |state, _| {
             state.render_item = self.render_item;
             state.list_style = self.list_style;
+            state.sticky = self.sticky;
         });
 
         div()
@@ -606,6 +756,119 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["branch", "root"]
         );
+    }
+
+    /// `a/b/c/{f0..f9}` then `z` at the root.
+    fn deep_rows() -> Vec<(usize, bool)> {
+        let mut rows = vec![(0, true), (1, true), (2, true)];
+        rows.extend((0..10).map(|_| (3, false)));
+        rows.push((0, false));
+        rows
+    }
+
+    #[test]
+    fn sticky_rows_none_at_top_and_chain_when_scrolled() {
+        let rows = deep_rows();
+        assert!(sticky_rows(&rows, 0., 20., 400.).is_empty());
+        // Scrolled so f4 (row 7) is on top: a, b, c pinned in slots 0..3.
+        assert_eq!(
+            sticky_rows(&rows, -7. * 20., 20., 400.),
+            vec![(0, 0.), (1, 20.), (2, 40.)]
+        );
+    }
+
+    #[test]
+    fn sticky_rows_pushed_up_by_end_of_subtree() {
+        let rows = deep_rows();
+        // Top row f8 (row 11), 10px in: `z` follows f9, so `b` (and `c`'s slot)
+        // gives way to the end of its subtree; `a` has not moved yet.
+        assert_eq!(
+            sticky_rows(&rows, -230., 20., 400.),
+            vec![(0, 0.), (1, 10.)]
+        );
+        // Top row f9 (row 12), 10px in: `a` is pushed up too, and `z` takes slot 1.
+        assert_eq!(sticky_rows(&rows, -250., 20., 400.), vec![(0, -10.)]);
+    }
+
+    #[test]
+    fn sticky_rows_capped_to_half_the_viewport() {
+        let rows = deep_rows();
+        // 3 visible rows → at most 1 pinned.
+        assert_eq!(sticky_rows(&rows, -7. * 20., 20., 60.).len(), 1);
+    }
+
+    struct Host {
+        state: Entity<TreeState>,
+        rendered: Rc<RefCell<Vec<usize>>>,
+    }
+
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let rendered = self.rendered.clone();
+            div().size_full().child(
+                Tree::new(&self.state)
+                    .item(move |ix, _, _, _, _| {
+                        rendered.borrow_mut().push(ix);
+                        div().h(px(20.)).w_full().into_any_element()
+                    })
+                    .sticky(StyleRefinement::default(), gpui::black())
+                    .list_style(StyleRefinement::default().size_full())
+                    .size_full(),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn sticky_folders_render_pinned_ancestors_and_click_jumps(cx: &mut gpui::TestAppContext) {
+        // a/b/c/f0..f99, all expanded.
+        let mut c = TreeItem::new("a/b/c", "c").expanded(true);
+        for n in 0..100 {
+            c = c.child(TreeItem::new(format!("a/b/c/f{n}"), format!("f{n}")));
+        }
+        let b = TreeItem::new("a/b", "b").expanded(true).child(c);
+        let a = TreeItem::new("a", "a").expanded(true).child(b);
+        let state = cx.new(|cx| TreeState::new(cx).items(vec![a]));
+        let rendered = Rc::new(RefCell::new(Vec::new()));
+        let (_host, cx) = cx.add_window_view(|_, _| Host {
+            state: state.clone(),
+            rendered: rendered.clone(),
+        });
+        cx.run_until_parked();
+        assert!(rendered.borrow().contains(&5), "first screen renders rows");
+        assert!(
+            !rendered.borrow().iter().any(|&ix| ix > 80),
+            "nothing far below at the top"
+        );
+
+        // Scroll 50 rows down: only f-rows are in view, a/b/c exist only as pins.
+        state.update(cx, |state, _| {
+            state
+                .scroll_handle
+                .0
+                .borrow()
+                .base_handle
+                .set_offset(gpui::point(px(0.), px(-50. * 20.)));
+        });
+        rendered.borrow_mut().clear();
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        let got = rendered.borrow().clone();
+        for pinned in [0, 1, 2] {
+            assert!(got.contains(&pinned), "row {pinned} pinned, got {got:?}");
+        }
+
+        // Clicking the pinned `b` (second slot, y 20..40) selects it and
+        // scrolls it to the top rather than toggling it.
+        cx.simulate_mouse_down(
+            gpui::point(px(30.), px(30.)),
+            MouseButton::Left,
+            gpui::Modifiers::none(),
+        );
+        cx.run_until_parked();
+        state.read_with(cx, |state, _| {
+            assert_eq!(state.selected_index(), Some(1));
+            assert!(state.entries[1].is_expanded(), "click must not collapse");
+        });
     }
 
     #[gpui::test]

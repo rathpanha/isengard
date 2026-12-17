@@ -245,6 +245,13 @@ Add a row here whenever a new shared component is created.
   interface `I` green, enum `E` orange, record `R` teal, annotation `@` purple,
   exception ⚡ red); unreadable / no declaration falls back to the Material
   `java` glyph.
+- **File tree sticky folders:** the expanded ancestors of the top visible row
+  are pinned at the top, one row per level (max 8, at most half the viewport),
+  rendered with the normal row (icon, git tint, guides) on an opaque
+  `sidebar` fill and a 1px `sidebar_border` line under the last pin. A pin is
+  pushed up by the row after its folder's subtree. Clicking a pin selects and
+  scrolls to that folder (no toggle); the wheel still scrolls; right-click
+  keeps the folder menu.
 - **File tree indent guides:** vertical 1px lines in each ancestor column
   (`sidebar_border`) through every descendant row (including the last child),
   so a folder's rail runs the full height of its contents. Multi-root: col 0

@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, Context, ElementId, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    App, Context, ElementId, Entity, Hsla, prelude::FluentBuilder as _, InteractiveElement as _, IntoElement, ParentElement as _,
     RenderOnce, StyleRefinement, Styled, Window, div,
 };
 
@@ -35,6 +35,7 @@ pub struct Tree {
     style: StyleRefinement,
     render_item: Rc<RenderItem>,
     context_menu_builder: Option<Rc<ContextMenuBuilder>>,
+    sticky: Option<(StyleRefinement, Hsla)>,
 }
 
 impl Tree {
@@ -48,7 +49,15 @@ impl Tree {
             style: StyleRefinement::default(),
             render_item: Rc::new(render_item),
             context_menu_builder: None,
+            sticky: None,
         }
+    }
+
+    /// Pin the expanded ancestor folders of the top visible row. `style` must
+    /// be opaque; `separator` is the line under the last pinned row.
+    pub fn sticky(mut self, style: StyleRefinement, separator: Hsla) -> Self {
+        self.sticky = Some((style, separator));
+        self
     }
 
     /// Add a context menu to the tree.
@@ -73,6 +82,7 @@ impl RenderOnce for Tree {
         let state = self.state.clone();
         let render_item = self.render_item;
         let context_menu_builder = self.context_menu_builder;
+        let sticky = self.sticky;
         let scroll_handle = self.state.read(cx).scroll_handle().clone();
 
         div()
@@ -80,6 +90,7 @@ impl RenderOnce for Tree {
             .size_full()
             .child(
                 gpui_base::Tree::new(&self.state)
+                    .when_some(sticky, |t, (style, line)| t.sticky(style, line))
                     .item(move |ix, entry, entry_state, window, cx| {
                         // Capture only the id: cloning the entry would deep-clone
                         // its whole subtree for every visible row on every frame.

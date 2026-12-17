@@ -31,7 +31,9 @@ What works today:
   case-insensitive; hides `.git` / `.DS_Store`; full Material Icon Theme;
   gitignored rows shown muted; dirty git paths tint the label (modified/
   rename → warning, new/untracked → success, deleted/conflict → danger;
-  parent folders roll up); indent guides (design owns the pixel rules).
+  parent folders roll up); indent guides (design owns the pixel rules);
+  sticky folders (open ancestors of the top row pin under it, VS Code style;
+  click a pin to jump to the folder; off while an inline name input is open).
   **Compact folders:** single-folder chains share one row (`src/main`,
   `co.istad.rathpanha.ecommerce.gateway` under a `java` source root) — see design.
   **Java project structure:** folders get Material icons by role — module

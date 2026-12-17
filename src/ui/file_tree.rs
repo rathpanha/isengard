@@ -687,6 +687,7 @@ impl FileTreePanel {
         let on_open_file = Rc::new(on_open_file);
         let tree_state = self.state.clone();
         let edit_id = edit.map(|(target, _)| target.row_id());
+        let edit_id_none = edit_id.is_none();
         let edit_folder_icon = edit
             .map(|(target, _)| target.is_folder_icon())
             .unwrap_or(false);
@@ -1067,6 +1068,11 @@ impl FileTreePanel {
                 );
             }
             menu
+        })
+        // Pin the open folders above the top row; off while an inline name
+        // input is open (it must render once).
+        .when(edit_id_none, |t| {
+            t.sticky(StyleRefinement::default().bg(theme.sidebar), theme.sidebar_border)
         })
         .size_full()
         .min_w_0()
