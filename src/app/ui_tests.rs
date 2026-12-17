@@ -2650,6 +2650,16 @@ fn custom_agent_config_shows_model_fast_context_effort(cx: &mut TestAppContext) 
                 ],
             )
             .category(SessionConfigOptionCategory::ThoughtLevel),
+            // A long agent list (Claude ships many) must not push Fast off-screen.
+            SessionConfigOption::select(
+                "agent",
+                "Agent",
+                "default",
+                (0..24)
+                    .map(|n| SessionConfigSelectOption::new(format!("a{n}"), format!("Agent {n}")))
+                    .chain([SessionConfigSelectOption::new("default", "Default")])
+                    .collect::<Vec<_>>(),
+            ),
         ];
         p.apply_update_for_test(
             SessionUpdate::ConfigOptionUpdate(ConfigOptionUpdate::new(options)),
@@ -2684,10 +2694,43 @@ fn custom_agent_config_shows_model_fast_context_effort(cx: &mut TestAppContext) 
         "Model menu opens (scroll list or first item)"
     );
     h.click(model_trigger, cx);
-    assert!(h.has("agent-fast-mode", cx), "Fast Switch");
     assert!(h.has("agent-context-button", cx), "Context picker");
-    assert!(h.has("agent-config-effort-button", cx), "Effort picker");
     assert!(!h.has("agent-opusplan", cx), "OpusPlan stays Claude-only");
+
+    // Fast + Effort live in one options dropdown, not on the row.
+    assert!(!h.has("agent-fast-mode", cx), "Fast is packed away");
+    h.click("agent-options-button", cx);
+    assert!(h.has("agent-fast-mode", cx), "Fast Switch in the dropdown");
+    let fast = cx
+        .update_window(h.window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.try_find("agent-fast-mode").expect("fast switch")
+        })
+        .unwrap();
+    let viewport = cx
+        .update_window(h.window.into(), |_, window, _| window.viewport_size())
+        .unwrap();
+    assert!(
+        fast.visible()
+            && fast.bounds().top() >= px(0.)
+            && fast.bounds().bottom() <= viewport.height,
+        "Fast Switch on screen with a long agent list: {:?}",
+        fast.bounds()
+    );
+    h.click("agent-config-effort-item-0", cx);
+    let effort = h.with_app(cx, |app, _, cx| {
+        let options = app.agent.as_ref().unwrap().read(cx).config_options_for_test();
+        options.into_iter().find(|o| o.id.0.as_ref() == "effort")
+    });
+    let effort = match effort.map(|o| o.kind) {
+        Some(agent_client_protocol::schema::v1::SessionConfigKind::Select(s)) => {
+            s.current_value.to_string()
+        }
+        _ => String::new(),
+    };
+    assert_eq!(effort, "low", "Effort pick applies");
+    assert!(h.has("agent-fast-mode", cx), "dropdown stays open after a pick");
+    h.click("agent-options-button", cx);
 
     // Utility settings mirror Context + Fast.
     h.click("agent-settings-button", cx);

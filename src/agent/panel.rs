@@ -6865,6 +6865,7 @@ impl AgentPanel {
     }
 
     /// Fast mode as a Kit Switch labeled "Fast" (On/Off select or boolean).
+    /// Settings' utility row; the composer packs Fast into its options menu.
     fn render_fast_toggle(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(opt) = find_fast_option(&self.config_options) else {
             return div().into_any_element();
@@ -7439,12 +7440,11 @@ impl AgentPanel {
             .into_any_element()
     }
 
-    /// Effort / other selects (not Mode, Model, Fast, or Context).
-    fn render_extra_config_pickers(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// Config options without their own composer control (effort, agent, …).
+    fn extra_config_selects(&self) -> Vec<(LucideIcon, ConfigSelect)> {
         let Some(options) = &self.config_options else {
             return Vec::new();
         };
-        let busy = self.config_controls_locked();
         let context_id = find_context_select(&self.config_options).map(|s| s.config_id);
         options
             .iter()
@@ -7457,30 +7457,119 @@ impl AgentPanel {
                     && !is_fast_option(o)
                     && context_id.as_deref() != Some(o.id.0.as_ref())
             })
-            .filter_map(|o| {
-                let opt = select_from_option(o)?;
-                let icon = config_option_icon(o);
-                let config_id = opt.config_id.clone();
-                let popover_id: SharedString = format!("agent-config-{}", opt.config_id).into();
-                let label = opt
-                    .choices
-                    .iter()
-                    .find(|(id, _)| id == &opt.current)
-                    .map(|(_, n)| n.as_str())
-                    .unwrap_or(opt.current.as_str());
-                Some(self.render_bottom_select(
-                    popover_id,
-                    icon,
-                    opt.name,
-                    label,
-                    &opt.current,
-                    &opt.choices,
-                    busy,
-                    cx,
-                    move |this, id, cx| this.set_config_value(config_id.clone(), id, cx),
-                ))
-            })
+            .filter_map(|o| Some((config_option_icon(o), select_from_option(o)?)))
             .collect()
+    }
+
+    /// Fast + the extra config selects packed into one composer dropdown, so
+    /// the row fits a narrow panel. Stays open across picks; the trigger
+    /// tooltip summarises the current values.
+    fn render_options_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let fast = find_fast_option(&self.config_options).map(fast_is_on);
+        let extras = self.extra_config_selects();
+        if fast.is_none() && extras.is_empty() {
+            return None;
+        }
+        let busy = self.config_controls_locked();
+        let label_of = |sel: &ConfigSelect| -> String {
+            sel.choices
+                .iter()
+                .find(|(id, _)| id == &sel.current)
+                .map(|(_, n)| n.clone())
+                .unwrap_or_else(|| sel.current.clone())
+        };
+        let mut summary: Vec<String> = Vec::new();
+        if let Some(on) = fast {
+            summary.push(format!("Fast: {}", if on { "On" } else { "Off" }));
+        }
+        summary.extend(extras.iter().map(|(_, sel)| format!("{}: {}", sel.name, label_of(sel))));
+        let tooltip: SharedString = summary.join(" · ").into();
+        let panel = cx.entity().downgrade();
+        let nested_open = self.nested_menu_open.clone();
+        Some(
+            Popover::new("agent-options")
+                .anchor(Anchor::BottomLeft)
+                .on_open_change(move |open, _, _| nested_open.set(*open))
+                .trigger(
+                    Button::new("agent-options-button")
+                        .ghost()
+                        .small()
+                        .icon(if fast == Some(true) {
+                            LucideIcon::Zap
+                        } else {
+                            LucideIcon::SlidersHorizontal
+                        })
+                        .tooltip(tooltip)
+                        .disabled(busy)
+                        .when(!busy, |b| b.cursor_pointer()),
+                )
+                .content(move |_state: &mut PopoverState, _, cx| {
+                    let muted = cx.theme().muted_foreground;
+                    let section = |icon: LucideIcon, name: SharedString| {
+                        h_flex()
+                            .gap_1p5()
+                            .items_center()
+                            .px_2()
+                            .pt_1()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(Icon::new(icon).xsmall())
+                            .child(name)
+                    };
+                    v_flex()
+                        .id("agent-options-list")
+                        .w(px(200.))
+                        .max_h(px(320.))
+                        .overflow_y_scroll()
+                        .gap_1()
+                        .when_some(fast, |col, on| {
+                            let panel = panel.clone();
+                            col.child(
+                                h_flex()
+                                    .px_2()
+                                    .py_1()
+                                    .gap_1p5()
+                                    .items_center()
+                                    .child(Icon::new(LucideIcon::Zap).small())
+                                    .child(div().flex_1().text_sm().child("Fast"))
+                                    .child(
+                                        Switch::new("agent-fast-mode")
+                                            .small()
+                                            .checked(on)
+                                            .cursor_pointer()
+                                            .on_click(move |on, _, cx| {
+                                                let on = *on;
+                                                _ = panel
+                                                    .update(cx, |this, cx| this.set_fast_mode(on, cx));
+                                            }),
+                                    ),
+                            )
+                        })
+                        .children(extras.iter().map(|(icon, sel)| {
+                            let config_id = sel.config_id.clone();
+                            v_flex()
+                                .child(section(*icon, sel.name.clone().into()))
+                                .children(sel.choices.iter().enumerate().map(|(ix, (id, name))| {
+                                    let panel = panel.clone();
+                                    let config_id = config_id.clone();
+                                    let id = id.clone();
+                                    ListItem::new(SharedString::from(format!(
+                                        "agent-config-{config_id}-item-{ix}"
+                                    )))
+                                    .selected(id == sel.current)
+                                    .cursor_pointer()
+                                    .on_click(move |_, _, cx| {
+                                        let (config_id, id) = (config_id.clone(), id.clone());
+                                        _ = panel.update(cx, |this, cx| {
+                                            this.set_config_value(config_id, id, cx)
+                                        });
+                                    })
+                                    .child(div().text_sm().child(name.clone()))
+                                }))
+                        }))
+                })
+                .into_any_element(),
+        )
     }
 
     /// Composer-row Popover select (opens upward).
@@ -8190,10 +8279,7 @@ impl AgentPanel {
                             .is_some_and(|s| context_choices(&s).len() >= 2)),
                 |row| row.child(self.render_context_picker(cx)),
             )
-            .when(find_fast_option(&self.config_options).is_some(), |row| {
-                row.child(self.render_fast_toggle(cx))
-            })
-            .children(self.render_extra_config_pickers(cx));
+            .children(self.render_options_menu(cx));
         h_flex()
             .id("agent-composer-config")
             .w_full()

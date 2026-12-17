@@ -497,9 +497,14 @@ Add a row here whenever a new shared component is created.
   one Model `Cpu` — not `Bot`, which is the panel/status toggle); Mode
   list omits Claude `auto` when the selected model is older than 4.6
   (agent still advertises it); Context `Maximize2` when size variants exist; Fast
-  `Zap` + Kit `Switch` labeled `Fast` (Zap / Opus Plan `ListTodo` icons and the
+  and the other options (below) are packed into **one** icon-only options
+  dropdown (`SlidersHorizontal`, `Zap` while Fast is on; tooltip lists the
+  current values; Popover upward with a `Zap` Fast `Switch` row, then per
+  option a muted icon+name header and its `ListItem` choices; it stays open
+  across picks) so the row fits a narrow panel. Settings' Utility row keeps
+  the inline Fast `Switch` (Zap + Kit `Switch` labeled `Fast` (Zap / Opus Plan `ListTodo` icons and the
   drawn label use `theme.foreground` like Mode/Model, `muted_foreground` @ 0.5
-  (same as a disabled ghost Button) while locked — label is not `Switch::label`, which stays bright); **Opus Plan** (label) pinned
+  (same as a disabled ghost Button) while locked — label is not `Switch::label`, which stays bright)); **Opus Plan** (label) pinned
   right (`justify_between`) on **Claude only** when the Model select
   advertises `opusplan` / `opusplan[1m]` (or an “Opus Plan” name) —
   Switch-only (alias omitted from Model/family/version/context menus); on
@@ -513,7 +518,7 @@ Add a row here whenever a new shared component is created.
   agent no longer offers falls back to the live model). Other
   agents keep the composer Model picker even if sticky prefs still say
   `opusplan` (do not apply that id; Utility model list is unrestricted);
-  other options by ACP name with
+  other options (inside the options dropdown) by ACP name with
   heuristic icons (`Brain` thought/effort, `Users` agent/persona, else
   `SlidersHorizontal`) — Popover upward, `ListItem`s,
   disabled while a turn runs or the session is not Ready;   Prefer
