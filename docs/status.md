@@ -351,6 +351,9 @@ What works today:
   stays primary, an extra one keeps taking a free port) with the same number
   (`Name (2)` restarts as `Name (2)`). Starting a service twice before its
   first tab exists starts only one (unless multiple instances are allowed).
+  Accepting an auto-import completion (Tab / Enter) keeps the caret after the
+  inserted name; the import edit above it no longer drags it to the import line
+  (`lsp/bridge.rs::accept_completion_with_imports`).
   **Maven reactors:** a service whose module is listed (directly or through
   aggregator poms) in the project's root `pom.xml` starts from the root as
   `mvn -pl <module> -am install -DskipTests && mvn -pl <module> <run>`

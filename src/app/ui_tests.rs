@@ -7404,3 +7404,36 @@ fn ssh_sidebar_click_shows_the_host_block_and_connect_button_opens_ssh(cx: &mut 
     });
     assert_eq!(title.as_deref(), Some("ssh box"));
 }
+
+#[gpui_kit::test]
+fn accepting_an_auto_import_keeps_the_caret_after_the_inserted_name(cx: &mut TestAppContext) {
+    use gpui_kit::component::input::EditorState;
+    use gpui_kit::component::input::RopeExt as _;
+    let h = Harness::new(cx);
+    let text = "package p;\n\nclass A {\n  Lis\n}\n";
+    let (caret, after) = h.with_app(cx, |_, window, cx| {
+        let state = cx.new(|cx| EditorState::new(window, cx).default_value(text));
+        state.update(cx, |state, cx| {
+            let at = text.find("Lis").unwrap() + 3;
+            let pos = state.text().offset_to_position(at);
+            state.set_cursor_position(pos, window, cx);
+            let item = lsp_types::CompletionItem {
+                label: "List".into(),
+                insert_text: Some("List".into()),
+                additional_text_edits: Some(vec![lsp_types::TextEdit {
+                    range: lsp_types::Range::new(
+                        lsp_types::Position::new(1, 0),
+                        lsp_types::Position::new(1, 0),
+                    ),
+                    new_text: "import java.util.List;\n".into(),
+                }]),
+                ..Default::default()
+            };
+            crate::lsp::bridge::accept_completion_with_imports(state, &item, window, cx);
+            (state.cursor(), state.text().to_string())
+        })
+    });
+    assert!(after.contains("import java.util.List;\n"), "{after}");
+    let want = after.find("List\n}").unwrap() + 4;
+    assert_eq!(caret, want, "caret must follow the typed name:\n{after}");
+}

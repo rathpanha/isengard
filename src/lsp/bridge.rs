@@ -484,7 +484,7 @@ fn enrich_completion_detail(mut item: CompletionItem) -> CompletionItem {
     item
 }
 
-fn accept_completion_with_imports(
+pub(crate) fn accept_completion_with_imports(
     state: &mut EditorState,
     item: &CompletionItem,
     window: &mut Window,
@@ -500,7 +500,24 @@ fn accept_completion_with_imports(
     additional.sort_by_key(|e| std::cmp::Reverse(e.range.start));
     state.insert_completion(item, start..cursor, window, cx);
     if !additional.is_empty() {
+        // The edits (usually a new `import` line near the top) move the caret
+        // to where they ended. Work out where it belongs (after the inserted
+        // text, shifted by edits before it) and put it back.
+        let caret = state.cursor();
+        let text = state.text();
+        let mut shift = 0isize;
+        for e in &additional {
+            let from = text.position_to_offset(&e.range.start);
+            let to = text.position_to_offset(&e.range.end);
+            if to <= caret {
+                shift += e.new_text.len() as isize - (to - from) as isize;
+            }
+        }
         state.apply_lsp_edits(&additional, window, cx);
+        let target = (caret as isize + shift).max(0) as usize;
+        let target = target.min(state.text().len());
+        let position = state.text().offset_to_position(target);
+        state.set_cursor_position(position, window, cx);
     }
     state.dismiss_completion_overlay(cx);
 }

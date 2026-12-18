@@ -7,7 +7,7 @@
 
 #[cfg(test)]
 mod baseline;
-mod bridge;
+pub(crate) mod bridge;
 mod client;
 #[cfg(test)]
 mod crash_tests;
