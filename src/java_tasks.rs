@@ -219,6 +219,73 @@ impl Build {
         }
         shell_command(&line, jdk)
     }
+
+    /// Run `task` for the reactor module `rel` from the reactor root. Maven run
+    /// inside one module resolves its siblings from `~/.m2` (the last
+    /// `install`), so edits in them would be ignored: build and install the
+    /// module with everything it depends on first, then run only that module.
+    pub fn reactor_command(
+        &self,
+        rel: &str,
+        task: &Task,
+        clean: bool,
+        jdk: Option<&Path>,
+        maven: &MavenOptions,
+    ) -> TerminalCommand {
+        let program = self.program();
+        let pl = if cfg!(windows) {
+            format!("\"{rel}\"")
+        } else {
+            sh_quote(rel)
+        };
+        let opts = maven.args().join(" ");
+        let base = if opts.is_empty() {
+            format!("{program} -pl {pl}")
+        } else {
+            format!("{program} {opts} -pl {pl}")
+        };
+        let clean = if clean { " clean" } else { "" };
+        let run = task.args.join(" ");
+        shell_command(
+            &format!("{base} -am{clean} install -DskipTests && {base} {run}"),
+            jdk,
+        )
+    }
+}
+
+/// The path of `module` relative to `project`, when `project/pom.xml` reaches
+/// it through its `<module>` entries (directly or through aggregator poms).
+/// `None` for the project itself, a Gradle build or a folder the reactor does
+/// not list.
+pub fn reactor_module(project: &Path, module: &Path) -> Option<String> {
+    fn walk(dir: &Path, target: &Path, depth: usize) -> bool {
+        if depth > 8 {
+            return false;
+        }
+        let pom = read(&dir.join("pom.xml"));
+        let mut rest = pom.as_str();
+        while let Some(at) = rest.find("<module>") {
+            rest = &rest[at + "<module>".len()..];
+            let Some(end) = rest.find("</module>") else {
+                break;
+            };
+            let child = dir.join(rest[..end].trim());
+            rest = &rest[end..];
+            let same = |a: &Path, b: &Path| match (a.canonicalize(), b.canonicalize()) {
+                (Ok(a), Ok(b)) => a == b,
+                _ => a == b,
+            };
+            if same(&child, target) || walk(&child, target, depth + 1) {
+                return true;
+            }
+        }
+        false
+    }
+    if module == project || !walk(project, module, 0) {
+        return None;
+    }
+    let rel = module.strip_prefix(project).ok()?;
+    Some(rel.to_string_lossy().replace('\\', "/"))
 }
 
 /// Run `line` in the user's login shell with `JAVA_HOME` / `PATH` pointing at
@@ -1245,5 +1312,51 @@ mod tests {
         assert!(has("NACOS_PASSWORD", "p'a\"ss $x"));
         assert!(has("ISENGARD_ENV_NACOS_PASSWORD", "p'a\"ss $x"));
         assert!(has("NACOS_ADDR", "http://h:1"));
+    }
+    #[test]
+    fn reactor_module_follows_aggregators() {
+        let root = tempfile::tempdir().unwrap();
+        let p = root.path();
+        let w = |rel: &str, body: &str| {
+            std::fs::create_dir_all(p.join(rel)).unwrap();
+            std::fs::write(p.join(rel).join("pom.xml"), body).unwrap();
+        };
+        w("", "<module>sys</module>\n<module> pub/base </module>");
+        w("sys", "<module>sys-server</module>");
+        w("sys/sys-server", "");
+        w("pub/base", "");
+        w("loose", "");
+        assert_eq!(
+            reactor_module(p, &p.join("sys/sys-server")).as_deref(),
+            Some("sys/sys-server")
+        );
+        assert_eq!(reactor_module(p, &p.join("pub/base")).as_deref(), Some("pub/base"));
+        assert_eq!(reactor_module(p, &p.join("loose")), None);
+        assert_eq!(reactor_module(p, p), None);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn reactor_command_installs_upstream_then_runs_one_module() {
+        let build = Build {
+            tool: Tool::Maven,
+            root: PathBuf::from("/x"),
+            wrapper: false,
+            tasks: Vec::new(),
+        };
+        let t = task("app", &["spring-boot:run"]);
+        let maven = MavenOptions {
+            settings: Some(PathBuf::from("/s.xml")),
+            repo: None,
+        };
+        let c = build.reactor_command("a/app", &t, true, None, &maven);
+        assert!(
+            c.args.last().unwrap().ends_with(
+                "mvn -s '/s.xml' -pl 'a/app' -am clean install -DskipTests \
+                 && mvn -s '/s.xml' -pl 'a/app' spring-boot:run"
+            ),
+            "{:?}",
+            c.args
+        );
     }
 }

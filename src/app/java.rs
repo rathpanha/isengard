@@ -12,6 +12,9 @@ struct Launch {
     instance: Option<u32>,
     /// Handed to the process as its environment (never put on the command line).
     env: Vec<(String, String)>,
+    /// Maven reactor module to run from the reactor root (see
+    /// [`crate::java_tasks::Build::reactor_command`]).
+    reactor: Option<String>,
 }
 
 /// A restart keeps the kind and number of the instance it replaces.
@@ -305,6 +308,7 @@ impl IsengardApp {
             extra: false,
             instance: None,
             env: Vec::new(),
+            reactor: None,
         };
         self.launch_task(build, task, launch, window, cx);
     }
@@ -345,6 +349,7 @@ impl IsengardApp {
             extra: false,
             instance: None,
             env: Vec::new(),
+            reactor: None,
         };
         self.launch_task(build, task, launch, window, cx);
     }
@@ -653,11 +658,22 @@ impl IsengardApp {
             !self.running_in_group(&group, cx).is_empty()
                 || self.java_launching.contains_key(&group)
         });
-        if let Some(build) = service
-            .module
-            .as_deref()
-            .and_then(crate::java_tasks::detect)
-        {
+        let reactor = service.module.as_deref().and_then(|module| {
+            let rel = crate::java_tasks::reactor_module(&service.project, module)?;
+            let build = crate::java_tasks::detect(&service.project)?;
+            (build.tool == crate::java_tasks::Tool::Maven).then_some((build, rel))
+        });
+        let (build, reactor) = match reactor {
+            Some((build, rel)) => (Some(build), Some(rel)),
+            None => (
+                service
+                    .module
+                    .as_deref()
+                    .and_then(crate::java_tasks::detect),
+                None,
+            ),
+        };
+        if let Some(build) = build {
             let opts = self
                 .java_service_options
                 .get(&group)
@@ -672,6 +688,7 @@ impl IsengardApp {
                 extra,
                 instance: restart.map(|r| r.instance),
                 env,
+                reactor,
             };
             return self.launch_task(build, task, launch, window, cx);
         }
@@ -1006,11 +1023,15 @@ impl IsengardApp {
     ) {
         // jdtls writes classes it could not compile into `target/classes`;
         // Maven would keep them. Rebuild from clean so the task does not crash.
+        let mut clean = false;
         if build.tool == crate::java_tasks::Tool::Maven
             && !task.args.iter().any(|a| a == "clean")
             && crate::java_tasks::has_error_stubs(&build.root)
         {
-            task.args.insert(0, "clean".to_string());
+            clean = true;
+            if launch.reactor.is_none() {
+                task.args.insert(0, "clean".to_string());
+            }
             notify_warning(
                 "Some classes in target/ were compiled with errors by the Java language \
                  server; running `clean` first.",
@@ -1022,7 +1043,10 @@ impl IsengardApp {
         let Some(jdk) = self.active_jdk().map(|j| j.home.clone()) else {
             return self.show_jdk_missing(window, cx);
         };
-        let mut command = build.command(&task, Some(&jdk), &self.java_maven);
+        let mut command = match &launch.reactor {
+            Some(rel) => build.reactor_command(rel, &task, clean, Some(&jdk), &self.java_maven),
+            None => build.command(&task, Some(&jdk), &self.java_maven),
+        };
         crate::java_tasks::apply_env(&mut command, launch.env);
         let spec = TaskSpec {
             title: launch.title.unwrap_or_else(|| build.title(&task)),

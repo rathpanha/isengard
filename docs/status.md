@@ -351,6 +351,14 @@ What works today:
   stays primary, an extra one keeps taking a free port) with the same number
   (`Name (2)` restarts as `Name (2)`). Starting a service twice before its
   first tab exists starts only one (unless multiple instances are allowed).
+  **Maven reactors:** a service whose module is listed (directly or through
+  aggregator poms) in the project's root `pom.xml` starts from the root as
+  `mvn -pl <module> -am install -DskipTests && mvn -pl <module> <run>`
+  (`java_tasks::reactor_module` / `Build::reactor_command`; `clean` joins the
+  first call when jdtls error stubs exist). Without it Maven resolved sibling
+  modules from `~/.m2`, so edits outside the service's own module were ignored
+  on Start / Restart. Verified with a `/tmp` lib + app reactor (stale `ONE` vs
+  fresh `TWO`); not driven through the GUI.
   **Allow multiple instances** is a checkbox in the service's Run options
   dialog (gear on the row; applied on Save; kept per folder / workspace in
   `sessions.*.java_multi_services`, default off). Off → starting a service that
