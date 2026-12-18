@@ -29,7 +29,9 @@ Ships for **Linux** (`.deb`, `.rpm`, and a binary tarball), **macOS** (universal
   Maven and Gradle tasks, and a Services menu that starts, stops and restarts
   your `main` classes with their own environment variables (secrets masked).
   Quick fixes on `Alt+Enter`, per-type file icons (also in the New menu), new
-  classes written with 2-space indents by default, and Windows-aware Stop.
+  classes written with 2-space indents by default, Windows-aware Stop, and
+  multi-module Maven services that rebuild their sibling modules on every
+  Start / Restart.
 - **The rest of the daily loop** — multi-tab terminal (tabs in a resizable
   vertical list, with a choice of shell such as Git Bash or PowerShell),
   project search, and Source Control with stacked multi-root repos, all in
