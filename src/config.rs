@@ -603,6 +603,11 @@ pub struct AppConfig {
     /// system default (`$SHELL`; `ComSpec` on Windows). Services ignore it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal_shell: Option<String>,
+    /// Extra `ssh` arguments last used per SSH Hosts alias (e.g.
+    /// `-L 3308:localhost:3308`); only the "Connect with arguments" dialog
+    /// reads it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub ssh_args: BTreeMap<String, String>,
     /// Draw a scrollbar in terminal tabs (applies to tabs opened afterwards).
     #[serde(default = "default_true")]
     pub terminal_scrollbar: bool,
@@ -713,6 +718,7 @@ impl Default for AppConfig {
             tab_size: default_tab_size(),
             project_tab_sizes: BTreeMap::new(),
             terminal_shell: None,
+            ssh_args: BTreeMap::new(),
             terminal_scrollbar: true,
             terminal_failure_sound: true,
             agent: AgentSettings::default(),
@@ -1126,6 +1132,26 @@ mod tests {
         assert_eq!(
             AppConfig::load_from(&path).terminal_shell.as_deref(),
             Some("/bin/zsh")
+        );
+    }
+
+    #[test]
+    fn ssh_args_round_trip_and_are_omitted_when_empty() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.json");
+        let mut config = AppConfig::default();
+        config.sync_to(&path).unwrap();
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("ssh_args"));
+        config
+            .ssh_args
+            .insert("royal5g".into(), "-L 3308:localhost:3308".into());
+        config.sync_to(&path).unwrap();
+        assert_eq!(
+            AppConfig::load_from(&path)
+                .ssh_args
+                .get("royal5g")
+                .map(String::as_str),
+            Some("-L 3308:localhost:3308")
         );
     }
 

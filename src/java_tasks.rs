@@ -1330,7 +1330,10 @@ mod tests {
             reactor_module(p, &p.join("sys/sys-server")).as_deref(),
             Some("sys/sys-server")
         );
-        assert_eq!(reactor_module(p, &p.join("pub/base")).as_deref(), Some("pub/base"));
+        assert_eq!(
+            reactor_module(p, &p.join("pub/base")).as_deref(),
+            Some("pub/base")
+        );
         assert_eq!(reactor_module(p, &p.join("loose")), None);
         assert_eq!(reactor_module(p, p), None);
     }

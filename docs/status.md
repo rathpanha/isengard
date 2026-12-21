@@ -459,8 +459,12 @@ What works today:
   subtitle). Click a row → opens the file holding it (`~/.ssh/config` or an
   included file) with that `Host` block selected, to read / edit and Save like
   any file; the row's terminal button runs `ssh <alias>` in a new terminal tab
-  (`ssh` does keys and prompts; tab not restored with the session). Refresh
-  button re-reads the file. No form editor / add / delete yet.
+  (`ssh` does keys and prompts; tab not restored with the session). The
+  settings button next to it ("Connect with arguments…") asks for one-off
+  `ssh` options (e.g. `-L 3308:localhost:3308`, split on whitespace, no
+  quoting), runs `ssh <options> <alias>` and remembers them per alias in
+  `AppConfig.ssh_args` to pre-fill next time; `~/.ssh/config` is never changed
+  and the plain button never uses them. Refresh button re-reads the file. No form editor / add / delete yet.
 - **Project search:** parallel `ignore` walk + `regex` / `aho-corasick`
   prefilter; cancels in-flight scans on new query; skips `node_modules`/
   `target`/media/binaries and files >1 MiB; open buffers preferred over disk;

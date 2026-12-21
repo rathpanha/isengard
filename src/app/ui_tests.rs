@@ -7380,9 +7380,17 @@ fn ssh_sidebar_click_shows_the_host_block_and_connect_button_opens_ssh(cx: &mut 
     // Row click: shows the alias block in the editor, does not connect.
     h.click("ssh-host-1", cx);
     cx.run_until_parked();
-    assert_eq!(h.terminal_session_count(cx), 0, "row click must not connect");
+    assert_eq!(
+        h.terminal_session_count(cx),
+        0,
+        "row click must not connect"
+    );
     let selected = h.with_app(cx, |app, _, cx| {
-        let tab = app.tabs.iter().find(|t| t.path == config).expect("config tab");
+        let tab = app
+            .tabs
+            .iter()
+            .find(|t| t.path == config)
+            .expect("config tab");
         let state = tab.editor_state().expect("editor").clone();
         let state = state.read(cx);
         let range = state.selected_range();
@@ -7403,6 +7411,68 @@ fn ssh_sidebar_click_shows_the_host_block_and_connect_button_opens_ssh(cx: &mut 
             .map(str::to_string)
     });
     assert_eq!(title.as_deref(), Some("ssh box"));
+}
+
+#[gpui_kit::test]
+fn ssh_connect_with_arguments_prompts_remembers_and_prefills(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    let folder = h.folder("proj");
+    h.open_folder(&folder, cx);
+    let config = h.dir.path().join("ssh_config");
+    std::fs::write(
+        &config,
+        "Host first\n  HostName 1.1.1.1\n\nHost box\n  HostName 10.0.0.9\n",
+    )
+    .unwrap();
+    h.with_app(cx, |app, _, cx| {
+        app.ssh_hosts = crate::ssh_hosts::load_from(&config);
+        app.sidebar_view = super::SidebarView::Ssh;
+        app.sidebar_visible = true;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(h.has("ssh-connect-args-1", cx), "args button");
+    let title = |cx: &mut TestAppContext| {
+        cx.read(|cx| {
+            h.app
+                .read(cx)
+                .terminal
+                .read(cx)
+                .active_title_for_test()
+                .map(str::to_string)
+        })
+    };
+
+    // Button opens the dialog; nothing connects until Connect.
+    h.click("ssh-connect-args-1", cx);
+    assert!(h.has("ssh-args-connect", cx), "dialog is open");
+    assert_eq!(h.terminal_session_count(cx), 0, "opening must not connect");
+    h.click("ssh-args-input", cx);
+    h.input("-L 3308:localhost:3308", cx);
+    h.click("ssh-args-connect", cx);
+    assert!(!h.has("ssh-args-connect", cx), "Connect closes the dialog");
+    assert_eq!(title(cx).as_deref(), Some("ssh -L 3308:localhost:3308 box"));
+    let saved = h.with_app(cx, |app, _, _| app.config.ssh_args.get("box").cloned());
+    assert_eq!(saved.as_deref(), Some("-L 3308:localhost:3308"));
+    assert_eq!(
+        std::fs::read_to_string(&config)
+            .unwrap()
+            .matches("LocalForward")
+            .count(),
+        0,
+        "~/.ssh/config is untouched"
+    );
+
+    // The plain button stays a bare `ssh <alias>`.
+    h.click("ssh-connect-1", cx);
+    assert_eq!(title(cx).as_deref(), Some("ssh box"));
+
+    // Reopening pre-fills the last arguments; Enter connects with them.
+    h.click("ssh-connect-args-1", cx);
+    h.click("ssh-args-input", cx);
+    h.press("enter", cx);
+    assert!(!h.has("ssh-args-connect", cx), "Enter closes the dialog");
+    assert_eq!(title(cx).as_deref(), Some("ssh -L 3308:localhost:3308 box"));
 }
 
 #[gpui_kit::test]

@@ -1072,7 +1072,10 @@ impl FileTreePanel {
         // Pin the open folders above the top row; off while an inline name
         // input is open (it must render once).
         .when(edit_id_none, |t| {
-            t.sticky(StyleRefinement::default().bg(theme.sidebar), theme.sidebar_border)
+            t.sticky(
+                StyleRefinement::default().bg(theme.sidebar),
+                theme.sidebar_border,
+            )
         })
         .size_full()
         .min_w_0()

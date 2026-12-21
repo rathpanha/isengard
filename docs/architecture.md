@@ -304,7 +304,7 @@ src/
 │   ├── lsp.rs           LSP attach, install/remove UI, event pump, format-on-save
 │   ├── search.rs        project search/replace + selection soft-highlight
 │   ├── git.rs           Source Control diff/conflict tabs
-│   ├── ssh.rs           SSH Hosts sidebar: list, row → edit block, button → `ssh <alias>` tab
+│   ├── ssh.rs           SSH Hosts sidebar: list, row → edit block, button → `ssh <alias>` tab, args button → `ssh <opts> <alias>`
 │   ├── watch.rs         watcher pump: reload clean tabs, refresh tree + Git
 │   ├── terminal.rs      bottom PTY panel show/create/cwd
 │   ├── java.rs          JDK picker, Run tasks / services / run configs, start·stop·restart

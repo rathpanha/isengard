@@ -7482,7 +7482,11 @@ impl AgentPanel {
         if let Some(on) = fast {
             summary.push(format!("Fast: {}", if on { "On" } else { "Off" }));
         }
-        summary.extend(extras.iter().map(|(_, sel)| format!("{}: {}", sel.name, label_of(sel))));
+        summary.extend(
+            extras
+                .iter()
+                .map(|(_, sel)| format!("{}: {}", sel.name, label_of(sel))),
+        );
         let tooltip: SharedString = summary.join(" · ").into();
         let panel = cx.entity().downgrade();
         let nested_open = self.nested_menu_open.clone();
@@ -7539,8 +7543,9 @@ impl AgentPanel {
                                             .cursor_pointer()
                                             .on_click(move |on, _, cx| {
                                                 let on = *on;
-                                                _ = panel
-                                                    .update(cx, |this, cx| this.set_fast_mode(on, cx));
+                                                _ = panel.update(cx, |this, cx| {
+                                                    this.set_fast_mode(on, cx)
+                                                });
                                             }),
                                     ),
                             )
