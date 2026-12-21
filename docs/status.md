@@ -126,7 +126,7 @@ What works today:
   INI, Pug, Handlebars, CoffeeScript. All untested against real servers. Vue (`.vue`, HTML
   highlighting) uses `vue-language-server`; TS-in-`<script>` forwarding to
   tsserver is not wired, so script features are limited (untested).
-  **Bun** (pinned 1.4.5, `lsp/bin/bun`): first launch without it (not app-local,
+  **Bun** (pinned 1.5.0, `lsp/bin/bun`): first launch without it (not app-local,
   not on `PATH`, not `~/.bun/bin`) shows a non-dismissable **Set up Bun** dialog
   (Install / Quit). Windows `.cmd` shims are not moved to Bun yet.
   Status bar: one LSP icon → short list with Install / Remove (Remove deletes

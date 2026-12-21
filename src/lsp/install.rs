@@ -502,8 +502,8 @@ fn host_os_arch() -> Option<(&'static str, &'static str)> {
 }
 
 fn bun_asset() -> Option<BinaryAsset> {
-    // Pinned release: https://github.com/oven-sh/bun/releases/tag/bun-v1.4.5
-    const TAG: &str = "bun-v1.4.5";
+    // Pinned release: https://github.com/oven-sh/bun/releases/tag/bun-v1.5.0
+    const TAG: &str = "bun-v1.5.0";
     let (os, arch) = host_os_arch()?;
     let arch = if arch == "x86_64" { "x64" } else { arch };
     Some(BinaryAsset {
@@ -1249,7 +1249,7 @@ mod tests {
             .arg("--version")
             .output()
             .unwrap();
-        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "1.4.5");
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "1.5.0");
     }
 
     /// A stray `package.json` in a parent folder must not capture the install
