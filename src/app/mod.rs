@@ -533,6 +533,9 @@ impl IsengardApp {
         let activation_sub = cx.observe_window_activation(window, |this, window, cx| {
             this.window_active = window.is_window_active();
             if this.window_active {
+                if let Some(instance) = &this.instance {
+                    instance.touch();
+                }
                 this.reconcile_open_tabs_with_disk(window, cx);
             }
         });

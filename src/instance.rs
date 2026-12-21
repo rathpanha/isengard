@@ -6,7 +6,9 @@
 //! answers; otherwise it starts normally. A process that outlives its last
 //! window (kept alive by the tray) registers `<pid>.windowless` with the
 //! [`WINDOWLESS`] key instead, so a launch with no path wakes it rather than
-//! starting a second process.
+//! starting a second process. The process that owns the tray icon, when it has
+//! no window, hands a tray pick to the window process that was focused last
+//! ([`forward_tray`]); each window touches its entry when it gains focus.
 
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -14,12 +16,18 @@ use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::tray::{Command, Pick};
 use crate::workspace::Workspace;
 
-/// Sent to the running app when another launch asked for what it has open.
-pub struct RaiseRequest {
-    /// A file passed on the command line, to open once the window is up.
-    pub file: Option<PathBuf>,
+/// Sent to the running app by another process.
+pub enum Request {
+    /// Another launch asked for what this process has open.
+    Raise {
+        /// A file passed on the command line, to open once the window is up.
+        file: Option<PathBuf>,
+    },
+    /// A tray pick the tray's owner had no window for.
+    Tray(Pick),
 }
 
 fn registry_dir() -> Option<PathBuf> {
@@ -98,18 +106,73 @@ fn forward_key(key: &str, file: Option<&Path>) -> bool {
     false
 }
 
+/// Hands a tray pick to the window process that was focused last. `true`
+/// means one took it. Our own entry and windowless processes are skipped.
+pub fn forward_tray(pick: &Pick) -> bool {
+    let Some(dir) = registry_dir() else {
+        return false;
+    };
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return false;
+    };
+    let own = std::process::id().to_string();
+    let mut windows: Vec<_> = entries
+        .flatten()
+        .filter(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            name != own && !name.ends_with(".windowless")
+        })
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .collect();
+    windows.sort_by_key(|(modified, _)| std::cmp::Reverse(*modified));
+    let line = format!(
+        "tray\t{}\t{}",
+        pick.command.name(),
+        pick.token.as_deref().unwrap_or_default()
+    );
+    for (_, path) in windows {
+        let Ok(text) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let Some(port) = text.lines().next().and_then(|l| l.parse::<u16>().ok()) else {
+            continue;
+        };
+        if ask(port, &line) {
+            return true;
+        }
+        let _ = fs::remove_file(&path);
+    }
+    false
+}
+
 fn ask_raise(port: u16, file: Option<&Path>) -> bool {
+    let file = file.map(|f| f.to_string_lossy().into_owned());
+    ask(port, &format!("raise\t{}", file.unwrap_or_default()))
+}
+
+fn ask(port: u16, line: &str) -> bool {
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(300)) else {
         return false;
     };
     let _ = stream.set_read_timeout(Some(Duration::from_millis(1500)));
-    let line = file.map(|f| f.to_string_lossy().into_owned());
-    if writeln!(stream, "raise\t{}", line.unwrap_or_default()).is_err() {
+    if writeln!(stream, "{line}").is_err() {
         return false;
     }
     let mut reply = [0u8; 2];
     stream.read_exact(&mut reply).is_ok() && &reply == b"ok"
+}
+
+fn parse_request(line: &str) -> Option<Request> {
+    if let Some(rest) = line.strip_prefix("raise\t") {
+        let file = (!rest.is_empty()).then(|| PathBuf::from(rest));
+        return Some(Request::Raise { file });
+    }
+    let (name, token) = line.strip_prefix("tray\t")?.split_once('\t')?;
+    Some(Request::Tray(Pick {
+        command: Command::from_name(name)?,
+        token: (!token.is_empty()).then(|| token.to_owned()),
+    }))
 }
 
 /// This process's entry in the registry. Dropping removes it.
@@ -119,20 +182,20 @@ pub struct Registration {
 }
 
 impl Registration {
-    /// Starts listening; raise requests arrive on the returned receiver.
-    pub fn start() -> Option<(Self, flume::Receiver<RaiseRequest>)> {
+    /// Starts listening; requests arrive on the returned receiver.
+    pub fn start() -> Option<(Self, flume::Receiver<Request>)> {
         Self::start_as(std::process::id().to_string())
     }
 
     /// A process with no window left. Its own file name, so it never clashes
     /// with a window's entry while one closes and the other drops.
-    pub fn start_windowless() -> Option<(Self, flume::Receiver<RaiseRequest>)> {
+    pub fn start_windowless() -> Option<(Self, flume::Receiver<Request>)> {
         let (this, rx) = Self::start_as(format!("{}.windowless", std::process::id()))?;
         let _ = fs::write(&this.path, format!("{}\n{WINDOWLESS}\n", this.port));
         Some((this, rx))
     }
 
-    fn start_as(name: String) -> Option<(Self, flume::Receiver<RaiseRequest>)> {
+    fn start_as(name: String) -> Option<(Self, flume::Receiver<Request>)> {
         let dir = registry_dir()?;
         fs::create_dir_all(&dir).ok()?;
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).ok()?;
@@ -145,11 +208,10 @@ impl Registration {
                 if BufReader::new(&stream).read_line(&mut line).is_err() {
                     continue;
                 }
-                let Some(rest) = line.trim_end_matches(['\r', '\n']).strip_prefix("raise\t") else {
+                let Some(request) = parse_request(line.trim_end_matches(['\r', '\n'])) else {
                     continue;
                 };
-                let file = (!rest.is_empty()).then(|| PathBuf::from(rest));
-                if tx.send(RaiseRequest { file }).is_err() {
+                if tx.send(request).is_err() {
                     break;
                 }
                 let _ = (&stream).write_all(b"ok");
@@ -161,6 +223,14 @@ impl Registration {
         };
         this.set_workspace(None);
         Some((this, rx))
+    }
+
+    /// Marks this window as the one focused last (newest entry wins in
+    /// [`forward_tray`]).
+    pub fn touch(&self) {
+        if let Ok(file) = fs::OpenOptions::new().write(true).open(&self.path) {
+            let _ = file.set_modified(std::time::SystemTime::now());
+        }
     }
 
     /// Publishes what this window has open (nothing on the welcome screen).
@@ -200,6 +270,24 @@ mod tests {
     }
 
     #[test]
+    fn tray_pick_round_trips_to_a_window_entry() {
+        let (reg, rx) = Registration::start().expect("registry");
+        let pick = Pick {
+            command: Command::Screenshot,
+            token: Some("tok".into()),
+        };
+        // Our own pid is skipped, so rename the entry the way another process would have it.
+        let other = reg.path.with_file_name(format!("{}.fake", std::process::id()));
+        fs::rename(&reg.path, &other).unwrap();
+        assert!(forward_tray(&pick));
+        let Ok(Request::Tray(got)) = rx.try_recv() else {
+            panic!("expected a tray request");
+        };
+        assert_eq!(got, pick);
+        let _ = fs::remove_file(&other);
+    }
+
+    #[test]
     fn raise_round_trip_and_stale_entry() {
         let (reg, rx) = Registration::start().expect("registry");
         let dir = std::env::temp_dir().join(format!("isengard-inst-{}", std::process::id()));
@@ -207,7 +295,7 @@ mod tests {
         let ws = Workspace::from_folder(&dir);
         reg.set_workspace(Some(&ws));
         assert!(ask_raise(reg.port, None));
-        assert!(rx.try_recv().is_ok());
+        assert!(matches!(rx.try_recv(), Ok(Request::Raise { .. })));
         drop(reg);
         assert!(!ask_raise(1, None));
         let _ = fs::remove_dir_all(&dir);

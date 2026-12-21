@@ -25,6 +25,33 @@ pub enum Command {
     Quit,
 }
 
+impl Command {
+    /// Stable name, for menu ids and for forwarding a pick between processes.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Command::Screenshot => "screenshot",
+            Command::Show => "show",
+            Command::NewWindow => "new-window",
+            Command::OpenFolder => "open-folder",
+            Command::CheckForUpdates => "check-updates",
+            Command::Quit => "quit",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        [
+            Command::Screenshot,
+            Command::Show,
+            Command::NewWindow,
+            Command::OpenFolder,
+            Command::CheckForUpdates,
+            Command::Quit,
+        ]
+        .into_iter()
+        .find(|c| c.name() == name)
+    }
+}
+
 /// A tray pick plus the compositor's activation token for the click (Wayland
 /// only gets a window to the front with one; `None` where there is no such thing).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -105,7 +132,7 @@ mod backend {
 
     pub type Inner = TrayIcon;
 
-    const QUIT_ID: &str = "quit";
+    const QUIT_ID: &str = Command::Quit.name();
 
     pub fn start(tx: flume::Sender<Pick>) -> Result<Inner> {
         let menu = Menu::new();
@@ -159,14 +186,7 @@ mod backend {
     }
 
     fn id_of(cmd: Command) -> &'static str {
-        match cmd {
-            Command::Screenshot => "screenshot",
-            Command::Show => "show",
-            Command::NewWindow => "new-window",
-            Command::OpenFolder => "open-folder",
-            Command::CheckForUpdates => "check-updates",
-            Command::Quit => QUIT_ID,
-        }
+        cmd.name()
     }
 }
 

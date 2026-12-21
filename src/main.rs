@@ -317,7 +317,8 @@ fn open_main_window(
 /// Shows the tray icon and acts on its menu. The tray belongs to the process,
 /// not a window: closing the last window leaves it running so the tray tools
 /// (screenshot) stay available; a pick with no window opens a fresh one, and
-/// Quit exits. Without a tray the app quits with its last window.
+/// Quit exits. Without a tray the app quits with its last window. With no window
+/// of its own, a pick goes to the window process focused last (`forward_tray`).
 ///
 /// Only one running Isengard shows the icon (`tray::claim`); the others keep
 /// checking, so when the owner quits another one takes the icon over.
@@ -349,20 +350,46 @@ fn start_tray(app_menu_bar: Entity<gpui_kit::component::menu::AppMenuBar>, cx: &
                 if app::run_tray_command_on_active(&pick, cx) {
                     return;
                 }
-                // No window left: Quit just exits, anything else opens one first.
+                // No window left: Quit just exits.
                 if command == tray::Command::Quit {
                     cx.quit();
                     return;
                 }
-                if command == tray::Command::Screenshot {
-                    screenshot_without_window(pick.token, app_menu_bar.clone(), cx);
-                    return;
-                }
-                open_main_window(AppConfig::load(), None, app_menu_bar.clone(), cx);
-                // With no window left, "New Window" is just this window.
-                if command != tray::Command::NewWindow {
-                    app::run_tray_command_on_active(&pick, cx);
-                }
+                let app_menu_bar = app_menu_bar.clone();
+                cx.spawn(async move |cx| {
+                    // Another process may still have a window: the one focused
+                    // last takes the pick instead of this process opening one.
+                    let wanted = matches!(
+                        command,
+                        tray::Command::Screenshot
+                            | tray::Command::Show
+                            | tray::Command::CheckForUpdates
+                    );
+                    if wanted {
+                        let forwarded = {
+                            let pick = pick.clone();
+                            cx.background_spawn(async move { instance::forward_tray(&pick) })
+                                .await
+                        };
+                        if forwarded {
+                            return;
+                        }
+                    }
+                    cx.update(|cx| {
+                        // Nothing answered: a screenshot captures first (a
+                        // window must not cover it), anything else opens one.
+                        if command == tray::Command::Screenshot {
+                            screenshot_without_window(pick.token, app_menu_bar, cx);
+                            return;
+                        }
+                        open_main_window(AppConfig::load(), None, app_menu_bar, cx);
+                        // With no window left, "New Window" is just this window.
+                        if command != tray::Command::NewWindow {
+                            app::run_tray_command_on_active(&pick, cx);
+                        }
+                    });
+                })
+                .detach();
             });
         }
     })

@@ -180,7 +180,9 @@ takes everything else from disk, writes, and adopts the result.
 a folder/workspace that another process already has open raises that window
 (`instance::forward_to_running`) instead of opening it twice. A tray-only
 process with no window registers `<pid>.windowless`; a bare launch wakes it
-(`instance::wake_windowless`).
+(`instance::wake_windowless`). Tray picks that reach a windowless owner go to the
+most recently focused window process (`instance::forward_tray`, newest registry
+mtime).
 
 ### macOS
 
