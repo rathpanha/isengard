@@ -1,6 +1,6 @@
 # Current status
 
-Shipping editor (v0.3.32): welcome, multi-root workspaces, file tree, tabs,
+Shipping editor (v0.3.33): welcome, multi-root workspaces, file tree, tabs,
 tree-sitter editor, LSP Install, Bun + `bun fmt`, terminal, search, Source
 Control, Claude Agent panel (ACP), and in-app updates on Linux /
 macOS / Windows. Early phased plan (egui → Kit → Agent v1) is finished — do
@@ -664,7 +664,7 @@ What works today:
   for Updates…**, **Quit Isengard**; on Windows and Linux a left click shows the
   window. macOS / Windows use `tray-icon`; Linux uses `ksni` (StatusNotifierItem),
   so stock GNOME shows nothing without the AppIndicator extension (logged, no
-  error). The tray belongs to the process (`start_tray` in `main.rs`): closing the last window keeps Isengard running in the tray (when a tray exists; otherwise it quits); a tray pick with no window opens a fresh one, and **Quit** exits. Only one running Isengard shows the icon (`tray::claim`, a file lock in the data dir); the others retry every 5 s and take it over when the owner quits.
+  error). The tray belongs to the process (`start_tray` in `main.rs`): closing the last window keeps Isengard running in the tray (when a tray exists; otherwise it quits); a tray pick with no window of its own is first forwarded to the window process focused last (`instance::forward_tray`; each window `touch`es its registry entry on focus), and only opens a fresh window when none answers; **Quit** exits. Only one running Isengard shows the icon (`tray::claim`, a file lock in the data dir); the others retry every 5 s and take it over when the owner quits.
   **macOS Dock:** right-click the icon → **New Window** starts another process
   (`open -n` on the `.app`; `NewWindow` action, works with no window open);
   clicking the icon with every window closed opens a fresh one (`on_reopen`).

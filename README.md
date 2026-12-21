@@ -47,8 +47,8 @@ Ships for **Linux** (`.deb`, `.rpm`, and a binary tarball), **macOS** (universal
   shot, raises the window or opens a folder without switching to Isengard first
   (stock GNOME needs the AppIndicator extension to show tray icons). The tray
   keeps running after you close the last window, with one icon shared by all
-  open windows; with no window open, a screenshot is taken first and the window
-  opens afterwards, so it never covers what you wanted to capture. The window
+  open windows and goes to the window you used last; with no window open, a
+  screenshot is taken first and the window opens afterwards, so it never covers what you wanted to capture. The window
   comes to the front on its own on Linux, macOS and Windows; where Wayland
   still refuses, a "Screenshot ready" notification follows and clicking it
   brings the window forward.
