@@ -1,6 +1,6 @@
 # Current status
 
-Shipping editor (v0.3.31): welcome, multi-root workspaces, file tree, tabs,
+Shipping editor (v0.3.32): welcome, multi-root workspaces, file tree, tabs,
 tree-sitter editor, LSP Install, Bun + `bun fmt`, terminal, search, Source
 Control, Claude Agent panel (ACP), and in-app updates on Linux /
 macOS / Windows. Early phased plan (egui → Kit → Agent v1) is finished — do
