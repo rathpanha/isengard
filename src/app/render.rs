@@ -884,7 +884,7 @@ impl IsengardApp {
                             Button::new("status-jdk")
                                 .ghost()
                                 .cursor_pointer()
-                                .small()
+                                .xsmall()
                                 .label(
                                     active
                                         .as_ref()

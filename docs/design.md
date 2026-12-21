@@ -307,6 +307,10 @@ Add a row here whenever a new shared component is created.
   / `ChevronDown` toggle at the **far right**.
   Optional items (summary, stop, chevron) are simply absent on idle rows — no
   padding spacers. Children indent under the name, folded by default.
+- **Status-bar text buttons (Spaces, RAM · CPU, JDK, Java "Restart"):** `.xsmall()`
+  so the text is the same size as the plain `Ln, Col` / language labels. Keep
+  the default foreground colour: the brighter text next to the muted labels is
+  what tells the user the item is clickable. Do not mute it to match.
 - **Status-bar menus (Maven / Gradle / Services / JDK / LSP):** rows are left-aligned full-width
   rows with a hover fill (`menu_row` in `app/render.rs`): optional icon, label
   (truncates), muted detail (module, `:port`), trailing ghost icon button

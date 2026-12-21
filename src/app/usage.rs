@@ -220,7 +220,7 @@ impl IsengardApp {
                 Button::new("status-usage")
                     .ghost()
                     .cursor_pointer()
-                    .small()
+                    .xsmall()
                     .icon(LucideIcon::Cpu)
                     .label(label)
                     .tooltip("RAM and CPU (share of all cores) used by Isengard and what it runs"),

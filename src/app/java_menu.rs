@@ -131,7 +131,7 @@ impl IsengardApp {
                 Button::new("status-java-server")
                     .ghost()
                     .cursor_pointer()
-                    .small()
+                    .xsmall()
                     .icon(Icon::new(LucideIcon::CircleAlert).text_color(cx.theme().danger))
                     .label(format!("Java · {} — Restart", progress.message))
                     .text_color(cx.theme().danger)
@@ -951,7 +951,7 @@ impl IsengardApp {
                 Button::new("status-indent")
                     .ghost()
                     .cursor_pointer()
-                    .small()
+                    .xsmall()
                     .label(label)
                     .tooltip("Tab size for this project"),
             )
