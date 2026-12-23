@@ -1,6 +1,6 @@
 # Current status
 
-Shipping editor (v0.3.34): welcome, multi-root workspaces, file tree, tabs,
+Shipping editor (v0.3.35): welcome, multi-root workspaces, file tree, tabs,
 tree-sitter editor, LSP Install, Bun + `bun fmt`, terminal, search, Source
 Control, Claude Agent panel (ACP), and in-app updates on Linux /
 macOS / Windows. Early phased plan (egui → Kit → Agent v1) is finished — do
@@ -356,9 +356,11 @@ What works today:
   (`lsp/bridge.rs::accept_completion_with_imports`).
   **Maven reactors:** a service whose module is listed (directly or through
   aggregator poms) in the project's root `pom.xml` starts from the root as
-  `mvn -pl <module> -am install -DskipTests && mvn -pl <module> <run>`
-  (`java_tasks::reactor_module` / `Build::reactor_command`; `clean` joins the
-  first call when jdtls error stubs exist). Without it Maven resolved sibling
+  `mvn -pl .,<module>,!<module> -am install -DskipTests && mvn -pl <module> <run>`
+  (`java_tasks::Service::launch` / `Build::reactor_command`; `clean` joins
+  both calls when jdtls error stubs exist). The module itself is not installed,
+  so its `package` plugins do not run. Spring Boot is detected from the module's
+  own pom, not the root's. Without it Maven resolved sibling
   modules from `~/.m2`, so edits outside the service's own module were ignored
   on Start / Restart. Verified with a `/tmp` lib + app reactor (stale `ONE` vs
   fresh `TWO`); not driven through the GUI.

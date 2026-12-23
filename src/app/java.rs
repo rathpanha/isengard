@@ -658,28 +658,12 @@ impl IsengardApp {
             !self.running_in_group(&group, cx).is_empty()
                 || self.java_launching.contains_key(&group)
         });
-        let reactor = service.module.as_deref().and_then(|module| {
-            let rel = crate::java_tasks::reactor_module(&service.project, module)?;
-            let build = crate::java_tasks::detect(&service.project)?;
-            (build.tool == crate::java_tasks::Tool::Maven).then_some((build, rel))
-        });
-        let (build, reactor) = match reactor {
-            Some((build, rel)) => (Some(build), Some(rel)),
-            None => (
-                service
-                    .module
-                    .as_deref()
-                    .and_then(crate::java_tasks::detect),
-                None,
-            ),
-        };
-        if let Some(build) = build {
-            let opts = self
-                .java_service_options
-                .get(&group)
-                .cloned()
-                .unwrap_or_default();
-            let task = service.task_with(&build, extra, &opts);
+        let opts = self
+            .java_service_options
+            .get(&group)
+            .cloned()
+            .unwrap_or_default();
+        if let Some((build, task, reactor)) = service.launch(extra, &opts) {
             let env =
                 self.prepare_service_env(&group, &title, service.module.as_deref(), window, cx);
             let launch = Launch {

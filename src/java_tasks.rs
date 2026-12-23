@@ -222,8 +222,13 @@ impl Build {
 
     /// Run `task` for the reactor module `rel` from the reactor root. Maven run
     /// inside one module resolves its siblings from `~/.m2` (the last
-    /// `install`), so edits in them would be ignored: build and install the
-    /// module with everything it depends on first, then run only that module.
+    /// `install`), so edits in them would be ignored: build and install
+    /// everything it depends on first, then run only that module.
+    ///
+    /// The module itself is left out of the install: running it needs no jar,
+    /// and its `package` plugins (repackaging, encryption) can be slow or fail
+    /// on their own earlier output. The root (`.`) stays in so that call is
+    /// never empty, which Maven rejects.
     pub fn reactor_command(
         &self,
         rel: &str,
@@ -233,21 +238,27 @@ impl Build {
         maven: &MavenOptions,
     ) -> TerminalCommand {
         let program = self.program();
-        let pl = if cfg!(windows) {
-            format!("\"{rel}\"")
-        } else {
-            sh_quote(rel)
+        let quote = |s: &str| {
+            if cfg!(windows) {
+                format!("\"{s}\"")
+            } else {
+                sh_quote(s)
+            }
         };
-        let opts = maven.args().join(" ");
-        let base = if opts.is_empty() {
-            format!("{program} -pl {pl}")
-        } else {
-            format!("{program} {opts} -pl {pl}")
-        };
+        let mut mvn = program;
+        for opt in maven.args() {
+            mvn.push(' ');
+            mvn.push_str(&opt);
+        }
+        let upstream = quote(&format!(".,{rel},!{rel}"));
+        let module = quote(rel);
         let clean = if clean { " clean" } else { "" };
         let run = task.args.join(" ");
         shell_command(
-            &format!("{base} -am{clean} install -DskipTests && {base} {run}"),
+            &format!(
+                "{mvn} -pl {upstream} -am{clean} install -DskipTests \
+                 && {mvn} -pl {module}{clean} {run}"
+            ),
             jdk,
         )
     }
@@ -479,6 +490,29 @@ impl Service {
     /// Key shared by every instance of this service in the terminal panel.
     pub fn group_key(&self) -> String {
         format!("service:{}", self.main.file.display())
+    }
+
+    /// How to start this service: the build the command runs in, the task,
+    /// and for a Maven reactor module its path from that build's root. `None`
+    /// when no build holds the service.
+    pub fn launch(
+        &self,
+        extra_instance: bool,
+        opts: &RunOptions,
+    ) -> Option<(Build, Task, Option<String>)> {
+        let module = self.module.as_deref()?;
+        let own = detect(module)?;
+        // The task comes from the module's own build even in a reactor: Spring
+        // Boot is declared there, often not in the root pom.
+        let task = self.task_with(&own, extra_instance, opts);
+        let reactor = reactor_module(&self.project, module).and_then(|rel| {
+            let root = detect(&self.project)?;
+            (root.tool == Tool::Maven).then_some((root, rel))
+        });
+        Some(match reactor {
+            Some((root, rel)) => (root, task, Some(rel)),
+            None => (own, task, None),
+        })
     }
 
     /// What to run in `build` (the service's own module): Spring Boot apps use
@@ -1338,6 +1372,43 @@ mod tests {
         assert_eq!(reactor_module(p, p), None);
     }
 
+    #[test]
+    fn reactor_service_uses_spring_boot_declared_only_by_its_module() {
+        let dir = dir_with(&[("pom.xml", "<module>app</module>")]);
+        let module = dir.path().join("app");
+        std::fs::create_dir_all(&module).unwrap();
+        std::fs::write(
+            module.join("pom.xml"),
+            "<artifactId>spring-boot-maven-plugin</artifactId>",
+        )
+        .unwrap();
+        let service = Service {
+            main: MainClass {
+                file: module.join("App.java"),
+                qualified: "p.App".to_string(),
+            },
+            spring: true,
+            module: Some(module),
+            project: dir.path().to_path_buf(),
+            test: false,
+        };
+        let opts = RunOptions {
+            vm_options: "-Xmx384m".to_string(),
+            profiles: "dev,local".to_string(),
+            ..RunOptions::default()
+        };
+        let (build, task, rel) = service.launch(false, &opts).unwrap();
+        assert_eq!(build.root, dir.path());
+        assert_eq!(rel.as_deref(), Some("app"));
+        assert_eq!(task.args[0], "spring-boot:run");
+        let args = task.args.join(" ");
+        assert!(
+            args.contains("spring-boot.run.jvmArguments=-Xmx384m"),
+            "{args}"
+        );
+        assert!(args.contains("spring-boot.run.profiles="), "{args}");
+    }
+
     #[cfg(not(windows))]
     #[test]
     fn reactor_command_installs_upstream_then_runs_one_module() {
@@ -1355,8 +1426,8 @@ mod tests {
         let c = build.reactor_command("a/app", &t, true, None, &maven);
         assert!(
             c.args.last().unwrap().ends_with(
-                "mvn -s '/s.xml' -pl 'a/app' -am clean install -DskipTests \
-                 && mvn -s '/s.xml' -pl 'a/app' spring-boot:run"
+                "mvn -s '/s.xml' -pl '.,a/app,!a/app' -am clean install -DskipTests \
+                 && mvn -s '/s.xml' -pl 'a/app' clean spring-boot:run"
             ),
             "{:?}",
             c.args

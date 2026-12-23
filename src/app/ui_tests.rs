@@ -4757,6 +4757,54 @@ fn run_menu_lists_every_service_without_opening_a_file(cx: &mut TestAppContext) 
 
 #[cfg(unix)]
 #[gpui_kit::test]
+fn reactor_service_runs_spring_boot_and_does_not_package_itself(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    let root = maven_project(&h, "shop", "echo \"$*\" >> ran.txt");
+    std::fs::write(root.join("pom.xml"), "<module>app</module>").unwrap();
+    std::fs::create_dir_all(root.join("app/src/main/java")).unwrap();
+    std::fs::write(
+        root.join("app/pom.xml"),
+        "<artifactId>spring-boot-maven-plugin</artifactId>",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("app/src/main/java/ShopApplication.java"),
+        "@SpringBootApplication\nclass ShopApplication { public static void main(String[] a) {} }",
+    )
+    .unwrap();
+    h.open_folder(&root, cx);
+    let jdk = fake_jdk(&h, "jdk21", "21.0.2");
+    h.with_app(cx, |app, window, cx| app.register_jdk(&jdk, window, cx));
+    for _ in 0..50 {
+        if cx.read(|cx| h.app.read(cx).java_services.len()) == 1 {
+            break;
+        }
+        cx.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+
+    h.click("status-java-services", cx);
+    h.click("java-service-0", cx);
+    let mut ran = String::new();
+    for _ in 0..100 {
+        ran = std::fs::read_to_string(root.join("ran.txt")).unwrap_or_default();
+        if ran.lines().count() == 2 {
+            break;
+        }
+        cx.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert_eq!(
+        ran.lines().collect::<Vec<_>>(),
+        [
+            "-pl .,app,!app -am install -DskipTests",
+            "-pl app spring-boot:run -Dspring-boot.run.main-class=ShopApplication",
+        ]
+    );
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
 fn running_service_shows_port_and_stop_until_it_exits(cx: &mut TestAppContext) {
     let h = Harness::new(cx);
     let proj = maven_project(
