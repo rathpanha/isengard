@@ -326,15 +326,18 @@ impl IsengardApp {
                 self.config.agent.silent_model = settings.silent_model.clone();
                 self.config.agent.subagent_model = settings.subagent_model.clone();
                 self.config.agent.failure_sound = settings.failure_sound;
+                self.config.agent.claude_version = settings.claude_version.clone();
                 self.config.save();
                 let silent = settings.silent_model.clone();
                 let sub = settings.subagent_model.clone();
                 let sound = settings.failure_sound;
+                let adapter = settings.claude_version.clone();
                 for (other, _) in self.agents.values() {
                     if other != panel {
                         other.update(cx, |a, cx| {
                             a.set_shared_agent_models(silent.clone(), sub.clone(), cx);
                             a.set_shared_failure_sound(sound, cx);
+                            a.set_shared_claude_version(adapter.clone(), cx);
                         });
                     }
                 }

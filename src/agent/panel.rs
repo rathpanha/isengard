@@ -116,6 +116,18 @@ pub enum AgentPanelEvent {
     PromptabilityChanged,
 }
 
+/// Where the "Claude adapter" row in Agent settings is.
+#[derive(Clone, PartialEq)]
+enum AdapterCheck {
+    Idle,
+    Checking,
+    /// A newer adapter version is on npm.
+    Available(String),
+    UpToDate,
+    Updating,
+    Failed(SharedString),
+}
+
 #[derive(Clone)]
 enum Status {
     /// Not connected yet (or no folder open).
@@ -563,6 +575,9 @@ pub struct AgentPanel {
     /// Bumped per connection so events from a dropped one are ignored.
     generation: u64,
     turn_running: bool,
+    /// Adapter version on disk, read at each `start` (the settings row shows it).
+    adapter_version: Option<String>,
+    adapter_check: AdapterCheck,
     /// True while a `render_bottom_select` menu is open — the settings popover's
     /// outside-click dismiss ignores clicks that land in that detached menu.
     nested_menu_open: Rc<Cell<bool>>,
@@ -1088,6 +1103,8 @@ impl AgentPanel {
             pending_auth_ids: Vec::new(),
             generation: 0,
             turn_running: false,
+            adapter_version: None,
+            adapter_check: AdapterCheck::Idle,
             nested_menu_open: Rc::new(Cell::new(false)),
             outbound: VecDeque::new(),
             suspend_after_turn: false,
@@ -2829,10 +2846,14 @@ impl AgentPanel {
             return;
         }
         // Never in unit tests: that would reinstall the developer's real adapter.
-        if !cfg!(test) && acp::is_builtin_claude(&self.settings) && acp::claude_needs_upgrade() {
+        if !cfg!(test)
+            && acp::is_builtin_claude(&self.settings)
+            && acp::claude_needs_upgrade(&acp::claude_target_version(&self.settings))
+        {
             self.upgrade(cx);
             return;
         }
+        self.adapter_version = acp::installed_claude_version();
         let launch = match acp::resolve(&self.settings) {
             Resolved::Launch(launch) => launch,
             Resolved::ClaudeNotInstalled => {
@@ -3456,7 +3477,8 @@ impl AgentPanel {
         self.status = Status::Installing;
         self.install_error = None;
         cx.notify();
-        let task = cx.background_spawn(async move { acp::install_claude() });
+        let version = acp::claude_target_version(&self.settings);
+        let task = cx.background_spawn(async move { acp::install_claude(&version) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| match result {
@@ -3476,7 +3498,8 @@ impl AgentPanel {
     fn upgrade(&mut self, cx: &mut Context<Self>) {
         self.status = Status::Installing;
         cx.notify();
-        let task = cx.background_spawn(async move { acp::upgrade_claude() });
+        let version = acp::claude_target_version(&self.settings);
+        let task = cx.background_spawn(async move { acp::upgrade_claude(&version) });
         cx.spawn(async move |this, cx| {
             if let Err(err) = task.await {
                 log::warn!("claude agent: upgrade failed, keeping the old adapter: {err}");
@@ -3484,6 +3507,91 @@ impl AgentPanel {
             let _ = this.update(cx, |this, cx| this.start(cx));
         })
         .detach();
+    }
+
+    /// Agent settings → "Check for update": ask npm for the newest adapter.
+    fn check_adapter_update(&mut self, cx: &mut Context<Self>) {
+        self.adapter_check = AdapterCheck::Checking;
+        cx.notify();
+        let task = cx.background_spawn(async move { acp::fetch_latest_claude_version() });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                let installed = this
+                    .adapter_version
+                    .clone()
+                    .unwrap_or_else(|| acp::CLAUDE_VERSION.into());
+                this.adapter_check = match result {
+                    Ok(latest) if crate::update::is_newer(&latest, &installed) => {
+                        AdapterCheck::Available(latest)
+                    }
+                    Ok(_) => AdapterCheck::UpToDate,
+                    Err(err) => AdapterCheck::Failed(err.into()),
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Agent settings → "Update" / "Reset": swap the app-local adapter for
+    /// `version` and reconnect. A failure keeps the old adapter running.
+    /// `CLAUDE_VERSION` forgets the user's choice (back to the bundled pin).
+    fn update_adapter(&mut self, version: String, cx: &mut Context<Self>) {
+        if self.turn_running || self.adapter_check == AdapterCheck::Updating {
+            return;
+        }
+        self.adapter_check = AdapterCheck::Updating;
+        // Windows refuses to move the folder while the adapter runs from it.
+        self.disconnect(cx);
+        self.status = Status::Installing;
+        cx.notify();
+        let target = version.clone();
+        let task = cx.background_spawn(async move { acp::upgrade_claude(&target) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => {
+                        this.settings.claude_version =
+                            (version != acp::CLAUDE_VERSION).then_some(version);
+                        this.adapter_check = AdapterCheck::Idle;
+                        cx.emit(AgentPanelEvent::SettingsChanged);
+                    }
+                    Err(err) => {
+                        log::warn!("claude agent: update failed, keeping the old adapter: {err}");
+                        this.adapter_check = AdapterCheck::Failed(err.into());
+                    }
+                }
+                this.start(cx);
+            });
+        })
+        .detach();
+    }
+
+    #[cfg(test)]
+    pub fn adapter_check_done_for_test(&self) -> bool {
+        !matches!(
+            self.adapter_check,
+            AdapterCheck::Idle | AdapterCheck::Checking
+        )
+    }
+
+    /// Version the settings row currently offers to install, if any.
+    #[cfg(test)]
+    pub fn adapter_offer_for_test(&self) -> Option<String> {
+        match &self.adapter_check {
+            AdapterCheck::Available(v) => Some(v.clone()),
+            _ => None,
+        }
+    }
+
+    /// Sync the adapter choice from another panel without echoing a save.
+    pub fn set_shared_claude_version(&mut self, version: Option<String>, cx: &mut Context<Self>) {
+        if self.settings.claude_version != version {
+            self.settings.claude_version = version;
+            cx.notify();
+        }
     }
 
     fn login(&mut self, method: &LoginMethod, cx: &mut Context<Self>) {
@@ -7062,9 +7170,120 @@ impl AgentPanel {
             .w(px(420.))
             .gap_2()
             .p_2()
+            .when(acp::is_builtin_claude(&self.settings), |b| {
+                b.child(self.render_claude_adapter_setting_row(cx))
+            })
             .child(self.render_utility_model_setting_row(cx))
             .child(self.render_subagent_model_setting_row(cx))
             .child(self.render_failure_sound_setting_row(cx))
+            .into_any_element()
+    }
+
+    /// `Claude adapter  [🏷 v0.119.2]` — one line like the model rows. The
+    /// button is the state: version (click checks npm) → `Update to vX` →
+    /// spinner while working. A reset icon shows when off the bundled pin.
+    fn render_claude_adapter_setting_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let mute = cx.theme().muted_foreground;
+        let installed = self
+            .adapter_version
+            .clone()
+            .unwrap_or_else(|| acp::CLAUDE_VERSION.into());
+        let working = matches!(
+            self.adapter_check,
+            AdapterCheck::Checking | AdapterCheck::Updating
+        );
+        let busy = working || self.turn_running || matches!(self.status, Status::Installing);
+        let panel = cx.entity().downgrade();
+
+        let (icon, label, tip): (LucideIcon, SharedString, SharedString) = match &self.adapter_check
+        {
+            AdapterCheck::Available(v) => (
+                LucideIcon::Download,
+                format!("Update to {v}").into(),
+                format!("Install adapter {v}").into(),
+            ),
+            AdapterCheck::UpToDate => (
+                LucideIcon::Check,
+                installed.clone().into(),
+                "Up to date — check again".into(),
+            ),
+            AdapterCheck::Checking => (
+                LucideIcon::RefreshCw,
+                installed.clone().into(),
+                "Checking…".into(),
+            ),
+            AdapterCheck::Updating => (LucideIcon::Download, "Updating".into(), "Updating…".into()),
+            AdapterCheck::Idle | AdapterCheck::Failed(_) => (
+                LucideIcon::RefreshCw,
+                installed.clone().into(),
+                "Check for update".into(),
+            ),
+        };
+        let update_to = match &self.adapter_check {
+            AdapterCheck::Available(v) => Some(v.clone()),
+            _ => None,
+        };
+        let main = Button::new("agent-settings-claude-adapter-check")
+            .ghost()
+            .small()
+            .icon(icon)
+            .label(label)
+            .tooltip(tip)
+            .loading(working)
+            .disabled(busy)
+            .when(!busy, |b| b.cursor_pointer())
+            .on_click({
+                let panel = panel.clone();
+                move |_, _, cx| {
+                    _ = panel.update(cx, |this, cx| match update_to.clone() {
+                        Some(v) => this.update_adapter(v, cx),
+                        None => this.check_adapter_update(cx),
+                    });
+                }
+            });
+        let reset = (installed != acp::CLAUDE_VERSION).then(|| {
+            Button::new("agent-settings-claude-adapter-reset")
+                .ghost()
+                .small()
+                .icon(LucideIcon::RotateCw)
+                .tooltip(format!("Reset to bundled v{}", acp::CLAUDE_VERSION))
+                .disabled(busy)
+                .when(!busy, |b| b.cursor_pointer())
+                .on_click(move |_, _, cx| {
+                    _ = panel.update(cx, |this, cx| {
+                        this.update_adapter(acp::CLAUDE_VERSION.into(), cx)
+                    });
+                })
+        });
+        let error = match &self.adapter_check {
+            AdapterCheck::Failed(err) => Some(err.clone()),
+            _ => None,
+        };
+        v_flex()
+            .w_full()
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .id("agent-settings-claude-adapter-label")
+                            .flex_shrink_0()
+                            .text_sm()
+                            .text_color(mute)
+                            .child("Claude adapter"),
+                    )
+                    .child(main)
+                    .children(reset),
+            )
+            .children(error.map(|err| {
+                div()
+                    .id("agent-settings-claude-adapter-error")
+                    .text_xs()
+                    .text_color(cx.theme().danger)
+                    .child(err)
+            }))
             .into_any_element()
     }
 

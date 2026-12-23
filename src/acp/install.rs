@@ -8,7 +8,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// npm package that speaks ACP on top of the Claude Agent SDK.
 pub const CLAUDE_PACKAGE: &str = "@agentclientprotocol/claude-agent-acp";
 /// Pinned on purpose; existing installs move to a new pin on the next agent
-/// start ([`claude_needs_upgrade`]). Its bundled Claude Code decides which
+/// start ([`claude_needs_upgrade`]), unless the user updated past it from
+/// Agent settings ([`claude_target_version`]). Its bundled Claude Code decides which
 /// models the Model picker offers. Both sides speak ACP v1, so this can move
 /// ahead of the `agent-client-protocol` crate — rerun the ignored
 /// `claude_adapter_installs_app_locally` test after a bump.
@@ -41,10 +42,58 @@ pub fn claude_bin_in(root: &Path) -> PathBuf {
         .join("index.js")
 }
 
-/// Installs the pinned Claude adapter app-locally (blocking — run off the UI thread).
-pub fn install_claude() -> Result<(), String> {
-    install_claude_in(&agents_root())
+/// Adapter version to run: the one the user updated to in Agent settings when
+/// it is newer than the bundled pin, else the pin (a newer Isengard moves
+/// users who never updated forward, and a stale choice never downgrades).
+pub fn claude_target_version(settings: &crate::config::AgentSettings) -> String {
+    settings
+        .claude_version
+        .as_deref()
+        .filter(|v| crate::update::is_newer(v, CLAUDE_VERSION))
+        .unwrap_or(CLAUDE_VERSION)
+        .to_owned()
 }
+
+/// Installs `version` of the Claude adapter app-locally (blocking — run off the UI thread).
+pub fn install_claude(version: &str) -> Result<(), String> {
+    install_claude_in(&agents_root(), version)
+}
+
+/// Version of the app-local adapter on disk, if installed.
+pub fn installed_claude_version() -> Option<String> {
+    installed_claude_version_in(&agents_root())
+}
+
+/// Latest adapter version published on npm.
+pub fn fetch_latest_claude_version() -> Result<String, String> {
+    #[cfg(test)]
+    if let Some(v) = TEST_LATEST_CLAUDE.lock().unwrap().clone() {
+        return Ok(v);
+    }
+    let url = format!(
+        "https://registry.npmjs.org/{}/latest",
+        CLAUDE_PACKAGE.replace('/', "%2f")
+    );
+    let mut response = crate::update::agent(Some(crate::update::API_TIMEOUT))
+        .get(&url)
+        .header("Accept", "application/json")
+        .call()
+        .map_err(|e| format!("could not reach npm: {e}"))?;
+    let body = response
+        .body_mut()
+        .read_to_string()
+        .map_err(|e| format!("reading npm response: {e}"))?;
+    let json: serde_json::Value =
+        serde_json::from_str(&body).map_err(|e| format!("bad npm response: {e}"))?;
+    json.get("version")
+        .and_then(|v| v.as_str())
+        .map(str::to_owned)
+        .ok_or_else(|| "npm response had no version".into())
+}
+
+/// UI tests stand in for npm with this canned version.
+#[cfg(test)]
+pub static TEST_LATEST_CLAUDE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 /// `version` from the installed adapter's own `package.json`.
 fn installed_claude_version_in(root: &Path) -> Option<String> {
@@ -58,29 +107,32 @@ fn installed_claude_version_in(root: &Path) -> Option<String> {
 
 static UPGRADE_CHECKED: AtomicBool = AtomicBool::new(false);
 
-/// True when an app-local adapter is installed but is not [`CLAUDE_VERSION`].
+/// True when an app-local adapter is installed but older than `target`
+/// (see [`claude_target_version`]); a newer one the user chose is left alone.
 /// Answers `true` at most once per process, so a failed upgrade (offline, …)
 /// falls back to the old adapter instead of retrying on every start.
 ///
 /// ponytail: only the first panel to start upgrades; panels starting during
 /// that run the old adapter until they reconnect.
-pub fn claude_needs_upgrade() -> bool {
+pub fn claude_needs_upgrade(target: &str) -> bool {
     !UPGRADE_CHECKED.swap(true, Ordering::Relaxed)
-        && installed_claude_version_in(&agents_root()).is_some_and(|v| v != CLAUDE_VERSION)
+        && installed_claude_version_in(&agents_root())
+            .is_some_and(|v| crate::update::is_newer(target, &v))
 }
 
-/// Installs the pin beside the current adapter, then swaps it in, so a failed
+/// Installs `version` beside the current adapter, then swaps it in, so a failed
 /// install leaves the working one untouched (blocking — run off the UI thread).
-pub fn upgrade_claude() -> Result<(), String> {
-    upgrade_claude_in(&agents_root())
+/// Also the way back: `CLAUDE_VERSION` here resets to the bundled pin.
+pub fn upgrade_claude(version: &str) -> Result<(), String> {
+    upgrade_claude_in(&agents_root(), version)
 }
 
-fn upgrade_claude_in(root: &Path) -> Result<(), String> {
+fn upgrade_claude_in(root: &Path, version: &str) -> Result<(), String> {
     let staging = root.join(".upgrade");
     let old = root.join(".old");
     let _ = fs::remove_dir_all(&staging);
     let _ = fs::remove_dir_all(&old);
-    install_claude_in(&staging)?;
+    install_claude_in(&staging, version)?;
     let dir = claude_dir(root);
     // Windows refuses while an adapter is running from `dir`: keep the old one.
     fs::rename(&dir, &old).map_err(|e| format!("could not move the old adapter: {e}"))?;
@@ -93,8 +145,8 @@ fn upgrade_claude_in(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub fn install_claude_in(root: &Path) -> Result<(), String> {
-    let specs = [format!("{CLAUDE_PACKAGE}@{CLAUDE_VERSION}")];
+pub fn install_claude_in(root: &Path, version: &str) -> Result<(), String> {
+    let specs = [format!("{CLAUDE_PACKAGE}@{version}")];
     let dir = claude_dir(root);
     let bin = claude_bin_in(root);
     let first = crate::lsp::bun_install_with(&dir, &specs, &[])?;
@@ -189,9 +241,12 @@ mod tests {
     #[ignore]
     fn claude_adapter_installs_app_locally() {
         let tmp = tempfile::tempdir().unwrap();
-        install_claude_in(tmp.path()).unwrap();
+        install_claude_in(tmp.path(), CLAUDE_VERSION).unwrap();
         assert!(claude_bin_in(tmp.path()).is_file());
-        assert_eq!(installed_claude_version_in(tmp.path()).as_deref(), Some(CLAUDE_VERSION));
+        assert_eq!(
+            installed_claude_version_in(tmp.path()).as_deref(),
+            Some(CLAUDE_VERSION)
+        );
 
         let settings = crate::config::AgentSettings::default();
         let crate::acp::Resolved::Launch(launch) =
@@ -202,7 +257,11 @@ mod tests {
         let conn = crate::acp::AgentConnection::spawn(&launch, vec![tmp.path().to_path_buf()]);
         let deadline = std::time::Duration::from_secs(120);
         loop {
-            match conn.events.recv_timeout(deadline).expect("agent went quiet") {
+            match conn
+                .events
+                .recv_timeout(deadline)
+                .expect("agent went quiet")
+            {
                 crate::acp::AgentEvent::Connected(_) => conn.open(crate::acp::SessionOpen::New),
                 crate::acp::AgentEvent::SessionOpened { config_options, .. } => {
                     let dump = format!("{config_options:?}");
@@ -218,6 +277,44 @@ mod tests {
         }
     }
 
+    /// Network: `cargo test claude_adapter_updates_and_resets -- --ignored --nocapture`.
+    /// Installs the pin, swaps to another published release, then resets to the pin.
+    #[test]
+    #[ignore]
+    fn claude_adapter_updates_and_resets() {
+        let tmp = tempfile::tempdir().unwrap();
+        install_claude_in(tmp.path(), CLAUDE_VERSION).unwrap();
+        println!("npm latest {}", fetch_latest_claude_version().unwrap());
+        // npm's latest may equal the pin; swap to a different real release so
+        // the version visibly changes.
+        let other = "0.119.3-preview.2";
+        upgrade_claude_in(tmp.path(), other).unwrap();
+        assert_eq!(
+            installed_claude_version_in(tmp.path()).as_deref(),
+            Some(other)
+        );
+        assert!(claude_bin_in(tmp.path()).is_file());
+        upgrade_claude_in(tmp.path(), CLAUDE_VERSION).unwrap();
+        assert_eq!(
+            installed_claude_version_in(tmp.path()).as_deref(),
+            Some(CLAUDE_VERSION)
+        );
+        assert!(claude_bin_in(tmp.path()).is_file());
+        assert!(!tmp.path().join(".upgrade").exists() && !tmp.path().join(".old").exists());
+    }
+
+    #[test]
+    fn target_version_is_the_pin_unless_the_user_went_newer() {
+        let mut s = crate::config::AgentSettings::default();
+        assert_eq!(claude_target_version(&s), CLAUDE_VERSION);
+        s.claude_version = Some("0.0.1".into());
+        assert_eq!(claude_target_version(&s), CLAUDE_VERSION);
+        s.claude_version = Some("99.0.0".into());
+        assert_eq!(claude_target_version(&s), "99.0.0");
+        s.claude_version = Some("garbage".into());
+        assert_eq!(claude_target_version(&s), CLAUDE_VERSION);
+    }
+
     #[test]
     fn installed_version_reads_the_package_manifest() {
         let tmp = tempfile::tempdir().unwrap();
@@ -230,6 +327,9 @@ mod tests {
             .join("package.json");
         fs::create_dir_all(manifest.parent().unwrap()).unwrap();
         fs::write(&manifest, r#"{"name":"x","version":"0.1.0"}"#).unwrap();
-        assert_eq!(installed_claude_version_in(tmp.path()).as_deref(), Some("0.1.0"));
+        assert_eq!(
+            installed_claude_version_in(tmp.path()).as_deref(),
+            Some("0.1.0")
+        );
     }
 }

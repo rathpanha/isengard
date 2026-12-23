@@ -4362,6 +4362,56 @@ fn agent_failure_sound_can_be_turned_off(cx: &mut TestAppContext) {
     assert_eq!(crate::notify::failure_sounds_for_test(), before, "muted");
 }
 
+/// Agent settings: "Check for update" asks npm (stubbed here) and offers the
+/// newer adapter as an Update button; an up-to-date answer offers none.
+#[gpui_kit::test]
+fn agent_settings_offers_a_newer_claude_adapter(cx: &mut TestAppContext) {
+    let agent = FakeAgent::new();
+    crate::acp::testing::install(&agent);
+    let h = Harness::with_config(AppConfig::default(), cx);
+    let folder = h.folder("proj");
+    remember_workspace_agent(&h, &folder, "claude", cx);
+    h.open_folder(&folder, cx);
+    h.press("secondary-shift-b", cx);
+    h.wait_ready(cx);
+    h.click("agent-settings-button", cx);
+    let offer = |cx: &mut TestAppContext| {
+        cx.read(|cx| {
+            h.app
+                .read(cx)
+                .agent
+                .clone()
+                .unwrap()
+                .read(cx)
+                .adapter_offer_for_test()
+        })
+    };
+    assert!(h.has("agent-settings-claude-adapter-check", cx));
+    assert_eq!(offer(cx), None);
+
+    *crate::acp::TEST_LATEST_CLAUDE.lock().unwrap() = Some(crate::acp::CLAUDE_VERSION.into());
+    h.click("agent-settings-claude-adapter-check", cx);
+    h.wait_for(cx, "check finished", |cx| {
+        cx.read(|cx| {
+            h.app
+                .read(cx)
+                .agent
+                .clone()
+                .unwrap()
+                .read(cx)
+                .adapter_check_done_for_test()
+        })
+    });
+    assert_eq!(offer(cx), None, "same version offers nothing");
+
+    *crate::acp::TEST_LATEST_CLAUDE.lock().unwrap() = Some("99.0.0".into());
+    h.click("agent-settings-claude-adapter-check", cx);
+    h.wait_for(cx, "update offered", |cx| {
+        offer(cx).as_deref() == Some("99.0.0")
+    });
+    *crate::acp::TEST_LATEST_CLAUDE.lock().unwrap() = None;
+}
+
 /// A command the agent runs that fails plays the failure sound while the
 /// turn is live; the same update arriving outside a turn (replayed history)
 /// stays silent.

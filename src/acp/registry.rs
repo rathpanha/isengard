@@ -235,6 +235,7 @@ mod tests {
             silent_model: None,
             subagent_model: None,
             failure_sound: true,
+            claude_version: None,
         };
         let Resolved::Launch(launch) = resolve_in(&settings, tmp.path(), None) else {
             panic!("expected a launch");

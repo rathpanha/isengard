@@ -404,7 +404,7 @@ pub fn updates_dir() -> PathBuf {
 /// server would otherwise leave "Check for Updates" with no answer).
 /// `global` also caps the whole request; downloads pass `None` and rely on the
 /// connect / first-byte limits so big files can take as long as they need.
-fn agent(global: Option<std::time::Duration>) -> ureq::Agent {
+pub(crate) fn agent(global: Option<std::time::Duration>) -> ureq::Agent {
     use std::time::Duration;
     ureq::Agent::config_builder()
         .timeout_connect(Some(Duration::from_secs(10)))
@@ -414,7 +414,7 @@ fn agent(global: Option<std::time::Duration>) -> ureq::Agent {
         .into()
 }
 
-const API_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+pub(crate) const API_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// UI tests stand in for GitHub with this canned release.
 #[cfg(test)]

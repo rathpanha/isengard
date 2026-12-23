@@ -571,6 +571,10 @@ pub struct AgentSettings {
     /// Play a sound when a command the agent runs fails (Agent settings).
     #[serde(default = "default_true")]
     pub failure_sound: bool,
+    /// Claude adapter version the user updated to from Agent settings.
+    /// `None` → the bundled pin; one older than the pin is ignored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claude_version: Option<String>,
 }
 
 impl Default for AgentSettings {
@@ -582,6 +586,7 @@ impl Default for AgentSettings {
             silent_model: None,
             subagent_model: None,
             failure_sound: true,
+            claude_version: None,
         }
     }
 }

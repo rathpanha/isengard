@@ -761,6 +761,12 @@ is at 5.x). After a pin bump run the ignored `claude_adapter_installs_app_locall
 (real install + ACP handshake, prints the Model options). Existing installs
 upgrade on the next agent start (`claude_needs_upgrade`, once per process):
 `upgrade_claude` installs into `agents/.upgrade`, then swaps the folder in,
-so an offline or failed upgrade keeps the old adapter. Docs online often
+so an offline or failed upgrade keeps the old adapter. Users can move past
+the pin themselves: Agent settings → "Claude adapter" checks npm
+(`fetch_latest_claude_version`), `Update to vX` swaps via `upgrade_claude` and stores
+`agent.claude_version` in `config.json`; `claude_target_version` returns that
+choice only when it is newer than the pin, and `claude_needs_upgrade` only
+upgrades an install *older* than the target, so a user's newer adapter is never
+reverted. The reset icon reinstalls the pin and clears the choice. Docs online often
 show the older 0.x/2.x crate API. Do not depend on crates.io `gpui-terminal` — it targets a different GPUI;
 our panel is a local adaptation.
