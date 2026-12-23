@@ -16,7 +16,7 @@ pub use client::{
     SessionOpen, SilentConfigValue,
 };
 pub use files::slice_lines;
-pub use install::install_claude;
+pub use install::{claude_needs_upgrade, install_claude, upgrade_claude};
 pub use registry::{
     AgentLaunch, CLAUDE_AGENT_NAME, Resolved, agent_slot_id, is_builtin_claude,
     launch_for_workspace, panel_key, resolve, split_panel_key,

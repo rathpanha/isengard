@@ -590,8 +590,9 @@ src/
   tab). Auth: we advertise `auth.terminal`; `authRequired` (-32000) → login
   buttons run `<agent command> <method args>` via
   `TerminalPanel::add_command_session` (one-off tabs are not persisted).
-  We do **not** advertise ACP client `terminal/*` — Claude Agent 0.94.0
-  runs Bash in-process and never calls those methods. Transcript-footer
+  We do **not** advertise ACP client `terminal/*` — Claude Agent runs Bash
+  in-process and never calls those methods (0.94.0; in 0.119.2 they appear
+  only under its ACP v2 code, and we initialize with v1). Transcript-footer
   `activity_label` shows the in-progress tool title (or Thinking / Writing)
   while a turn runs (header keeps the session title only). Composer
   attachments (`agent::mention` + `agent::prompt`): `@` opens a
@@ -753,7 +754,13 @@ and/or PATH — not inside the app binary). Download deps: `ureq`, `flate2`,
 `tar`, `zip`, `xz2`; updates add `sha2` + `minisign-verify`. `AppConfig.lsp` holds the master switch and `languages`
 map. Agent panel: `agent-client-protocol = "=3.4.0"` (feature `process`;
 schema `=1.12.0` comes with it) + `futures = "0.3"`; the Claude adapter is
-pinned in `acp/install.rs` (`CLAUDE_VERSION`). Upgrade both together — the
-3.x API and the adapter change quickly, and docs online often show the
-older 0.x/2.x API. Do not depend on crates.io `gpui-terminal` — it targets a different GPUI;
+pinned in `acp/install.rs` (`CLAUDE_VERSION`); its bundled Claude Code
+decides which models the Model picker lists. Both speak ACP v1, so the
+adapter can move ahead of the crate (0.119.2 runs on crate 3.4.0; crates.io
+is at 5.x). After a pin bump run the ignored `claude_adapter_installs_app_locally`
+(real install + ACP handshake, prints the Model options). Existing installs
+upgrade on the next agent start (`claude_needs_upgrade`, once per process):
+`upgrade_claude` installs into `agents/.upgrade`, then swaps the folder in,
+so an offline or failed upgrade keeps the old adapter. Docs online often
+show the older 0.x/2.x crate API. Do not depend on crates.io `gpui-terminal` — it targets a different GPUI;
 our panel is a local adaptation.

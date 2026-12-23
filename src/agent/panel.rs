@@ -2828,6 +2828,11 @@ impl AgentPanel {
             self.attach(connection, cx);
             return;
         }
+        // Never in unit tests: that would reinstall the developer's real adapter.
+        if !cfg!(test) && acp::is_builtin_claude(&self.settings) && acp::claude_needs_upgrade() {
+            self.upgrade(cx);
+            return;
+        }
         let launch = match acp::resolve(&self.settings) {
             Resolved::Launch(launch) => launch,
             Resolved::ClaudeNotInstalled => {
@@ -3462,6 +3467,21 @@ impl AgentPanel {
                     cx.notify();
                 }
             });
+        })
+        .detach();
+    }
+
+    /// Move an existing adapter to the pinned version, then start whichever
+    /// one is installed (a failed upgrade keeps the old adapter).
+    fn upgrade(&mut self, cx: &mut Context<Self>) {
+        self.status = Status::Installing;
+        cx.notify();
+        let task = cx.background_spawn(async move { acp::upgrade_claude() });
+        cx.spawn(async move |this, cx| {
+            if let Err(err) = task.await {
+                log::warn!("claude agent: upgrade failed, keeping the old adapter: {err}");
+            }
+            let _ = this.update(cx, |this, cx| this.start(cx));
         })
         .detach();
     }
