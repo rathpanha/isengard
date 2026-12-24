@@ -438,7 +438,9 @@ What works today:
   Windows / macOS untested.
 - **Terminal:** multi-tab bottom panel while a folder/workspace is open (not
   on welcome). Toggle show/hide (`Ctrl+\``); New Terminal (`Ctrl+Shift+\`` /
-  header `+`) always adds a tab. The header gear (left) picks the shell new tabs run
+  header `+`) always adds a tab. Java projects also get a **Terminal |
+  Services** header switch that keeps service / Maven / Gradle tabs out of the
+  shell list (rules in design.md). The header gear (left) picks the shell new tabs run
   (global `terminal_shell` in `config.json`; empty = `$SHELL` / `ComSpec`;
   interactive tabs only — services keep their own shell; Windows shell
   detection untested). Multi-root asks for root only when creating

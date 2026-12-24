@@ -7605,3 +7605,98 @@ fn accepting_an_auto_import_keeps_the_caret_after_the_inserted_name(cx: &mut Tes
     let want = after.find("List\n}").unwrap() + 4;
     assert_eq!(caret, want, "caret must follow the typed name:\n{after}");
 }
+
+fn terminal_group(h: &Harness, cx: &mut TestAppContext) -> crate::terminal::panel::TabGroup {
+    cx.read(|cx| h.app.read(cx).terminal.read(cx).group())
+}
+
+fn active_terminal(h: &Harness, cx: &mut TestAppContext) -> Option<usize> {
+    cx.read(|cx| h.app.read(cx).terminal.read(cx).active_id_for_test())
+}
+
+fn has_terminal_row(h: &Harness, id: usize, cx: &mut TestAppContext) -> bool {
+    h.has(
+        Box::leak(format!("term-tab-close-{id}").into_boxed_str()),
+        cx,
+    )
+}
+
+#[gpui_kit::test]
+fn terminal_offers_no_services_switch_outside_java(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    let ws = h.folder("ws");
+    h.open_folder(&ws, cx);
+    h.with_app(cx, |app, w, cx| {
+        app.on_toggle_terminal(&crate::app::ToggleTerminal, w, cx)
+    });
+    assert!(h.has("terminal-new", cx));
+    assert!(!h.has("terminal-group-shells", cx));
+    assert!(!h.has("terminal-group-services", cx));
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn services_have_their_own_terminal_list(cx: &mut TestAppContext) {
+    use crate::terminal::panel::TabGroup;
+    let h = Harness::new(cx);
+    h.folder("ws");
+    // The build file is in a module, not at the workspace root.
+    let a = spring_service(&h, "alpha", 8081);
+    open_services(&h, 1, cx);
+    h.with_app(cx, |app, w, cx| {
+        app.on_toggle_terminal(&crate::app::ToggleTerminal, w, cx)
+    });
+    assert!(h.has("terminal-group-services", cx), "found by the scan");
+    let shell = active_terminal(&h, cx).expect("shell");
+
+    h.with_app(cx, |app, w, cx| app.run_java_service(0, w, cx));
+    wait_for(&a.join("up.txt"));
+    settle(cx);
+    assert_eq!(terminal_group(&h, cx), TabGroup::Services);
+    let service = active_terminal(&h, cx).expect("service");
+    assert!(has_terminal_row(&h, service, cx));
+    assert!(!has_terminal_row(&h, shell, cx));
+    // A selected service does not change which shell is restored.
+    assert_eq!(
+        cx.read(|cx| h.app.read(cx).terminal.read(cx).active_index()),
+        0
+    );
+
+    h.click("terminal-group-shells", cx);
+    assert_eq!(active_terminal(&h, cx), Some(shell));
+    assert!(has_terminal_row(&h, shell, cx));
+    assert!(!has_terminal_row(&h, service, cx));
+
+    // A restart leaves the user in the shell.
+    h.with_app(cx, |app, _, cx| app.restart_java_task(service, cx));
+    pump_until(cx, "the restart", |cx| {
+        let tasks = running_tasks(&h, cx);
+        tasks.len() == 1 && tasks[0].id != service && tasks[0].port.is_some()
+    });
+    settle(cx);
+    assert_eq!(terminal_group(&h, cx), TabGroup::Terminal);
+    assert_eq!(active_terminal(&h, cx), Some(shell));
+    let restarted = running_tasks(&h, cx)[0].id;
+    h.click("terminal-group-services", cx);
+    assert_eq!(active_terminal(&h, cx), Some(restarted));
+
+    // The last service closing leaves an empty list, not a hidden panel.
+    h.with_app(cx, |app, _, cx| app.stop_java_task(restarted, cx));
+    pump_until(cx, "the stop", |cx| {
+        cx.read(|cx| {
+            h.app
+                .read(cx)
+                .terminal
+                .read(cx)
+                .tab_title(restarted)
+                .is_none()
+        })
+    });
+    settle(cx);
+    assert!(h.terminal_visible(cx));
+    assert_eq!(terminal_group(&h, cx), TabGroup::Services);
+    assert_eq!(active_terminal(&h, cx), None);
+    h.click("terminal-group-shells", cx);
+    assert_eq!(active_terminal(&h, cx), Some(shell));
+    stop_everything(&h, cx);
+}

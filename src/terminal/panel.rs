@@ -4,9 +4,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use gpui_kit::assets::IconName as LucideIcon;
 use gpui_kit::component::{
-    ActiveTheme as _, IconName, Sizable as _, WindowExt as _,
-    button::{Button, ButtonVariants as _},
+    ActiveTheme as _, IconName, Selectable as _, Sizable as _, WindowExt as _,
+    button::{Button, ButtonGroup, ButtonVariants as _},
     h_flex, h_resizable,
     resizable::resizable_panel,
     v_flex,
@@ -101,6 +102,21 @@ impl TaskState {
     }
 }
 
+/// Which list of the panel a tab is in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TabGroup {
+    /// Plain shells and one-off programs (SSH, agent login).
+    Terminal,
+    /// Tabs started from the Java menus (services, Maven / Gradle tasks).
+    Services,
+}
+
+/// Narrowest tab list whose Terminal / Services switch has room for text.
+const SWITCH_LABELS_MIN_WIDTH: f32 = 280.;
+
+/// Narrowest tab list while the switch is shown (its header must fit).
+const SWITCH_MIN_WIDTH: f32 = 150.;
+
 /// What a new task tab is an instance of.
 pub struct TaskSpec {
     /// Tab title (a further instance is numbered by the panel).
@@ -173,6 +189,14 @@ pub fn detect_port(text: &str) -> Option<u16> {
 }
 
 impl TerminalTab {
+    fn group(&self) -> TabGroup {
+        if self.task.is_some() {
+            TabGroup::Services
+        } else {
+            TabGroup::Terminal
+        }
+    }
+
     fn is_busy(&self) -> bool {
         self.task.as_ref().is_some_and(|t| t.running) || self._session.has_foreground_process()
     }
@@ -217,7 +241,14 @@ pub struct CloseTerminalTab {
 pub struct TerminalPanel {
     visible: bool,
     tabs: Vec<TerminalTab>,
-    active: usize,
+    /// List on screen (see [`Self::group`] for the one in effect).
+    group: TabGroup,
+    /// Selected tab id of each [`TabGroup`], indexed by it.
+    selected: [Option<usize>; 2],
+    /// The workspace is a Java project: offer the Terminal / Services switch.
+    java: bool,
+    /// A closed tab took keyboard focus with it and nothing replaced it.
+    orphaned_focus: bool,
     next_id: usize,
     /// Extra env for new plain shells (e.g. `JAVA_HOME` of the project JDK).
     shell_env: Vec<(String, String)>,
@@ -243,7 +274,10 @@ impl TerminalPanel {
         Self {
             visible: false,
             tabs: Vec::new(),
-            active: 0,
+            group: TabGroup::Terminal,
+            selected: [None, None],
+            java: false,
+            orphaned_focus: false,
             next_id: 1,
             shell_env: Vec::new(),
             show_scrollbar: true,
@@ -289,7 +323,50 @@ impl TerminalPanel {
 
     #[cfg(test)]
     pub fn active_title_for_test(&self) -> Option<&str> {
-        self.tabs.get(self.active).map(|t| t.title.as_str())
+        self.active_tab().map(|t| t.title.as_str())
+    }
+
+    #[cfg(test)]
+    pub fn active_id_for_test(&self) -> Option<usize> {
+        self.active_tab().map(|t| t.id)
+    }
+
+    /// The switch is offered for Java projects, and whenever a task tab exists
+    /// (it must stay reachable).
+    pub fn has_switch(&self) -> bool {
+        self.java || self.tabs.iter().any(|t| t.task.is_some())
+    }
+
+    /// The list on screen: always Terminal without the switch.
+    pub fn group(&self) -> TabGroup {
+        if self.has_switch() {
+            self.group
+        } else {
+            TabGroup::Terminal
+        }
+    }
+
+    pub fn set_java(&mut self, java: bool, cx: &mut Context<Self>) {
+        if self.java != java {
+            self.java = java;
+            cx.notify();
+        }
+    }
+
+    pub fn show_group(&mut self, group: TabGroup, window: &mut Window, cx: &mut Context<Self>) {
+        self.group = group;
+        self.focus_active(window, cx);
+        cx.notify();
+    }
+
+    /// True once after a closed tab left keyboard focus with nowhere to go.
+    pub fn take_orphaned_focus(&mut self) -> bool {
+        std::mem::take(&mut self.orphaned_focus)
+    }
+
+    fn active_tab(&self) -> Option<&TerminalTab> {
+        let id = self.selected[self.group() as usize]?;
+        self.tabs.iter().find(|t| t.id == id)
     }
 
     /// Store the latest sample (tab labels, Run menu).
@@ -643,14 +720,13 @@ impl TerminalPanel {
     }
 
     pub fn focus_handle(&self, cx: &App) -> Option<FocusHandle> {
-        self.tabs
-            .get(self.active)
+        self.active_tab()
             .map(|tab| tab.view.read(cx).focus_handle().clone())
     }
 
     /// Types `text` into the active tab's prompt without pressing Enter.
     pub fn type_in_active(&mut self, text: &str, cx: &mut Context<Self>) {
-        if let Some(tab) = self.tabs.get(self.active) {
+        if let Some(tab) = self.active_tab() {
             tab.view.update(cx, |view, cx| view.type_text(text, cx));
         }
     }
@@ -658,7 +734,7 @@ impl TerminalPanel {
     /// Test: type `line` into the active tab and press Enter.
     #[cfg(test)]
     pub fn run_line_for_test(&mut self, line: &str, cx: &mut Context<Self>) {
-        if let Some(tab) = self.tabs.get(self.active) {
+        if let Some(tab) = self.active_tab() {
             tab.view.update(cx, |view, cx| {
                 view.type_text(line, cx);
                 view.press_enter_for_test();
@@ -668,8 +744,7 @@ impl TerminalPanel {
 
     /// Selected text in the active terminal tab, if any.
     pub fn active_selection_text(&self, cx: &App) -> Option<String> {
-        self.tabs
-            .get(self.active)
+        self.active_tab()
             .and_then(|tab| tab.view.read(cx).selection_text())
     }
 
@@ -689,7 +764,8 @@ impl TerminalPanel {
         for tab in self.tabs.drain(..) {
             tab.stop_in_background();
         }
-        self.active = 0;
+        self.group = TabGroup::Terminal;
+        self.selected = [None, None];
         cx.notify();
     }
 
@@ -702,13 +778,15 @@ impl TerminalPanel {
             .collect()
     }
 
-    /// Index of the active tab within [`Self::session_cwds`].
+    /// Index of the selected shell within [`Self::session_cwds`].
     pub fn active_index(&self) -> usize {
-        self.tabs
+        let selected = self.selected[TabGroup::Terminal as usize];
+        let ix = self
+            .tabs
             .iter()
-            .take(self.active)
-            .filter(|t| t.persist)
-            .count()
+            .position(|t| Some(t.id) == selected)
+            .unwrap_or(0);
+        self.tabs.iter().take(ix).filter(|t| t.persist).count()
     }
 
     /// Respawn tabs from saved cwds (skips missing directories). Fresh shells —
@@ -722,7 +800,8 @@ impl TerminalPanel {
         cx: &mut Context<Self>,
     ) {
         self.tabs.clear();
-        self.active = 0;
+        self.group = TabGroup::Terminal;
+        self.selected = [None, None];
         for cwd in cwds.iter().filter(|p| p.is_dir()) {
             if let Ok(tab) = self.spawn_tab(cwd.clone(), None, false, cx) {
                 self.tabs.push(tab);
@@ -733,7 +812,8 @@ impl TerminalPanel {
             cx.notify();
             return;
         }
-        self.active = active.min(self.tabs.len() - 1);
+        let active = active.min(self.tabs.len() - 1);
+        self.selected[TabGroup::Terminal as usize] = Some(self.tabs[active].id);
         self.visible = visible;
         if visible {
             self.focus_active(window, cx);
@@ -785,6 +865,11 @@ impl TerminalPanel {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         let mut tab = self.spawn_tab(cwd, Some((command, Box::new(|_, _| {}))), true, cx)?;
+        // A restart must not pull the user out of the shell they are in.
+        let keep_shell = spec.instance.is_some()
+            && self.visible
+            && self.group() == TabGroup::Terminal
+            && self.active_tab().is_some();
         let instance = spec.instance.unwrap_or_else(|| {
             self.tabs
                 .iter()
@@ -815,7 +900,13 @@ impl TerminalPanel {
         });
         self.window = Some(window.window_handle());
         let id = tab.id;
-        self.push_active(tab, window, cx);
+        if keep_shell {
+            self.tabs.push(tab);
+            self.selected[TabGroup::Services as usize] = Some(id);
+            cx.notify();
+        } else {
+            self.push_active(tab, window, cx);
+        }
         self.watch_task_exit(id, cx);
         // The "starting" indicator ends by itself when no readiness shows up.
         cx.spawn(async move |this, cx| {
@@ -827,16 +918,23 @@ impl TerminalPanel {
     }
 
     fn push_active(&mut self, tab: TerminalTab, window: &mut Window, cx: &mut Context<Self>) {
+        self.group = tab.group();
+        self.selected[self.group as usize] = Some(tab.id);
         self.tabs.push(tab);
-        self.active = self.tabs.len() - 1;
         self.visible = true;
         self.focus_active(window, cx);
         cx.notify();
     }
 
     pub fn select_tab(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(ix) = self.tabs.iter().position(|t| t.id == id) {
-            self.active = ix;
+        if let Some(group) = self
+            .tabs
+            .iter()
+            .find(|t| t.id == id)
+            .map(TerminalTab::group)
+        {
+            self.group = group;
+            self.selected[group as usize] = Some(id);
             self.focus_active(window, cx);
             cx.notify();
         }
@@ -881,9 +979,9 @@ impl TerminalPanel {
 
     fn reorder_tab(&mut self, from: usize, to: usize, window: &mut Window, cx: &mut Context<Self>) {
         let tab = self.tabs.remove(from);
+        // Activate the dragged tab.
+        self.selected[tab.group() as usize] = Some(tab.id);
         self.tabs.insert(to, tab);
-        // Activate the dragged tab at its new index.
-        self.active = to;
         self.focus_active(window, cx);
         cx.notify();
     }
@@ -906,26 +1004,40 @@ impl TerminalPanel {
         };
         // Close × tooltip can stick if the tab unmounts before Kit's hide settles.
         window.dismiss_tooltip(cx);
+        let had_focus = self.tabs[ix]
+            .view
+            .read(cx)
+            .focus_handle()
+            .is_focused(window);
+        let group = self.tabs[ix].group();
+        // Its place among the tabs of the same list.
+        let place = self.tabs[..ix]
+            .iter()
+            .filter(|t| t.group() == group)
+            .count();
         let tab = self.tabs.remove(ix);
         tab.stop_in_background();
+        if self.selected[group as usize] == Some(id) {
+            let same: Vec<usize> = self
+                .tabs
+                .iter()
+                .filter(|t| t.group() == group)
+                .map(|t| t.id)
+                .collect();
+            self.selected[group as usize] = same.get(place).or(same.last()).copied();
+        }
         if self.tabs.is_empty() {
-            self.active = 0;
+            self.group = TabGroup::Terminal;
             self.visible = false;
-        } else {
-            if self.active >= self.tabs.len() {
-                self.active = self.tabs.len() - 1;
-            } else if ix < self.active {
-                self.active -= 1;
-            }
-            if focus {
-                self.focus_active(window, cx);
-            }
+        } else if focus || had_focus {
+            self.focus_active(window, cx);
+            self.orphaned_focus = had_focus && self.active_tab().is_none();
         }
         cx.notify();
     }
 
     fn focus_active(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(tab) = self.tabs.get(self.active) {
+        if let Some(tab) = self.active_tab() {
             let handle = tab.view.read(cx).focus_handle().clone();
             handle.focus(window, cx);
         }
@@ -1045,7 +1157,12 @@ impl TerminalPanel {
 
     fn title_for(&self, cwd: &PathBuf) -> String {
         let base = document::file_name(cwd);
-        let same = self.tabs.iter().filter(|t| t.cwd == *cwd).count();
+        // Services running in the folder do not number its shells.
+        let same = self
+            .tabs
+            .iter()
+            .filter(|t| t.task.is_none() && t.cwd == *cwd)
+            .count();
         if same == 0 {
             base
         } else {
@@ -1074,21 +1191,88 @@ fn palette_from_theme(cx: &App) -> ColorPalette {
         .build()
 }
 
+impl TerminalPanel {
+    /// Terminal / Services switch in the tab list header.
+    fn render_switch(&self, cx: &mut Context<Self>) -> ButtonGroup {
+        let group = self.group();
+        let labelled = self.tabs_width >= SWITCH_LABELS_MIN_WIDTH;
+        let button = |id: &'static str, of: TabGroup, name: &str| {
+            let count = self.tabs.iter().filter(|t| t.group() == of).count();
+            let text = format!("{name} {count}");
+            let button = Button::new(id).cursor_pointer().selected(group == of);
+            if labelled {
+                button.label(text)
+            } else {
+                match of {
+                    TabGroup::Terminal => button.icon(IconName::SquareTerminal),
+                    TabGroup::Services => button.icon(LucideIcon::Layers),
+                }
+                .tooltip(text)
+            }
+        };
+        ButtonGroup::new("terminal-group")
+            .outline()
+            .xsmall()
+            .child(button(
+                "terminal-group-shells",
+                TabGroup::Terminal,
+                "Terminal",
+            ))
+            .child(button(
+                "terminal-group-services",
+                TabGroup::Services,
+                "Services",
+            ))
+            .on_click(cx.listener(|this, selected: &Vec<usize>, window, cx| {
+                let group = if selected.contains(&1) {
+                    TabGroup::Services
+                } else {
+                    TabGroup::Terminal
+                };
+                this.show_group(group, window, cx);
+                window.dispatch_action(Box::new(crate::app::TerminalTabsChanged), cx);
+            }))
+    }
+}
+
 impl Render for TerminalPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.visible {
             return div().into_any_element();
         }
 
-        let active_id = self.tabs.get(self.active).map(|t| t.id);
-        let active_view = self.tabs.get(self.active).map(|t| t.view.clone());
+        let active_id = self.active_tab().map(|t| t.id);
+        let active_view = self.active_tab().map(|t| t.view.clone());
+        let group = self.group();
+        let switch = self.has_switch().then(|| self.render_switch(cx));
+        let min_width = if switch.is_some() {
+            SWITCH_MIN_WIDTH
+        } else {
+            100.
+        };
 
         let panel = cx.entity().downgrade();
-        let tabs_width = px(self.tabs_width);
+        let tabs_width = px(self.tabs_width.max(min_width));
+        let empty = active_view.is_none();
         let terminal_pane = div()
             .size_full()
             .min_w_0()
-            .when_some(active_view, |this, view| this.child(view));
+            .when_some(active_view, |this, view| this.child(view))
+            .when(empty, |this| {
+                this.child(
+                    div()
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(match group {
+                            TabGroup::Terminal => "No terminals open",
+                            TabGroup::Services => "No services running",
+                        }),
+                )
+            });
         let tab_list = v_flex()
             .size_full()
             .border_l_1()
@@ -1115,6 +1299,7 @@ impl Render for TerminalPanel {
                                     .dispatch_action(Box::new(crate::app::ChooseTerminalShell), cx);
                             }),
                     )
+                    .children(switch)
                     .child(
                         h_flex()
                             .gap_1()
@@ -1150,6 +1335,7 @@ impl Render for TerminalPanel {
                 let mut tab_els: Vec<AnyElement> = self
                     .tabs
                     .iter()
+                    .filter(|tab| tab.group() == group)
                     .map(|tab| {
                         let id = tab.id;
                         let before_id = id;
@@ -1272,14 +1458,21 @@ impl Render for TerminalPanel {
             .on_resize(move |state, _, cx| {
                 let width = state.read(cx).sizes().get(1).map(|w| f32::from(*w));
                 if let Some(w) = width {
-                    let _ = panel.update(cx, |this, _| this.tabs_width = w.clamp(100., 600.));
+                    let _ = panel.update(cx, |this, cx| {
+                        let labelled = this.tabs_width >= SWITCH_LABELS_MIN_WIDTH;
+                        this.tabs_width = w.clamp(100., 600.);
+                        // The switch changes between text and icons.
+                        if labelled != (this.tabs_width >= SWITCH_LABELS_MIN_WIDTH) {
+                            cx.notify();
+                        }
+                    });
                 }
             })
             .child(resizable_panel().child(terminal_pane))
             .child(
                 resizable_panel()
                     .size(tabs_width)
-                    .size_range(px(100.)..px(600.))
+                    .size_range(px(min_width)..px(600.))
                     .child(tab_list),
             )
             .into_any_element()

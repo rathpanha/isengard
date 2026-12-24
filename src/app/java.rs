@@ -610,6 +610,7 @@ impl IsengardApp {
         let folders = self.workspace.folders().to_vec();
         if folders.is_empty() {
             self.java_services.clear();
+            self.sync_terminal_java_group(cx);
             return;
         }
         cx.spawn(async move |this, cx| {
@@ -617,14 +618,24 @@ impl IsengardApp {
                 .background_spawn(async move { crate::java_tasks::scan_services(&folders) })
                 .await;
             this.update(cx, |this, cx| {
-                if this.java_services_gen == generation && this.java_services != found {
-                    this.java_services = found;
-                    cx.notify();
+                if this.java_services_gen == generation {
+                    if this.java_services != found {
+                        this.java_services = found;
+                        cx.notify();
+                    }
+                    this.sync_terminal_java_group(cx);
                 }
             })
             .ok();
         })
         .detach();
+    }
+
+    /// The terminal panel offers its Services list for Java projects, also
+    /// when the services sit below the workspace folders.
+    pub(super) fn sync_terminal_java_group(&mut self, cx: &mut Context<Self>) {
+        let java = self.java_project || !self.java_services.is_empty();
+        self.terminal.update(cx, |term, cx| term.set_java(java, cx));
     }
 
     /// Start one service from the Run menu.

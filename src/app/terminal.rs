@@ -201,7 +201,11 @@ impl IsengardApp {
         cx: &mut Context<Self>,
     ) {
         self.persist_session(cx);
-        if !self.terminal.read(cx).has_sessions() {
+        let orphaned = self
+            .terminal
+            .update(cx, |term, _| term.take_orphaned_focus());
+        // Also when the list just switched to is empty.
+        if orphaned || self.terminal.read(cx).focus_handle(cx).is_none() {
             self.focus_active_editor(window, cx);
         }
         cx.notify();

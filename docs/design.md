@@ -372,7 +372,17 @@ Add a row here whenever a new shared component is created.
   header with `Plus` (new) + `Minus` (minimize). Terminal fills the rest.
   Toggle (`Ctrl+\`` / status-bar) shows/hides without spawning; if no sessions
   yet, creates the first. **New Terminal** (`Ctrl+Shift+\`` / `Plus` / View menu)
-  always spawns a tab. Multi-root: root picker only when creating a session
+  always spawns a tab. **Java projects** (build file at a workspace root, a
+  service found by the scan, or any task tab) get a **Terminal | Services**
+  switch in that header: Services lists tabs started from the Java menus
+  (services, `main` classes, Maven / Gradle tasks), Terminal everything else.
+  Each side shows its own list and console and keeps its own selection. Text
+  labels with counts from 280px of list width, icons with count tooltips
+  below; the list's minimum is 150px while the switch shows. Starting or
+  showing a task switches to Services, New Terminal to Terminal; a Restart
+  leaves you in your shell. An empty side says "No terminals open" / "No
+  services running"; the panel hides only when both are empty. Without the
+  switch there is one list, as before. Multi-root: root picker only when creating a session
   (↑↓ / Enter / Cancel), not when un-minimizing. Tab cwds, visibility, and
   panel height are stored per workspace in `sessions` (shells respawn).
 - **Agent panel (right):** Kit `h_resizable("agent-split-…")` around the
