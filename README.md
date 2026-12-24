@@ -29,7 +29,8 @@ Ships for **Linux** (`.deb`, `.rpm`, and a binary tarball), **macOS** (universal
   MapStruct work), JDKs found on your machine with a per-workspace picker,
   Maven and Gradle tasks, and a Services menu that starts, stops and restarts
   your `main` classes with their own environment variables (secrets masked).
-  Quick fixes on `Alt+Enter`, per-type file icons (also in the New menu), new
+  Their tabs get their own **Services** list in the terminal panel, apart from
+  your shells. Quick fixes on `Alt+Enter`, per-type file icons (also in the New menu), new
   classes written with 2-space indents by default, Windows-aware Stop, and
   multi-module Maven services that rebuild their sibling modules on every
   Start / Restart.
