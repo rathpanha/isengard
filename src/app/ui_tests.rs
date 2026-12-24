@@ -4785,15 +4785,10 @@ fn reactor_service_runs_spring_boot_and_does_not_package_itself(cx: &mut TestApp
 
     h.click("status-java-services", cx);
     h.click("java-service-0", cx);
-    let mut ran = String::new();
-    for _ in 0..100 {
-        ran = std::fs::read_to_string(root.join("ran.txt")).unwrap_or_default();
-        if ran.lines().count() == 2 {
-            break;
-        }
-        cx.run_until_parked();
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
+    pump_until(cx, "the build and the run", |_| {
+        std::fs::read_to_string(root.join("ran.txt")).is_ok_and(|r| r.lines().count() == 2)
+    });
+    let ran = std::fs::read_to_string(root.join("ran.txt")).unwrap();
     assert_eq!(
         ran.lines().collect::<Vec<_>>(),
         [
@@ -7698,5 +7693,161 @@ fn services_have_their_own_terminal_list(cx: &mut TestAppContext) {
     assert_eq!(active_terminal(&h, cx), None);
     h.click("terminal-group-shells", cx);
     assert_eq!(active_terminal(&h, cx), Some(shell));
+    stop_everything(&h, cx);
+}
+
+/// A reactor `ws` with services `alpha` and `beta`. Its fake `mvnw` logs every
+/// call to `ran.txt`; an install takes a moment and fails when `fail` exists.
+#[cfg(unix)]
+fn reactor(h: &Harness, cx: &mut TestAppContext) -> PathBuf {
+    let root = maven_project(
+        h,
+        "ws",
+        "case \"$*\" in\n\
+         *install*) echo \"begin $*\" >> ran.txt; sleep 1; echo end >> ran.txt; [ ! -f fail ];;\n\
+         *) echo \"run $*\" >> ran.txt; trap 'exit 0' INT TERM; while true; do sleep 0.1; done;;\n\
+         esac",
+    );
+    std::fs::write(
+        root.join("pom.xml"),
+        "<module>alpha</module><module>beta</module>",
+    )
+    .unwrap();
+    for name in ["alpha", "beta"] {
+        let module = root.join(name);
+        std::fs::create_dir_all(module.join("src/main/java")).unwrap();
+        std::fs::write(
+            module.join("pom.xml"),
+            "<artifactId>spring-boot-starter</artifactId>",
+        )
+        .unwrap();
+        std::fs::write(
+            module.join("src/main/java/App.java"),
+            format!("@SpringBootApplication\nclass {name}App {{ public static void main(String[] a) {{}} }}"),
+        )
+        .unwrap();
+    }
+    h.open_folder(&root, cx);
+    let jdk = fake_jdk(h, "jdk21", "21.0.2");
+    h.with_app(cx, |app, window, cx| app.register_jdk(&jdk, window, cx));
+    pump_until(cx, "the scan", |cx| {
+        cx.read(|cx| h.app.read(cx).java_services.len() == 2)
+    });
+    root
+}
+
+/// `ran.txt` with each line cut to its first word.
+#[cfg(unix)]
+fn steps(root: &Path) -> Vec<String> {
+    std::fs::read_to_string(root.join("ran.txt"))
+        .unwrap_or_default()
+        .lines()
+        .map(|l| l.split(' ').next().unwrap_or_default().to_string())
+        .collect()
+}
+
+#[cfg(unix)]
+fn nothing_pending(h: &Harness, cx: &mut TestAppContext) -> bool {
+    cx.read(|cx| h.app.read(cx).java_launching.is_empty())
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn start_all_builds_a_reactor_once_before_any_service_runs(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    let root = reactor(&h, cx);
+    h.with_app(cx, |app, window, cx| {
+        app.start_all_java_services(window, cx)
+    });
+    pump_until(cx, "both services", |_| steps(&root).len() == 4);
+    settle(cx);
+    assert_eq!(steps(&root), ["begin", "end", "run", "run"]);
+    let ran = std::fs::read_to_string(root.join("ran.txt")).unwrap();
+    assert!(
+        ran.starts_with("begin -pl .,alpha,beta,!alpha,!beta -am install -DskipTests\n"),
+        "{ran}"
+    );
+    let names: Vec<String> = running_tasks(&h, cx).into_iter().map(|t| t.name).collect();
+    assert_eq!(names.len(), 2, "the build tab is gone: {names:?}");
+    assert!(nothing_pending(&h, cx));
+    stop_everything(&h, cx);
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_start_during_a_reactor_build_waits_for_its_own_build(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    let root = reactor(&h, cx);
+    h.with_app(cx, |app, window, cx| app.run_java_service(0, window, cx));
+    pump_until(cx, "the first build", |_| !steps(&root).is_empty());
+    h.with_app(cx, |app, window, cx| app.run_java_service(1, window, cx));
+    pump_until(cx, "both services", |_| steps(&root).len() == 6);
+    let installs: Vec<String> = steps(&root).into_iter().filter(|s| s != "run").collect();
+    assert_eq!(
+        installs,
+        ["begin", "end", "begin", "end"],
+        "never two at once"
+    );
+    pump_until(cx, "no pending start", |cx| nothing_pending(&h, cx));
+    stop_everything(&h, cx);
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_failed_reactor_build_starts_nothing_and_the_next_one_can(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    let root = reactor(&h, cx);
+    std::fs::write(root.join("fail"), "").unwrap();
+    h.with_app(cx, |app, window, cx| {
+        app.start_all_java_services(window, cx)
+    });
+    pump_until(cx, "the failure", |cx| {
+        steps(&root).len() == 2 && nothing_pending(&h, cx)
+    });
+    settle(cx);
+    assert_eq!(steps(&root), ["begin", "end"]);
+
+    std::fs::remove_file(root.join("fail")).unwrap();
+    h.with_app(cx, |app, window, cx| {
+        app.start_all_java_services(window, cx)
+    });
+    pump_until(cx, "both services", |_| steps(&root).len() == 6);
+    stop_everything(&h, cx);
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn stop_all_during_a_reactor_build_starts_nothing(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    let root = reactor(&h, cx);
+    h.with_app(cx, |app, window, cx| app.run_java_service(0, window, cx));
+    pump_until(cx, "the build", |_| !steps(&root).is_empty());
+    h.with_app(cx, |app, window, cx| app.run_java_service(1, window, cx));
+    h.with_app(cx, |app, window, cx| app.stop_java_tasks(window, cx));
+    pump_until(cx, "the stop", |cx| {
+        nothing_pending(&h, cx) && running_tasks(&h, cx).is_empty()
+    });
+    settle(cx);
+    assert!(!steps(&root).contains(&"run".to_string()));
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn closing_the_build_tab_drops_its_services(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    let root = reactor(&h, cx);
+    h.with_app(cx, |app, window, cx| app.run_java_service(0, window, cx));
+    pump_until(cx, "the build", |_| !steps(&root).is_empty());
+    let build = running_tasks(&h, cx)[0].id;
+    h.with_app(cx, |app, window, cx| {
+        app.terminal
+            .update(cx, |t, cx| t.close_tab(build, window, cx))
+    });
+    pump_until(cx, "the drop", |cx| nothing_pending(&h, cx));
+
+    h.with_app(cx, |app, window, cx| app.run_java_service(0, window, cx));
+    pump_until(cx, "the service", |_| {
+        steps(&root).contains(&"run".to_string())
+    });
     stop_everything(&h, cx);
 }

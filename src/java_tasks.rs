@@ -220,16 +220,44 @@ impl Build {
         shell_command(&line, jdk)
     }
 
-    /// Run `task` for the reactor module `rel` from the reactor root. Maven run
+    /// Build and install what the reactor modules `rels` depend on. Maven run
     /// inside one module resolves its siblings from `~/.m2` (the last
-    /// `install`), so edits in them would be ignored: build and install
-    /// everything it depends on first, then run only that module.
+    /// `install`), so without this edits in them would be ignored.
     ///
-    /// The module itself is left out of the install: running it needs no jar,
-    /// and its `package` plugins (repackaging, encryption) can be slow or fail
-    /// on their own earlier output. The root (`.`) stays in so that call is
-    /// never empty, which Maven rejects.
-    pub fn reactor_command(
+    /// The modules in `rels` are left out: running them needs no jar, and their
+    /// `package` plugins (repackaging, encryption) can be slow or fail on their
+    /// own earlier output. One that another module depends on stays in. The
+    /// root (`.`) stays in so the list is never empty, which Maven rejects.
+    ///
+    /// Only one of these may run at a time per reactor: two would write the
+    /// same `target/` folders.
+    pub fn reactor_install_command(
+        &self,
+        rels: &[&str],
+        clean: bool,
+        jdk: Option<&Path>,
+        maven: &MavenOptions,
+    ) -> TerminalCommand {
+        let libraries = depended_on(&self.root, rels);
+        let mut list = vec![".".to_string()];
+        list.extend(rels.iter().map(|r| r.to_string()));
+        list.extend(
+            rels.iter()
+                .filter(|r| !libraries.contains(**r))
+                .map(|r| format!("!{r}")),
+        );
+        let clean = if clean { " clean" } else { "" };
+        let line = format!(
+            "{} -pl {} -am{clean} install -DskipTests",
+            self.maven_line(maven),
+            quote_module(&list.join(","))
+        );
+        shell_command(&line, jdk)
+    }
+
+    /// Run `task` for the reactor module `rel` from the reactor root, after
+    /// [`Self::reactor_install_command`].
+    pub fn reactor_run_command(
         &self,
         rel: &str,
         task: &Task,
@@ -237,31 +265,107 @@ impl Build {
         jdk: Option<&Path>,
         maven: &MavenOptions,
     ) -> TerminalCommand {
-        let program = self.program();
-        let quote = |s: &str| {
-            if cfg!(windows) {
-                format!("\"{s}\"")
-            } else {
-                sh_quote(s)
-            }
-        };
-        let mut mvn = program;
-        for opt in maven.args() {
-            mvn.push(' ');
-            mvn.push_str(&opt);
-        }
-        let upstream = quote(&format!(".,{rel},!{rel}"));
-        let module = quote(rel);
         let clean = if clean { " clean" } else { "" };
-        let run = task.args.join(" ");
-        shell_command(
-            &format!(
-                "{mvn} -pl {upstream} -am{clean} install -DskipTests \
-                 && {mvn} -pl {module}{clean} {run}"
-            ),
-            jdk,
-        )
+        let line = format!(
+            "{} -pl {}{clean} {}",
+            self.maven_line(maven),
+            quote_module(rel),
+            task.args.join(" ")
+        );
+        shell_command(&line, jdk)
     }
+
+    fn maven_line(&self, maven: &MavenOptions) -> String {
+        let mut line = self.program();
+        for opt in maven.args() {
+            line.push(' ');
+            line.push_str(&opt);
+        }
+        line
+    }
+}
+
+fn quote_module(s: &str) -> String {
+    if cfg!(windows) {
+        format!("\"{s}\"")
+    } else {
+        sh_quote(s)
+    }
+}
+
+/// `pom` without every `<tag>…</tag>` block.
+fn without_blocks(pom: &str, tag: &str) -> String {
+    let (open, close) = (format!("<{tag}>"), format!("</{tag}>"));
+    let mut out = String::new();
+    let mut rest = pom;
+    while let Some(at) = rest.find(&open) {
+        out.push_str(&rest[..at]);
+        match rest[at..].find(&close) {
+            Some(end) => rest = &rest[at + end + close.len()..],
+            None => return out,
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The text of every `<tag>…</tag>` in `pom`.
+fn tag_values<'a>(pom: &'a str, tag: &str) -> Vec<&'a str> {
+    let (open, close) = (format!("<{tag}>"), format!("</{tag}>"));
+    let mut rest = pom;
+    let mut out = Vec::new();
+    while let Some(at) = rest.find(&open) {
+        rest = &rest[at + open.len()..];
+        let Some(end) = rest.find(&close) else {
+            break;
+        };
+        out.push(rest[..end].trim());
+        rest = &rest[end + close.len()..];
+    }
+    out
+}
+
+/// Which of the reactor modules `rels` some module of the reactor at `root`
+/// declares as a dependency: those must be installed like any library.
+fn depended_on<'a>(root: &Path, rels: &[&'a str]) -> std::collections::HashSet<&'a str> {
+    fn walk(dir: &Path, depth: usize, used: &mut std::collections::HashSet<String>) {
+        if depth > 8 {
+            return;
+        }
+        let pom = read(&dir.join("pom.xml"));
+        // Managed versions and plugin dependencies are not module dependencies.
+        let own = without_blocks(&without_blocks(&pom, "dependencyManagement"), "build");
+        for dependency in tag_values(&own, "dependency") {
+            used.extend(
+                tag_values(dependency, "artifactId")
+                    .first()
+                    .map(|a| a.to_string()),
+            );
+        }
+        for module in tag_values(&pom, "module") {
+            walk(&dir.join(module), depth + 1, used);
+        }
+    }
+    let mut used = std::collections::HashSet::new();
+    walk(root, 0, &mut used);
+    rels.iter()
+        .copied()
+        .filter(|rel| {
+            let pom = read(&root.join(rel).join("pom.xml"));
+            let own = [
+                "parent",
+                "dependencyManagement",
+                "dependencies",
+                "build",
+                "profiles",
+            ]
+            .iter()
+            .fold(pom, |pom, tag| without_blocks(&pom, tag));
+            tag_values(&own, "artifactId")
+                .first()
+                .is_some_and(|a| used.contains(*a))
+        })
+        .collect()
 }
 
 /// The path of `module` relative to `project`, when `project/pom.xml` reaches
@@ -896,7 +1000,9 @@ mod tests {
     fn dir_with(files: &[(&str, &str)]) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
         for (name, text) in files {
-            std::fs::write(dir.path().join(name), text).unwrap();
+            let path = dir.path().join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
         }
         dir
     }
@@ -1411,7 +1517,7 @@ mod tests {
 
     #[cfg(not(windows))]
     #[test]
-    fn reactor_command_installs_upstream_then_runs_one_module() {
+    fn reactor_commands_install_once_then_run_each_module() {
         let build = Build {
             tool: Tool::Maven,
             root: PathBuf::from("/x"),
@@ -1423,14 +1529,51 @@ mod tests {
             settings: Some(PathBuf::from("/s.xml")),
             repo: None,
         };
-        let c = build.reactor_command("a/app", &t, true, None, &maven);
+        let line = |c: TerminalCommand| c.args.last().unwrap().clone();
+        let one = line(build.reactor_install_command(&["a/app"], true, None, &maven));
         assert!(
-            c.args.last().unwrap().ends_with(
-                "mvn -s '/s.xml' -pl '.,a/app,!a/app' -am clean install -DskipTests \
-                 && mvn -s '/s.xml' -pl 'a/app' clean spring-boot:run"
-            ),
-            "{:?}",
-            c.args
+            one.ends_with("mvn -s '/s.xml' -pl '.,a/app,!a/app' -am clean install -DskipTests"),
+            "{one}"
         );
+        let two = line(build.reactor_install_command(&["a", "b"], false, None, &maven));
+        assert!(
+            two.ends_with("mvn -s '/s.xml' -pl '.,a,b,!a,!b' -am install -DskipTests"),
+            "{two}"
+        );
+        let run = line(build.reactor_run_command("a/app", &t, true, None, &maven));
+        assert!(
+            run.ends_with("mvn -s '/s.xml' -pl 'a/app' clean spring-boot:run"),
+            "{run}"
+        );
+    }
+
+    #[test]
+    fn a_service_module_others_depend_on_is_installed_too() {
+        let module = |name: &str, deps: &str| {
+            format!(
+                "<parent><artifactId>root</artifactId></parent>\
+                 <artifactId>{name}</artifactId><dependencies>{deps}</dependencies>"
+            )
+        };
+        let api = module(
+            "web",
+            "<dependency><artifactId>auth</artifactId></dependency>",
+        );
+        let auth = module("auth", "");
+        let other = module("other", "");
+        let dir = dir_with(&[
+            (
+                "pom.xml",
+                "<artifactId>root</artifactId><dependencyManagement><dependencies>\
+                 <dependency><artifactId>other</artifactId></dependency>\
+                 </dependencies></dependencyManagement>\
+                 <modules><module>web</module><module>auth</module><module>other</module></modules>",
+            ),
+            ("web/pom.xml", &api),
+            ("auth/pom.xml", &auth),
+            ("other/pom.xml", &other),
+        ]);
+        let used = depended_on(dir.path(), &["web", "auth", "other"]);
+        assert_eq!(used.into_iter().collect::<Vec<_>>(), ["auth"]);
     }
 }

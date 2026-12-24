@@ -1,6 +1,6 @@
 # Current status
 
-Shipping editor (v0.3.36): welcome, multi-root workspaces, file tree, tabs,
+Shipping editor (v0.3.37): welcome, multi-root workspaces, file tree, tabs,
 tree-sitter editor, LSP Install, Bun + `bun fmt`, terminal, search, Source
 Control, Claude Agent panel (ACP), and in-app updates on Linux /
 macOS / Windows. Early phased plan (egui → Kit → Agent v1) is finished — do
@@ -355,15 +355,21 @@ What works today:
   inserted name; the import edit above it no longer drags it to the import line
   (`lsp/bridge.rs::accept_completion_with_imports`).
   **Maven reactors:** a service whose module is listed (directly or through
-  aggregator poms) in the project's root `pom.xml` starts from the root as
-  `mvn -pl .,<module>,!<module> -am install -DskipTests && mvn -pl <module> <run>`
-  (`java_tasks::Service::launch` / `Build::reactor_command`; `clean` joins
-  both calls when jdtls error stubs exist). The module itself is not installed,
-  so its `package` plugins do not run. Spring Boot is detected from the module's
-  own pom, not the root's. Without it Maven resolved sibling
-  modules from `~/.m2`, so edits outside the service's own module were ignored
-  on Start / Restart. Verified with a `/tmp` lib + app reactor (stale `ONE` vs
-  fresh `TWO`); not driven through the GUI.
+  aggregator poms) in the project's root `pom.xml` starts in two steps from the
+  root. First one shared **Build <project>** tab runs
+  `mvn -pl .,<m1>,<m2>,!<m1>,!<m2> -am install -DskipTests` for every service
+  queued (Start all is one build); when it exits 0 the tab closes and each
+  service runs `mvn -pl <module> <run>` in its own tab
+  (`app/java.rs::queue_reactor` / `flush_reactor`,
+  `java_tasks::Build::reactor_install_command` / `reactor_run_command`). Only one
+  build per reactor runs at a time, since parallel ones write the same `target/`
+  folders; a start or restart during a build waits for the next one. A failed,
+  stopped or closed build tab starts none of its services, and Stop all drops the
+  waiting ones. `clean` is added when jdtls error stubs exist. A service module
+  is not installed (so its `package` plugins do not run) unless another module
+  depends on it. Spring Boot is detected from the module's own pom, not the
+  root's. jdtls and a `mvn` run by hand are not held back by this. Not driven in
+  the real window.
   **Allow multiple instances** is a checkbox in the service's Run options
   dialog (gear on the row; applied on Save; kept per folder / workspace in
   `sessions.*.java_multi_services`, default off). Off → starting a service that

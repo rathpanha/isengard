@@ -136,6 +136,10 @@ pub struct TaskExited {
     pub restart: bool,
     pub extra: bool,
     pub instance: u32,
+    /// Exit status of the program; `None` when it was stopped or unknown.
+    pub code: Option<u32>,
+    /// The user ended it (Stop, Restart, closing the tab).
+    pub stopped: bool,
 }
 
 impl EventEmitter<TaskExited> for TerminalPanel {}
@@ -532,7 +536,7 @@ impl TerminalPanel {
                     }
                 }
                 // Close the tab even then, so Stop never hangs.
-                this.set_task_closed(id, cx);
+                this.set_task_closed(id, None, cx);
             })
             .ok();
         })
@@ -547,7 +551,7 @@ impl TerminalPanel {
         enum Check {
             Over,
             Waiting,
-            ShellGone(Option<u32>),
+            ShellGone(Option<u32>, bool),
             ShellGoneStopping(Vec<Pid>),
         }
         let sampler = self.sampler.clone();
@@ -572,17 +576,19 @@ impl TerminalPanel {
                         Check::ShellGoneStopping(tree)
                     } else {
                         let code = tab._session.exit_code();
-                        Check::ShellGone(code.filter(|_| sound))
+                        Check::ShellGone(code, sound)
                     }
                 }) else {
                     break;
                 };
+                let mut exit_code = None;
                 let ended = match check {
                     Check::Over => break,
                     Check::Waiting => false,
-                    Check::ShellGone(code) => {
+                    Check::ShellGone(code, sound) => {
+                        exit_code = code;
                         // 130 / 143: Ctrl+C or SIGTERM, not a failure.
-                        if code.is_some_and(|c| !matches!(c, 0 | 130 | 143)) {
+                        if sound && code.is_some_and(|c| !matches!(c, 0 | 130 | 143)) {
                             crate::notify::play_failure_sound();
                         }
                         true
@@ -597,7 +603,7 @@ impl TerminalPanel {
                     }
                 };
                 if ended {
-                    this.update(cx, |this, cx| this.set_task_closed(id, cx))
+                    this.update(cx, |this, cx| this.set_task_closed(id, exit_code, cx))
                         .ok();
                     break;
                 }
@@ -651,7 +657,7 @@ impl TerminalPanel {
         }
     }
 
-    fn set_task_closed(&mut self, id: usize, cx: &mut Context<Self>) {
+    fn set_task_closed(&mut self, id: usize, code: Option<u32>, cx: &mut Context<Self>) {
         let Some(task) = self.task_mut(id) else {
             return;
         };
@@ -666,6 +672,8 @@ impl TerminalPanel {
             restart: task.restart,
             extra: task.extra,
             instance: task.instance,
+            code,
+            stopped: task.stopping,
         };
         let close = task.stopping;
         cx.emit(exited);
@@ -762,6 +770,7 @@ impl TerminalPanel {
     /// Drop every session (e.g. workspace switch / welcome).
     pub fn clear_sessions(&mut self, cx: &mut Context<Self>) {
         for tab in self.tabs.drain(..) {
+            Self::abandon(&tab, cx);
             tab.stop_in_background();
         }
         self.group = TabGroup::Terminal;
@@ -799,6 +808,9 @@ impl TerminalPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        for tab in &self.tabs {
+            Self::abandon(tab, cx);
+        }
         self.tabs.clear();
         self.group = TabGroup::Terminal;
         self.selected = [None, None];
@@ -986,6 +998,40 @@ impl TerminalPanel {
         cx.notify();
     }
 
+    /// A task tab is removed while its program still runs: report the end
+    /// here, the exit watcher will not find the tab any more.
+    fn abandon(tab: &TerminalTab, cx: &mut Context<Self>) {
+        let Some(task) = tab.task.as_ref().filter(|t| t.running) else {
+            return;
+        };
+        cx.emit(TaskExited {
+            id: tab.id,
+            group: task.group.clone(),
+            restart: false,
+            extra: task.extra,
+            instance: task.instance,
+            code: None,
+            stopped: true,
+        });
+    }
+
+    /// Close the tabs of `group` whose program has exited.
+    pub fn close_finished(&mut self, group: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let ids: Vec<usize> = self
+            .tabs
+            .iter()
+            .filter(|t| {
+                t.task
+                    .as_ref()
+                    .is_some_and(|task| !task.running && task.group == group)
+            })
+            .map(|t| t.id)
+            .collect();
+        for id in ids {
+            self.close_tab_with(id, false, window, cx);
+        }
+    }
+
     pub fn close_tab(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.close_tab_with(id, true, window, cx);
     }
@@ -1016,6 +1062,7 @@ impl TerminalPanel {
             .filter(|t| t.group() == group)
             .count();
         let tab = self.tabs.remove(ix);
+        Self::abandon(&tab, cx);
         tab.stop_in_background();
         if self.selected[group as usize] == Some(id) {
             let same: Vec<usize> = self

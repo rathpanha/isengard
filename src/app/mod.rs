@@ -313,6 +313,8 @@ pub struct IsengardApp {
     java_expanded: std::collections::HashSet<String>,
     /// Launches that have no tab yet (tool probe running), per group key.
     java_launching: HashMap<String, usize>,
+    /// Services waiting for the shared build of their Maven reactor (by root).
+    java_reactors: HashMap<PathBuf, java::ReactorQueue>,
     /// Fingerprint of the environment each service was last started with.
     java_started_env: HashMap<String, u64>,
     /// JDK home chosen for this workspace (`None` → newest / `JAVA_HOME`).
@@ -602,6 +604,7 @@ impl IsengardApp {
             java_service_options: Default::default(),
             java_expanded: std::collections::HashSet::new(),
             java_launching: HashMap::new(),
+            java_reactors: HashMap::new(),
             java_started_env: HashMap::new(),
             java_home: None,
             jdk_picker_open: false,

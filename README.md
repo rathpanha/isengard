@@ -32,8 +32,8 @@ Ships for **Linux** (`.deb`, `.rpm`, and a binary tarball), **macOS** (universal
   Their tabs get their own **Services** list in the terminal panel, apart from
   your shells. Quick fixes on `Alt+Enter`, per-type file icons (also in the New menu), new
   classes written with 2-space indents by default, Windows-aware Stop, and
-  multi-module Maven services that rebuild their sibling modules on every
-  Start / Restart.
+  multi-module Maven services that rebuild their sibling modules on Start /
+  Restart, once for all of them.
 - **The rest of the daily loop** — multi-tab terminal (tabs in a resizable
   vertical list, with a choice of shell such as Git Bash or PowerShell),
   project search, and Source Control with stacked multi-root repos, all in

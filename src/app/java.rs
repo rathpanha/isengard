@@ -17,6 +17,33 @@ struct Launch {
     reactor: Option<String>,
 }
 
+/// A service of a Maven reactor that waits for the shared build.
+struct Queued {
+    build: crate::java_tasks::Build,
+    task: crate::java_tasks::Task,
+    rel: String,
+    launch: Launch,
+}
+
+/// The shared build in progress and the services that start when it succeeds.
+struct Batch {
+    id: u64,
+    /// Group key of the build's task tab.
+    group: String,
+    services: Vec<Queued>,
+    clean: bool,
+    has_tab: bool,
+}
+
+/// Launches of one Maven reactor. Their builds write the same `target/`
+/// folders, so only one build runs at a time.
+#[derive(Default)]
+pub(super) struct ReactorQueue {
+    waiting: Vec<Queued>,
+    batch: Option<Batch>,
+    batches: u64,
+}
+
 /// A restart keeps the kind and number of the instance it replaces.
 #[derive(Clone, Copy)]
 struct Restart {
@@ -969,7 +996,7 @@ impl IsengardApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !exited.restart {
+        if self.on_reactor_build_exited(exited, window, cx) || !exited.restart {
             return;
         }
         let Some(index) = self
@@ -1002,8 +1029,18 @@ impl IsengardApp {
 
     /// Stop every running task tab (each closes once its program exits).
     pub(super) fn stop_java_tasks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Services still waiting for a build must not start afterwards.
+        let mut dropped = Vec::new();
+        for queue in self.java_reactors.values_mut() {
+            dropped.append(&mut queue.waiting);
+            if queue.batch.as_ref().is_some_and(|b| !b.has_tab) {
+                dropped.extend(queue.batch.take().into_iter().flat_map(|b| b.services));
+            }
+        }
+        let waiting = dropped.len();
+        self.drop_queued(dropped, cx);
         let stopped = self.terminal.update(cx, |term, cx| term.stop_tasks(cx));
-        if stopped == 0 {
+        if stopped == 0 && waiting == 0 {
             notify_warning("Nothing is running", window, cx);
         }
     }
@@ -1018,30 +1055,29 @@ impl IsengardApp {
     ) {
         // jdtls writes classes it could not compile into `target/classes`;
         // Maven would keep them. Rebuild from clean so the task does not crash.
-        let mut clean = false;
-        if build.tool == crate::java_tasks::Tool::Maven
+        // A reactor checks once for the whole batch (`flush_reactor`).
+        if launch.reactor.is_none()
+            && build.tool == crate::java_tasks::Tool::Maven
             && !task.args.iter().any(|a| a == "clean")
             && crate::java_tasks::has_error_stubs(&build.root)
         {
-            clean = true;
-            if launch.reactor.is_none() {
-                task.args.insert(0, "clean".to_string());
-            }
-            notify_warning(
-                "Some classes in target/ were compiled with errors by the Java language \
-                 server; running `clean` first.",
-                window,
-                cx,
-            );
+            task.args.insert(0, "clean".to_string());
+            notify_error_stubs(window, cx);
         }
         self.ensure_jdks();
         let Some(jdk) = self.active_jdk().map(|j| j.home.clone()) else {
             return self.show_jdk_missing(window, cx);
         };
-        let mut command = match &launch.reactor {
-            Some(rel) => build.reactor_command(rel, &task, clean, Some(&jdk), &self.java_maven),
-            None => build.command(&task, Some(&jdk), &self.java_maven),
-        };
+        if let Some(rel) = launch.reactor.clone() {
+            let queued = Queued {
+                build,
+                task,
+                rel,
+                launch,
+            };
+            return self.queue_reactor(queued, window, cx);
+        }
+        let mut command = build.command(&task, Some(&jdk), &self.java_maven);
         crate::java_tasks::apply_env(&mut command, launch.env);
         let spec = TaskSpec {
             title: launch.title.unwrap_or_else(|| build.title(&task)),
@@ -1068,24 +1104,218 @@ impl IsengardApp {
                 } else {
                     this.finish_launch(&spec.group);
                     cx.notify();
-                    notify_error(
-                        format!(
-                            "`{tool}` was not found. Install it, or add the project wrapper \
-                             (`{}`).",
-                            if tool == "mvn" {
-                                "mvn wrapper:wrapper"
-                            } else {
-                                "gradle wrapper"
-                            }
-                        ),
-                        window,
-                        cx,
-                    );
+                    notify_tool_missing(tool, window, cx);
                 }
             })
             .ok();
         })
         .detach();
+    }
+
+    /// Hold a reactor service until the shared build is done. Everything queued
+    /// in this turn (Start all) goes into one build; what arrives while a build
+    /// runs goes into the next.
+    fn queue_reactor(&mut self, queued: Queued, window: &mut Window, cx: &mut Context<Self>) {
+        let root = queued.build.root.clone();
+        *self
+            .java_launching
+            .entry(queued.launch.group.clone())
+            .or_default() += 1;
+        self.java_reactors
+            .entry(root.clone())
+            .or_default()
+            .waiting
+            .push(queued);
+        cx.defer_in(window, move |this, window, cx| {
+            this.flush_reactor(root, window, cx)
+        });
+        cx.notify();
+    }
+
+    /// Start the next shared build of the reactor at `root`, unless one runs.
+    fn flush_reactor(&mut self, root: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(queue) = self.java_reactors.get_mut(&root) else {
+            return;
+        };
+        if queue.batch.is_some() || queue.waiting.is_empty() {
+            return;
+        }
+        let services = std::mem::take(&mut queue.waiting);
+        queue.batches += 1;
+        let id = queue.batches;
+        let Some(jdk) = self.active_jdk().map(|j| j.home.clone()) else {
+            self.drop_queued(services, cx);
+            return self.show_jdk_missing(window, cx);
+        };
+        let build = services[0].build.clone();
+        let clean = crate::java_tasks::has_error_stubs(&root);
+        if clean {
+            notify_error_stubs(window, cx);
+        }
+        let mut rels: Vec<&str> = services.iter().map(|s| s.rel.as_str()).collect();
+        rels.sort_unstable();
+        rels.dedup();
+        let mut command = build.reactor_install_command(&rels, clean, Some(&jdk), &self.java_maven);
+        let group = format!("reactor-build:{}", root.display());
+        let name = root
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let title = format!("Build {name}");
+        let env = self.prepare_service_env(&group, &title, None, window, cx);
+        crate::java_tasks::apply_env(&mut command, env);
+        // Restarts must not pull the user out of the shell they are in.
+        let restarts = services.iter().all(|s| s.launch.instance.is_some());
+        let spec = TaskSpec {
+            title,
+            group: group.clone(),
+            extra: false,
+            instance: restarts.then_some(1),
+        };
+        if let Some(queue) = self.java_reactors.get_mut(&root) {
+            queue.batch = Some(Batch {
+                id,
+                group,
+                services,
+                clean,
+                has_tab: false,
+            });
+        }
+        if build.wrapper {
+            return self.spawn_build_tab(root, id, spec, command, window, cx);
+        }
+        let tool = build.tool_name();
+        cx.spawn_in(window, async move |this, window| {
+            let found = window
+                .background_spawn(async move { crate::java_tasks::tool_on_path(tool) })
+                .await;
+            this.update_in(window, |this, window, cx| {
+                if found {
+                    this.spawn_build_tab(root, id, spec, command, window, cx);
+                } else if let Some(batch) = this.take_batch(&root, id) {
+                    this.drop_queued(batch.services, cx);
+                    notify_tool_missing(tool, window, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn take_batch(&mut self, root: &Path, id: u64) -> Option<Batch> {
+        let queue = self.java_reactors.get_mut(root)?;
+        queue.batch.take_if(|b| b.id == id)
+    }
+
+    fn spawn_build_tab(
+        &mut self,
+        root: PathBuf,
+        id: u64,
+        spec: TaskSpec,
+        command: crate::terminal::pty::TerminalCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Stop all may have dropped the batch while the tool was looked up.
+        let Some(batch) = self
+            .java_reactors
+            .get_mut(&root)
+            .and_then(|q| q.batch.as_mut())
+            .filter(|b| b.id == id)
+        else {
+            return;
+        };
+        batch.has_tab = true;
+        let result = self.terminal.update(cx, |term, cx| {
+            // The log of an earlier failed build.
+            term.close_finished(&spec.group, window, cx);
+            term.add_task_session(root.clone(), spec, &command, window, cx)
+        });
+        if let Err(err) = result {
+            if let Some(batch) = self.take_batch(&root, id) {
+                self.drop_queued(batch.services, cx);
+            }
+            return notify_error(err, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Returns whether `exited` was a shared build: start its services when it
+    /// succeeded, then build for whatever queued up meanwhile.
+    fn on_reactor_build_exited(
+        &mut self,
+        exited: &TaskExited,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((root, queue)) = self
+            .java_reactors
+            .iter_mut()
+            .find(|(_, q)| q.batch.as_ref().is_some_and(|b| b.group == exited.group))
+        else {
+            return exited.group.starts_with("reactor-build:");
+        };
+        let root = root.clone();
+        let Some(mut batch) = queue.batch.take() else {
+            return true;
+        };
+        if exited.restart {
+            batch.services.append(&mut queue.waiting);
+            queue.waiting = batch.services;
+        } else if !exited.stopped && exited.code == Some(0) {
+            self.start_built(batch, window, cx);
+            self.terminal.update(cx, |term, cx| {
+                term.close_finished(&exited.group, window, cx)
+            });
+            window.dispatch_action(Box::new(TerminalTabsChanged), cx);
+        } else {
+            let count = batch.services.len();
+            self.drop_queued(batch.services, cx);
+            if !exited.stopped {
+                notify_error(
+                    format!(
+                        "The build failed, so {count} service{} did not start. See the Build tab.",
+                        if count == 1 { "" } else { "s" }
+                    ),
+                    window,
+                    cx,
+                );
+            }
+        }
+        self.flush_reactor(root, window, cx);
+        true
+    }
+
+    fn start_built(&mut self, batch: Batch, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(jdk) = self.active_jdk().map(|j| j.home.clone()) else {
+            self.drop_queued(batch.services, cx);
+            return self.show_jdk_missing(window, cx);
+        };
+        for queued in batch.services {
+            let Queued {
+                build,
+                task,
+                rel,
+                launch,
+            } = queued;
+            let mut command =
+                build.reactor_run_command(&rel, &task, batch.clean, Some(&jdk), &self.java_maven);
+            crate::java_tasks::apply_env(&mut command, launch.env);
+            let spec = TaskSpec {
+                title: launch.title.unwrap_or_else(|| build.title(&task)),
+                group: launch.group,
+                extra: launch.extra,
+                instance: launch.instance,
+            };
+            self.spawn_task_tab(build.root, spec, command, window, cx);
+        }
+    }
+
+    /// Forget launches that will not happen.
+    fn drop_queued(&mut self, queued: Vec<Queued>, cx: &mut Context<Self>) {
+        for q in queued {
+            self.finish_launch(&q.launch.group);
+        }
+        cx.notify();
     }
 
     /// The launch of `group` is over (its tab exists, or it failed).
@@ -1353,4 +1583,26 @@ fn expand_home(text: &str) -> PathBuf {
         Some(rest) => dirs::home_dir().map_or_else(|| PathBuf::from(text), |h| h.join(rest)),
         None => PathBuf::from(text),
     }
+}
+
+fn notify_error_stubs(window: &mut Window, cx: &mut Context<IsengardApp>) {
+    notify_warning(
+        "Some classes in target/ were compiled with errors by the Java language server; \
+         running `clean` first.",
+        window,
+        cx,
+    );
+}
+
+fn notify_tool_missing(tool: &str, window: &mut Window, cx: &mut Context<IsengardApp>) {
+    let wrapper = if tool == "mvn" {
+        "mvn wrapper:wrapper"
+    } else {
+        "gradle wrapper"
+    };
+    notify_error(
+        format!("`{tool}` was not found. Install it, or add the project wrapper (`{wrapper}`)."),
+        window,
+        cx,
+    );
 }
