@@ -128,7 +128,8 @@ from `packaging/macos/Info.plist.in`, `Isengard.icns`, a `lipo` universal binary
 of `aarch64`/`x86_64-apple-darwin`; `TARGETS=…` overrides) and writes
 `isengard-<ver>-macos-universal.{tar.gz,dmg}` + `SHA256SUMS` under
 `dist/macos/`. In CI the two architectures compile in parallel (`macos-build`
-matrix, uploads binaries); the `macos` job (runner `macos-15`) then runs the
+matrix, uploads binaries); the `macos` job (both on the Intel `macos-15-intel`
+runner, cross-compiling arm64, because arm64 runners queue out) then runs the
 script with `PREBUILT_DIR` set, so it only does `lipo` + sign + dmg. Tests and
 clippy run once per OS in a separate parallel `check` job (Linux + macOS), not
 inside the packaging jobs. The `macos` job feeds the shared `publish` job, which

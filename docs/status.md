@@ -1,6 +1,6 @@
 # Current status
 
-Shipping editor (v0.3.37): welcome, multi-root workspaces, file tree, tabs,
+Shipping editor (v0.3.38): welcome, multi-root workspaces, file tree, tabs,
 tree-sitter editor, LSP Install, Bun + `bun fmt`, terminal, search, Source
 Control, Claude Agent panel (ACP), and in-app updates on Linux /
 macOS / Windows. Early phased plan (egui → Kit → Agent v1) is finished — do
@@ -842,7 +842,9 @@ not a product TODO. License is **GPL-3.0-only** — see
   the signing / Gatekeeper trade-offs); signed with the self-signed cert from
   secrets `MACOS_CERT_P12` / `MACOS_CERT_PASSWORD`. The CI keychain-trust step
   and the x86_64 cross-build ran in the v0.1.10 release (arm64 verified on a
-  real Mac; the Intel half has not been run on an Intel Mac).
+  real Mac; the Intel half has not been run on an Intel Mac). Since v0.3.38 CI
+  builds on `macos-15-intel` and cross-compiles arm64; that arm64 binary still
+  needs a launch check on Apple Silicon.
 - Notes: [docs/releases/v0.3.27.md](releases/v0.3.27.md). Human install:
   root [README.md](../README.md).
 

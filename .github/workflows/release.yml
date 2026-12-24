@@ -141,13 +141,15 @@ jobs:
           name: linux-${{ matrix.arch_deb }}
           path: dist/linux/*
 
-  # One release build per architecture, in parallel.
+  # One release build per architecture, in parallel. Both this and `macos` run on
+  # the Intel label (aarch64 is cross-compiled): arm64 hosted runners are
+  # capacity-constrained and jobs were cancelled without ever getting one.
   macos-build:
     strategy:
       fail-fast: false
       matrix:
         target: [aarch64-apple-darwin, x86_64-apple-darwin]
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
 
@@ -175,7 +177,7 @@ jobs:
   # Keychain then re-asks for access after every update).
   macos:
     needs: macos-build
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
 
