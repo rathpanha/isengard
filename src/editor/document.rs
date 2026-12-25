@@ -40,7 +40,8 @@ pub fn image_mime(path: &Path) -> Option<&'static str> {
 
 /// Buffers above this size open in large-file mode: no language server, no
 /// indent guides (matches Kit's synchronous-parse cutoff). A 20k-line lock file
-/// is ~500 KB.
+/// is ~500 KB. Highlighting has its own, higher cutoff in Kit
+/// (`MAX_HIGHLIGHT_BYTES`).
 pub const LARGE_FILE_BYTES: usize = 256 * 1024;
 
 /// True when a buffer of `len` bytes should skip the heavy per-edit features.

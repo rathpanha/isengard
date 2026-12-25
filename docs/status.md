@@ -1,6 +1,6 @@
 # Current status
 
-Shipping editor (v0.3.38): welcome, multi-root workspaces, file tree, tabs,
+Shipping editor (v0.3.39): welcome, multi-root workspaces, file tree, tabs,
 tree-sitter editor, LSP Install, Bun + `bun fmt`, terminal, search, Source
 Control, Claude Agent panel (ACP), and in-app updates on Linux /
 macOS / Windows. Early phased plan (egui → Kit → Agent v1) is finished — do
@@ -437,7 +437,7 @@ What works today:
 - **RAM / CPU readout:** footer item (always on, no setting) with a breakdown
   popover; numbers are resident memory (RSS / Working Set) summed over each
   process subtree, CPU as a share of the whole machine (all cores = 100%, unlike `top`'s per-core scale; first reading is 0).
-  Shared pages are counted per process, so totals run slightly high. Sampler
+  Shared pages are counted per process, so totals run slightly high. On Linux (glibc) the same sampler hands freed heap back to the OS (`malloc_trim`) once the editor is 512 MB over its starting size, at most every 30 s. Sampler
   cost ~21 ms per 2 s on a background thread; every 10 s while the window is
   not focused. With the popover closed the app repaints only when the footer
   text (the two totals) changes; terminal tabs repaint only for their own rows. Linux checked against `/proc`;
@@ -774,8 +774,11 @@ minimized, tiny and untitled
   agent still play it. zsh / fish hooks were not run (not installed on the dev
   machine). A user `PS0` / `PROMPT_COMMAND` reset after `~/.bashrc` would drop
   them.
-- Large files (> 256 KB, e.g. `pnpm-lock.yaml`): open as plain highlighted text
-  with no language server and no indent guides. Reported to freeze the app;
+- Large files: over 256 KB (e.g. `pnpm-lock.yaml`) no language server and no
+  indent guides; over 1 MiB also no highlighting (`MAX_HIGHLIGHT_BYTES`, vendored
+  Kit). Without that cap a 20 MB SQL dump took the editor to 2.3 GB (220 MB
+  peak with it), and a 174 MB one is the likely cause of an 11.6 GB report. The
+  whole text is still read on the UI thread. Reported to freeze the app;
   not reproduced headless or on open, so whether the language server was the
   cause is unconfirmed. If it still stalls, profile scrolling and typing in the
   real window (`large_file_baseline` is the starting point).

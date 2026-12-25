@@ -30,10 +30,15 @@ pub(crate) fn input_highlighter_factory() -> InputHighlighterFactory {
 const SYNC_PARSE_TIMEOUT: Duration = Duration::from_millis(2);
 const SYNC_PARSE_MAX_BYTES: usize = 256 * 1024;
 const PARSE_DEBOUNCE: Duration = Duration::from_millis(150);
+/// Larger buffers are shown without highlighting. Parsing them takes many times
+/// their size in memory (a 20 MB SQL dump peaked at 2 GB).
+pub const MAX_HIGHLIGHT_BYTES: usize = 1024 * 1024;
 
 struct TreeSitterInputHighlighter {
     inner: Rc<RefCell<SyntaxHighlighter>>,
     parse_task: Rc<RefCell<Option<Task<()>>>>,
+    /// The text is over [`MAX_HIGHLIGHT_BYTES`]: there is no tree to edit.
+    suspended: bool,
 }
 
 impl TreeSitterInputHighlighter {
@@ -41,7 +46,35 @@ impl TreeSitterInputHighlighter {
         Self {
             inner: Rc::new(RefCell::new(SyntaxHighlighter::new(language))),
             parse_task: Rc::new(RefCell::new(None)),
+            suspended: false,
         }
+    }
+
+    /// Stop parsing a text over the cap: cancel the pending parse and drop the
+    /// tree with its folds. Returns `false` when the text is within the cap.
+    fn suspend_if_too_large(
+        &mut self,
+        text: &Rope,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<EditorState>,
+    ) -> bool {
+        if text.len() <= MAX_HIGHLIGHT_BYTES {
+            return false;
+        }
+        if !self.suspended {
+            self.suspended = true;
+            self.parse_task.borrow_mut().take();
+            let language = self.inner.borrow().language().clone();
+            *self.inner.borrow_mut() = SyntaxHighlighter::new(&language);
+            // The editor is mid-update here, so clear its folds afterwards.
+            let editor = cx.entity();
+            window.defer(cx, move |_, cx| {
+                editor.update(cx, |state, cx| {
+                    state.apply_highlighter_fold_candidates(Vec::new(), cx);
+                });
+            });
+        }
+        true
     }
 
     /// Settle after the edits reached the tree: drop a pending background
@@ -150,7 +183,13 @@ impl InputHighlighter for TreeSitterInputHighlighter {
         window: &mut gpui::Window,
         cx: &mut gpui::Context<EditorState>,
     ) {
-        let edit = edit.map(to_tree_sitter_edit);
+        if self.suspend_if_too_large(text, window, cx) {
+            return;
+        }
+        // Coming back under the cap there is no tree: parse from scratch.
+        let edit = (!std::mem::take(&mut self.suspended))
+            .then(|| edit.map(to_tree_sitter_edit))
+            .flatten();
         let completed = {
             let mut highlighter = self.inner.borrow_mut();
             if text.len() > SYNC_PARSE_MAX_BYTES {
@@ -173,13 +212,23 @@ impl InputHighlighter for TreeSitterInputHighlighter {
         let Some((_, text)) = edits.last() else {
             return;
         };
-        let edits: Vec<InputEdit> = edits
-            .iter()
-            .map(|(edit, _)| to_tree_sitter_edit(*edit))
-            .collect();
+        if self.suspend_if_too_large(text, window, cx) {
+            return;
+        }
+        let edits: Vec<InputEdit> = if std::mem::take(&mut self.suspended) {
+            Vec::new()
+        } else {
+            edits
+                .iter()
+                .map(|(edit, _)| to_tree_sitter_edit(*edit))
+                .collect()
+        };
         let completed = {
             let mut highlighter = self.inner.borrow_mut();
             if text.len() > SYNC_PARSE_MAX_BYTES {
+                if edits.is_empty() {
+                    highlighter.edit_tree(None, text);
+                }
                 for edit in edits {
                     highlighter.edit_tree(Some(edit), text);
                 }
@@ -259,4 +308,98 @@ fn extract_fold_ranges_in_range(
     ranges.sort_by_key(|range| range.start_line);
     ranges.dedup_by_key(|range| range.start_line);
     ranges
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{AppContext as _, TestAppContext, VisualTestContext};
+
+    /// A JSON array of about `len` bytes, one item per line.
+    fn json(len: usize) -> Rope {
+        let item = "{\"name\": \"value\", \"n\": 12345},\n";
+        Rope::from_str(&format!("[\n{}0\n]\n", item.repeat(len / item.len())))
+    }
+
+    /// Feeds `text` to the highlighter as an editor would and lets any
+    /// background parse finish.
+    fn feed(
+        highlighter: &mut TreeSitterInputHighlighter,
+        state: &gpui::Entity<EditorState>,
+        previous: usize,
+        text: &Rope,
+        batch: bool,
+        cx: &mut VisualTestContext,
+    ) {
+        let edit = BaseInputEdit {
+            start_byte: 0,
+            old_end_byte: previous,
+            new_end_byte: text.len(),
+            start_position: gpui_base::input::Point { row: 0, column: 0 },
+            old_end_position: gpui_base::input::Point { row: 0, column: 0 },
+            new_end_position: gpui_base::input::Point { row: 0, column: 0 },
+        };
+        state.update_in(cx, |_, window, cx| {
+            if batch {
+                highlighter.update_batch(&[(edit, text.clone())], true, window, cx);
+            } else {
+                highlighter.update(Some(edit), text, true, window, cx);
+            }
+        });
+        cx.executor().advance_clock(PARSE_DEBOUNCE * 2);
+        cx.run_until_parked();
+    }
+
+    fn parsed_bytes(highlighter: &TreeSitterInputHighlighter) -> Option<usize> {
+        let inner = highlighter.inner.borrow();
+        let root = inner.tree()?.root_node();
+        assert!(!root.has_error(), "tree does not match the text");
+        Some(root.end_byte())
+    }
+
+    #[gpui::test]
+    fn no_tree_over_the_cap_and_a_fresh_one_below_it(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let window = cx.add_window(|window, cx| {
+            let state = cx.new(|cx| EditorState::new(window, cx));
+            Holder(state)
+        });
+        let state = window.update(cx, |holder, _, _| holder.0.clone()).unwrap();
+        let cx = &mut VisualTestContext::from_window(*window, cx);
+
+        for batch in [false, true] {
+            let mut highlighter = TreeSitterInputHighlighter::new("json");
+            let small = json(1024);
+            let medium = json(512 * 1024);
+            let huge = json(MAX_HIGHLIGHT_BYTES + 1024);
+
+            // Opened over the cap: never parsed.
+            feed(&mut highlighter, &state, 0, &huge, batch, cx);
+            assert_eq!(parsed_bytes(&highlighter), None);
+
+            // Below the cap again (too big for a synchronous parse).
+            feed(&mut highlighter, &state, huge.len(), &medium, batch, cx);
+            assert_eq!(parsed_bytes(&highlighter), Some(medium.len()));
+
+            // Grown past the cap: the tree is dropped.
+            feed(&mut highlighter, &state, medium.len(), &huge, batch, cx);
+            assert_eq!(parsed_bytes(&highlighter), None);
+
+            // And a small text is parsed synchronously again.
+            feed(&mut highlighter, &state, huge.len(), &small, batch, cx);
+            assert_eq!(parsed_bytes(&highlighter), Some(small.len()));
+        }
+    }
+
+    struct Holder(gpui::Entity<EditorState>);
+
+    impl gpui::Render for Holder {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            gpui::div()
+        }
+    }
 }

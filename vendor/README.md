@@ -93,3 +93,14 @@ folders of the top row through the same item closure, pinned and pushed up at
 the end of their subtree (`sticky_rows`, unit-tested). Clicks on a pin are
 captured: select + scroll to the folder. `gpui-component/src/tree.rs` passes
 `.sticky(..)` through; the file tree turns it on.
+
+### Highlight size cap
+
+**Why:** parsing has no size limit; a 20 MB SQL dump peaked at 2 GB, and glibc
+kept the memory after the tab closed.
+
+**Change:** `src/highlighter/input_adapter.rs` — above `MAX_HIGHLIGHT_BYTES`
+(1 MiB, re-exported from `highlighter/mod.rs`) the pending parse is cancelled and
+the tree and folds are dropped; back under it the text is parsed from scratch.
+Tests are in that file. The published crate's other tests include files it does
+not ship, so run them in a copy with those stubbed.

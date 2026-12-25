@@ -4,6 +4,7 @@ use super::tab::{DiffKind, TabBody};
 use super::*;
 use crate::java_tasks::Tool;
 use gpui_kit::component::Icon;
+use gpui_kit::component::highlighter::MAX_HIGHLIGHT_BYTES;
 
 impl IsengardApp {
     pub(super) fn render_sidebar_chrome(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -851,11 +852,13 @@ impl IsengardApp {
                         this.child(self.indent_button(tab.path.clone(), indent, cx))
                     })
                     .when(document::is_large(state.read(cx).text().len()), |this| {
-                        this.child(
-                            div()
-                                .text_color(cx.theme().muted_foreground)
-                                .child("Large file: language features off"),
-                        )
+                        this.child(div().text_color(cx.theme().muted_foreground).child(
+                            if state.read(cx).text().len() > MAX_HIGHLIGHT_BYTES {
+                                "Large file: highlighting and language features off"
+                            } else {
+                                "Large file: language features off"
+                            },
+                        ))
                     })
                     .child(tab.language().unwrap().display_name())
                 } else {

@@ -6898,9 +6898,12 @@ fn large_file_baseline(cx: &mut TestAppContext) {
     let lines = std::fs::read_to_string(&path).map_or(0, |t| t.lines().count());
     println!("file: {} ({lines} lines)", path.display());
 
+    print_memory("before open");
     let t = Instant::now();
     h.open(&path, cx);
+    finish_parse(cx);
     println!("open_file + settle: {:?}", t.elapsed());
+    print_memory("opened");
 
     let t = Instant::now();
     for _ in 0..50 {
@@ -6916,7 +6919,34 @@ fn large_file_baseline(cx: &mut TestAppContext) {
 
     let t = Instant::now();
     h.press("secondary-end", cx);
+    finish_parse(cx);
     println!("jump to end: {:?}", t.elapsed());
+    print_memory("edited");
+
+    h.with_app(cx, |app, window, cx| app.close_tab(&path, window, cx));
+    finish_parse(cx);
+    print_memory("closed");
+}
+
+/// Runs the highlighter's debounced background parse to completion.
+fn finish_parse(cx: &mut TestAppContext) {
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    cx.run_until_parked();
+}
+
+/// This process's resident memory now and its peak (Linux only).
+fn print_memory(when: &str) {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    let mb = |key: &str| {
+        status
+            .lines()
+            .find_map(|l| l.strip_prefix(key))
+            .and_then(|l| l.split_whitespace().next())
+            .and_then(|kb| kb.parse::<u64>().ok())
+            .map_or(0, |kb| kb / 1024)
+    };
+    println!("RSS {when}: {} MB (peak {} MB)", mb("VmRSS:"), mb("VmHWM:"));
 }
 
 #[cfg(unix)]
