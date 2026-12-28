@@ -3,7 +3,8 @@
 //! Chats live in shared state, so they outlive a connection the way the
 //! Claude adapter's transcripts outlive its process. Prompt `"shout"` runs a
 //! file round trip (read `/w/notes.txt`, ask permission, write it upper-cased);
-//! `"fail"` runs an `Execute` tool call that fails; `"hold"` waits until [`FakeAgent::release_hold`] (for queue tests); any
+//! `"fail"` runs an `Execute` tool call that fails; `"long"` holds on a
+//! multi-line command; `"hold"` waits until [`FakeAgent::release_hold`] (for queue tests); any
 //! other prompt replies `"echo: <text>"`.
 
 use std::cell::RefCell;
@@ -375,6 +376,24 @@ impl FakeAgent {
                                                 .status(ToolCallStatus::Failed),
                                         )),
                                     ))?;
+                                    format!("echo: {text}")
+                                } else if text == "long" {
+                                    // A multi-line command (heredoc) that stays
+                                    // running until [`FakeAgent::release_hold`].
+                                    let script: String =
+                                        (0..60).map(|i| format!("\n    line {i}")).collect();
+                                    cx2.send_notification(SessionNotification::new(
+                                        sid.clone(),
+                                        SessionUpdate::ToolCall(
+                                            ToolCall::new("x2", format!("python3 <<'EOF'{script}"))
+                                                .kind(ToolKind::Execute)
+                                                .status(ToolCallStatus::InProgress),
+                                        ),
+                                    ))?;
+                                    let gate = state.lock().unwrap().hold_rx.take();
+                                    if let Some(rx) = gate {
+                                        let _ = rx.recv_async().await;
+                                    }
                                     format!("echo: {text}")
                                 } else if text == "hold" {
                                     // Wait (without blocking the agent's other sessions)

@@ -261,7 +261,8 @@ Add a row here whenever a new shared component is created.
   keeps `px_3`. A narrow panel truncates labels instead of compressing the tree.
 - **Scrolling popovers:** a Popover is auto-height, so `max_h` +
   `overflow_y_scrollbar` never overflows — the wrapper just grows. Once a list
-  is long (Java menus > 14 rows — 400px wide, 440px tall when scrolling — LSP > 8, JDK > 9) give it a definite `.h(…)` so
+  is long (Java menus > 14 rows — 400px wide, 440px tall when scrolling — LSP > 8, JDK > 9,
+  agent chat history > 8) give it a definite `.h(…)` so
   it scrolls with a scrollbar.
 - **Failed server:** the start-up status item turns into a ghost `Button`
   (danger `CircleAlert` + danger label `Java · <message> — Restart`, tooltip
@@ -582,6 +583,10 @@ Add a row here whenever a new shared component is created.
   primary Install (`Download`, loading while Bun installs the adapter) + danger error line;
   login → one button per agent login method (first primary, others outline)
   + outline Retry; failed → danger message + primary Retry.
+- **One-row agent labels:** tool titles can be multi-line commands, and
+  `truncate` still draws each newline. Flatten with `one_line` before a status
+  line, tool card or group header; only a pending permission shows the full,
+  wrapped command.
 - **Tool-run card (agent chat):** 2+ consecutive tool calls, with any thoughts
   between them, render as one card instead of one bordered row each
   (`tool_run` / `render_tool_group` in `agent/panel.rs`; grouping is at render

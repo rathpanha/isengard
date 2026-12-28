@@ -2828,6 +2828,41 @@ fn quitting_while_the_agent_runs_asks_first(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn agent_running_multiline_command_keeps_the_status_line_one_row(cx: &mut TestAppContext) {
+    let agent = FakeAgent::new();
+    crate::acp::testing::install(&agent);
+    let h = Harness::new(cx);
+    h.open_folder(h.dir.path(), cx);
+    h.press("secondary-shift-b", cx);
+    h.wait_ready(cx);
+    let release = agent.arm_hold();
+    h.input("long", cx);
+    h.press("enter", cx);
+    let app = h.app.clone();
+    h.wait_for(cx, "command running", move |cx| {
+        cx.read(|cx| {
+            app.read(cx).agent.as_ref().is_some_and(|a| {
+                a.read(cx)
+                    .activity_label_for_test()
+                    .is_some_and(|l| l.contains("line 59"))
+            })
+        })
+    });
+    let height = cx
+        .update_window(h.window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window
+                .try_find("agent-chat-busy")
+                .map(|e| e.bounds().size.height)
+        })
+        .unwrap()
+        .expect("status line while the turn runs");
+    agent.release_hold(release);
+    h.wait_ready(cx);
+    assert!(height < gpui_kit::px(48.), "one row, got {height:?}");
+}
+
+#[gpui_kit::test]
 fn agent_queues_follow_up_while_a_turn_runs(cx: &mut TestAppContext) {
     let agent = FakeAgent::new();
     crate::acp::testing::install(&agent);
@@ -4941,6 +4976,60 @@ fn long_services_menu_scrolls(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let after = top(&h, cx).expect("row still rendered");
     assert!(after < before, "list scrolled: {before:?} -> {after:?}");
+}
+
+#[gpui_kit::test]
+fn long_chat_history_scrolls(cx: &mut TestAppContext) {
+    let agent = FakeAgent::new();
+    crate::acp::testing::install(&agent);
+    let h = Harness::new(cx);
+    let proj = h.folder("chatty");
+    h.with_app(cx, |app, _, _| {
+        let chats = (0..30)
+            .map(|i| crate::config::AgentChat {
+                id: format!("c{i}"),
+                title: format!("Chat number {i}"),
+                updated: 1_000 - i,
+                file_changes: Vec::new(),
+            })
+            .collect();
+        let mut session = crate::config::WorkspaceSession::default();
+        session.set_agent_slot(
+            &crate::acp::agent_slot_id(&app.config.agent),
+            crate::config::AgentSlotSession {
+                chats,
+                ..Default::default()
+            },
+        );
+        app.config
+            .put_session(proj.to_string_lossy().into_owned(), session);
+    });
+    h.open_folder(&proj, cx);
+    h.press("secondary-shift-b", cx);
+    h.wait_ready(cx);
+    h.click("agent-history-button", cx);
+    let row = |id: &'static str, cx: &mut TestAppContext| {
+        cx.update_window(h.window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.try_find(id).map(|e| e.bounds())
+        })
+        .unwrap()
+    };
+    let first = row("agent-chat-c0", cx).expect("first chat row");
+    h.wheel(first.center(), -5_000., cx);
+    let after = row("agent-chat-c0", cx).expect("row still rendered");
+    assert!(
+        after.origin.y < first.origin.y,
+        "list scrolled: {:?} -> {:?}",
+        first.origin.y,
+        after.origin.y
+    );
+    // Scrolled to the end, the oldest chat sits inside the popup's viewport.
+    let last = row("agent-chat-c29", cx).expect("last chat row");
+    assert!(
+        last.bottom() <= first.origin.y + gpui_kit::px(360.),
+        "last row reachable: {last:?}"
+    );
 }
 
 /// A Spring Boot module `ws/<name>` whose `mvnw` pretends to be a server on

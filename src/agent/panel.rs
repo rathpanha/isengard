@@ -2066,6 +2066,11 @@ impl AgentPanel {
         }
     }
 
+    #[cfg(test)]
+    pub fn activity_label_for_test(&self) -> Option<SharedString> {
+        self.activity_label()
+    }
+
     /// `"you: …"` / `"agent: …"` lines of the transcript (tests).
     #[cfg(test)]
     pub fn transcript(&self, cx: &App) -> Vec<String> {
@@ -5813,6 +5818,12 @@ fn literal_markdown(text: &str) -> String {
     out
 }
 
+/// Flatten a label for a one-row slot: `truncate` stops wrapping but still
+/// draws every explicit newline, so a heredoc command grows hundreds of rows.
+fn one_line(text: &str) -> SharedString {
+    text.split_whitespace().collect::<Vec<_>>().join(" ").into()
+}
+
 fn render_entry(panel: &WeakEntity<AgentPanel>, entry: &Entry, ix: usize, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let body: AnyElement = match entry {
@@ -6116,14 +6127,14 @@ fn render_subagent(sub: &SubagentEntry, cx: &App) -> AnyElement {
                                 .text_color(theme.muted_foreground)
                                 .child("Subagent"),
                         )
-                        .child(div().text_sm().truncate().child(sub.title.clone()))
+                        .child(div().text_sm().truncate().child(one_line(&sub.title)))
                         .when_some(sub.description.as_ref(), |col, d| {
                             col.child(
                                 div()
                                     .text_xs()
                                     .truncate()
                                     .text_color(theme.muted_foreground)
-                                    .child(d.clone()),
+                                    .child(one_line(d)),
                             )
                         })
                         .when_some(sub.activity.as_ref(), |col, a| {
@@ -6132,7 +6143,7 @@ fn render_subagent(sub: &SubagentEntry, cx: &App) -> AnyElement {
                                     .text_xs()
                                     .truncate()
                                     .text_color(theme.muted_foreground)
-                                    .child(a.clone()),
+                                    .child(one_line(a)),
                             )
                         }),
                 )
@@ -6211,7 +6222,7 @@ fn render_tool_group(
         )
     });
     let label: SharedString = match running {
-        Some(t) => t.title.clone(),
+        Some(t) => one_line(&t.title),
         None => format!("{} steps", tools.len()).into(),
     };
     let status: AnyElement = if running.is_some() {
@@ -6313,7 +6324,12 @@ fn render_tool(panel: &WeakEntity<AgentPanel>, tool: &ToolEntry, cx: &App) -> An
                     v_flex()
                         .flex_1()
                         .min_w_0()
-                        .child(div().text_sm().truncate().child(tool.title.clone()))
+                        // A pending permission shows the whole command, wrapped:
+                        // it must be readable before it is allowed.
+                        .child(match tool.permission {
+                            Some(_) => div().text_sm().child(tool.title.clone()),
+                            None => div().text_sm().truncate().child(one_line(&tool.title)),
+                        })
                         .when_some(tool.location.as_ref(), |col, path| {
                             col.child(
                                 div()
@@ -7911,7 +7927,10 @@ impl AgentPanel {
                 let now = now_secs();
                 v_flex()
                     .w(px(300.))
-                    .max_h(px(360.))
+                    // A popover is auto-height, so `max_h` never overflows: a
+                    // long list needs a definite height to scroll. Right
+                    // padding keeps the scrollbar off the row buttons.
+                    .when(chats.len() > 8, |col| col.h(px(360.)).pr_3())
                     .overflow_y_scrollbar()
                     .when(chats.is_empty(), |col| {
                         col.child(
@@ -8190,6 +8209,7 @@ impl AgentPanel {
                 col.child(
                     h_flex()
                         .id("agent-chat-busy")
+                        .test_support()
                         .w_full()
                         .flex_shrink_0()
                         .items_center()
@@ -8203,7 +8223,9 @@ impl AgentPanel {
                                 .truncate()
                                 .text_xs()
                                 .text_color(muted)
-                                .child(activity.unwrap_or_else(|| "Working…".into())),
+                                .child(
+                                    activity.map_or_else(|| "Working…".into(), |a| one_line(&a)),
+                                ),
                         ),
                 )
             })
