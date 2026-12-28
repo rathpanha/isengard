@@ -248,6 +248,8 @@ fn park(app_menu_bar: Entity<gpui_kit::component::menu::AppMenuBar>, cx: &mut Ap
     if cx.has_global::<Parked>() || !cx.windows().is_empty() {
         return;
     }
+    // No window, so no sampler to do this later.
+    app::trim_heap_soon(cx);
     let Some((registration, requests)) = instance::Registration::start_windowless() else {
         return;
     };

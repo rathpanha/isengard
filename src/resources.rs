@@ -272,20 +272,21 @@ pub fn alive(table: &[ProcInfo], pids: &[Pid]) -> Vec<Pid> {
         .collect()
 }
 
-/// Memory above the starting level that makes a trim worth doing.
-const TRIM_ABOVE: u64 = 512 * 1024 * 1024;
+/// Editor memory above which a trim is worth doing.
+const TRIM_OVER: u64 = 512 * 1024 * 1024;
 /// A trim walks every allocator arena, so it is not done on every sample.
 const TRIM_EVERY: Duration = Duration::from_secs(30);
 
-/// Whether to hand freed memory back to the OS. `floor` is the editor's size at
-/// start, `since_last` the time since the previous trim (`None`: never).
-fn should_trim(mem: u64, floor: u64, since_last: Option<Duration>) -> bool {
-    mem >= floor.saturating_add(TRIM_ABOVE) && since_last.is_none_or(|t| t >= TRIM_EVERY)
+/// Whether to hand freed memory back to the OS. `since_last` is the time since
+/// the previous trim (`None`: never). The limit is absolute: a starting size
+/// can already hold what was freed since.
+fn should_trim(mem: u64, since_last: Option<Duration>) -> bool {
+    mem >= TRIM_OVER && since_last.is_none_or(|t| t >= TRIM_EVERY)
 }
 
 /// glibc keeps what the editor frees (one arena per thread), so after a spike
 /// the process stays big. Other allocators are left alone.
-fn trim_heap() {
+pub fn trim_heap() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     // SAFETY: `malloc_trim` is thread safe and only releases free memory.
     unsafe {
@@ -298,8 +299,6 @@ pub struct Sampler {
     sys: System,
     /// Logical cores: `sysinfo` reports percent of one core, we show the machine.
     cores: f32,
-    /// The editor's memory at the first sample.
-    floor: Option<u64>,
     trimmed: Option<Instant>,
 }
 
@@ -308,7 +307,6 @@ impl Sampler {
         Self {
             sys: System::new(),
             cores: std::thread::available_parallelism().map_or(1, |n| n.get()) as f32,
-            floor: None,
             trimmed: None,
         }
     }
@@ -365,8 +363,7 @@ impl Sampler {
     }
 
     fn trim_if_grown(&mut self, mem: u64) {
-        let floor = *self.floor.get_or_insert(mem);
-        if should_trim(mem, floor, self.trimmed.map(|t| t.elapsed())) {
+        if should_trim(mem, self.trimmed.map(|t| t.elapsed())) {
             trim_heap();
             self.trimmed = Some(Instant::now());
         }
@@ -631,12 +628,10 @@ mod tests {
 
     #[test]
     fn trims_only_a_grown_heap_and_not_too_often() {
-        let floor = 200 * MB;
-        assert!(!should_trim(floor + 511 * MB, floor, None));
-        assert!(should_trim(floor + 512 * MB, floor, None));
-        let soon = Some(Duration::from_secs(29));
-        assert!(!should_trim(floor + 2000 * MB, floor, soon));
-        assert!(should_trim(floor + 2000 * MB, floor, Some(TRIM_EVERY)));
+        assert!(!should_trim(511 * MB, None));
+        assert!(should_trim(512 * MB, None));
+        assert!(!should_trim(2000 * MB, Some(Duration::from_secs(29))));
+        assert!(should_trim(2000 * MB, Some(TRIM_EVERY)));
     }
 
     /// Freed blocks between live ones stay resident until a trim.

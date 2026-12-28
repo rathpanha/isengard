@@ -729,6 +729,7 @@ impl IsengardApp {
             }
             self.tabs.remove(ix);
         }
+        super::usage::trim_heap_soon(cx);
         self.sync_git_active_from_tab(cx);
         self.focus_active_editor(window, cx);
         self.persist_session(cx);

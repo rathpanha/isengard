@@ -1,6 +1,6 @@
 # Current status
 
-Shipping editor (v0.3.40): welcome, multi-root workspaces, file tree, tabs,
+Shipping editor (v0.3.41): welcome, multi-root workspaces, file tree, tabs,
 tree-sitter editor, LSP Install, Bun + `bun fmt`, terminal, search, Source
 Control, Claude Agent panel (ACP), and in-app updates on Linux /
 macOS / Windows. Early phased plan (egui → Kit → Agent v1) is finished — do
@@ -437,7 +437,7 @@ What works today:
 - **RAM / CPU readout:** footer item (always on, no setting) with a breakdown
   popover; numbers are resident memory (RSS / Working Set) summed over each
   process subtree, CPU as a share of the whole machine (all cores = 100%, unlike `top`'s per-core scale; first reading is 0).
-  Shared pages are counted per process, so totals run slightly high. On Linux (glibc) the same sampler hands freed heap back to the OS (`malloc_trim`) once the editor is 512 MB over its starting size, at most every 30 s. Sampler
+  Shared pages are counted per process, so totals run slightly high. On Linux (glibc) the same sampler hands freed heap back to the OS (`malloc_trim`) while the editor is over 512 MB, at most every 30 s, and 1 s after tabs or the last window close. Closing the window does not stop its language servers if the process stays in the tray (seen once on Linux, not investigated). Sampler
   cost ~21 ms per 2 s on a background thread; every 10 s while the window is
   not focused. With the popover closed the app repaints only when the footer
   text (the two totals) changes; terminal tabs repaint only for their own rows. Linux checked against `/proc`;

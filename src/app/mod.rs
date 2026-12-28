@@ -48,6 +48,7 @@ mod tree;
 mod ui_tests;
 mod update;
 mod usage;
+pub(crate) use usage::trim_heap_soon;
 mod watch;
 mod welcome;
 mod workspace;

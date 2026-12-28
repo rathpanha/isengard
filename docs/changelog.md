@@ -3,6 +3,8 @@
 Newest first. Append **one** bullet per change here only — never duplicate in
 status, architecture, or design. See [README.md](README.md).
 
+- **2026-12-28** — Release prep v0.3.41: `Cargo.toml` / `Cargo.lock` bumped, `docs/status.md` header, notes in `docs/releases/v0.3.41.md` (memory trim fix; carries the unpublished 0.3.40 changes, whose `check (macos-15)` job was never assigned a runner). Root README reviewed, no change needed.
+- **2026-12-28** — Freed memory was still not returned: the trim waited for 512 MB above the first sample, and a window closed to the tray has no sampler. It now trims whenever the editor is over 512 MB, and after tabs or the last window close. Found on a live 0.3.39 process holding 180 MB of freed blocks.
 - **2026-12-28** — Release prep v0.3.40: `Cargo.toml` / `Cargo.lock` bumped, `docs/status.md` header, notes in `docs/releases/v0.3.40.md` (Chat History scrolling, multi-line command display). Root README reviewed, no change needed.
 - **2026-12-28** — Fixed a running multi-line command (heredoc) spilling over the agent panel and composer: `truncate` still draws explicit newlines, so the live status line grew to about 1000px. One-row agent labels are now flattened (`one_line`); a tool awaiting permission shows its whole command, wrapped. UI test `agent_running_multiline_command_keeps_the_status_line_one_row` (fake `"long"` prompt); driven in an isolated instance with a stand-in ACP agent.
 - **2026-12-28** — Fixed the agent Chat History popup not scrolling, which left older chats unreachable: more than 8 chats now get a definite 360px height (the Popover scroll gotcha in `design.md`). UI test `long_chat_history_scrolls` failed before the fix and passes after it.

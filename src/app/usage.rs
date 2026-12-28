@@ -27,6 +27,17 @@ pub(super) enum LineKind {
     Total,
 }
 
+/// Hands freed memory back to the OS a moment from now, off the UI thread:
+/// for right after something big was dropped.
+pub(crate) fn trim_heap_soon(cx: &App) {
+    let timer = cx.background_executor().timer(Duration::from_secs(1));
+    cx.background_spawn(async move {
+        timer.await;
+        crate::resources::trim_heap();
+    })
+    .detach();
+}
+
 impl IsengardApp {
     /// Read the process table every few seconds, off the UI thread.
     #[cfg_attr(test, allow(dead_code))]
