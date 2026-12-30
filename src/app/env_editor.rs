@@ -472,7 +472,7 @@ impl IsengardApp {
         env_vars::to_pairs(&effective)
     }
 
-    /// Services menu → Global variables…
+    /// Services section → Global variables…
     pub(super) fn edit_global_env(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let vars = self.config.java.env.clone();
         let editor = cx.new(|cx| EnvEditor::new("global-env", &vars, window, cx));

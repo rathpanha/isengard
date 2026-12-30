@@ -4078,13 +4078,13 @@ fn java_run_menu_lists_maven_tasks_only_for_build_projects(cx: &mut TestAppConte
     let h = Harness::new(cx);
     let plain = h.folder("plain");
     h.open_folder(&plain, cx);
-    assert!(!h.has("status-maven", cx));
+    assert!(!h.has("sidebar-java", cx));
 
     let proj = h.folder("proj");
     std::fs::write(proj.join("pom.xml"), "<project/>").unwrap();
     h.open_folder(&proj, cx);
-    assert!(h.has("status-maven", cx));
-    h.click("status-maven", cx);
+    assert!(h.has("sidebar-java", cx));
+    h.click("sidebar-java", cx);
     assert!(h.has("java-task-0-0", cx), "first Maven task is listed");
     assert!(h.has("java-task-0-4", cx), "clean install is listed");
 }
@@ -4167,7 +4167,7 @@ fn run_configurations_save_run_and_delete(cx: &mut TestAppContext) {
     });
     assert_eq!(saved, Some(1), "stored in the workspace session");
 
-    h.click("status-maven", cx);
+    h.click("sidebar-java", cx);
     assert!(h.has("java-config-0", cx), "configuration is listed");
     h.click("java-config-0", cx);
     assert_eq!(
@@ -4508,7 +4508,7 @@ fn new_run_configuration_dialog_opens_from_the_menu(cx: &mut TestAppContext) {
     let proj = h.folder("proj");
     std::fs::write(proj.join("pom.xml"), "<project/>").unwrap();
     h.open_folder(&proj, cx);
-    h.click("status-maven", cx);
+    h.click("sidebar-java", cx);
     h.click("java-config-add-0", cx);
     assert!(h.has("java-config-save", cx));
     assert!(h.has("java-config-cancel", cx));
@@ -4522,7 +4522,7 @@ fn maven_settings_dialog_saves_and_persists_the_two_options(cx: &mut TestAppCont
     let settings = proj.join("settings.xml");
     std::fs::write(&settings, "<settings/>").unwrap();
     h.open_folder(&proj, cx);
-    h.click("status-maven", cx);
+    h.click("sidebar-java", cx);
     h.click("java-maven-options", cx);
     assert!(h.has("java-maven-save", cx));
     assert!(h.has("java-maven-cancel", cx));
@@ -4573,7 +4573,7 @@ fn service_run_options_dialog_opens_and_saves(cx: &mut TestAppContext) {
         }];
         cx.notify();
     });
-    h.click("status-java-services", cx);
+    h.click("sidebar-java", cx);
     h.click("java-service-0-options", cx);
     assert!(h.has("java-options-save", cx));
     let key = h.with_app(cx, |app, _, _| app.java_services[0].group_key());
@@ -4599,7 +4599,7 @@ fn service_run_options_dialog_opens_and_saves(cx: &mut TestAppContext) {
     assert_eq!(stored.unwrap()[&key].vm_options, "-Xmx1g");
     // The Save button itself (not just the method) stores what the dialog shows.
     h.click("java-options-cancel", cx);
-    h.click("status-java-services", cx);
+    h.click("sidebar-java", cx);
     h.click("java-service-0-options", cx);
     h.with_app(cx, |app, _, _| app.java_service_options.clear());
     h.click("java-options-save", cx);
@@ -4627,7 +4627,7 @@ fn env_editors_reset_to_defaults_and_save_global_and_service_lists(cx: &mut Test
         cx.notify();
     });
     // Per-service list: Load Nacos template seeds the four placeholder variables.
-    h.click("status-java-services", cx);
+    h.click("sidebar-java", cx);
     h.click("java-service-0-options", cx);
     assert!(h.has("service-env-import-file", cx) && h.has("service-env-import-text", cx));
     h.click("service-env-reset", cx);
@@ -4636,15 +4636,15 @@ fn env_editors_reset_to_defaults_and_save_global_and_service_lists(cx: &mut Test
     let key = h.with_app(cx, |app, _, _| app.java_services[0].group_key());
     let saved = h.with_app(cx, |app, _, _| app.java_service_options[&key].env.clone());
     assert_eq!(saved, crate::env_vars::nacos_template());
-    // Global list, reached from the Services menu.
-    h.click("status-java-services", cx);
+    // Global list, reached from the Services section.
+    h.click("sidebar-java", cx);
     h.click("java-global-env", cx);
     h.click("global-env-reset", cx);
     h.click("global-env-save", cx);
     let global = h.with_app(cx, |app, _, _| app.config.java.env.clone());
     assert_eq!(global, crate::env_vars::nacos_template());
     // The effective environment is part of the service dialog itself.
-    h.click("status-java-services", cx);
+    h.click("sidebar-java", cx);
     h.click("java-service-0-options", cx);
     // The section is painted with the dialog (no click target, so the harness
     // cannot look it up by id); the four saved rows must not make it panic.
@@ -4709,7 +4709,7 @@ fn service_env_reaches_the_process_and_flags_restart(cx: &mut TestAppContext) {
         app.save_global_env(vec![EnvVar::new("NACOS_USER", "other")], cx)
     });
     assert!(h.with_app(cx, |app, _, _| app.env_restart_required(&key)));
-    h.click("status-java-services", cx);
+    h.click("sidebar-java", cx);
     assert!(h.has("java-service-0-restart-required", cx));
     stop_everything(&h, cx);
 }
@@ -4777,7 +4777,7 @@ fn run_menu_lists_every_service_without_opening_a_file(cx: &mut TestAppContext) 
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
 
-    h.click("status-java-services", cx);
+    h.click("sidebar-java", cx);
     assert!(h.has("java-service-0", cx), "services are listed up front");
     assert!(h.has("java-service-1", cx));
     let first = cx.read(|cx| h.app.read(cx).java_services[0].name().to_string());
@@ -4818,7 +4818,7 @@ fn reactor_service_runs_spring_boot_and_does_not_package_itself(cx: &mut TestApp
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
 
-    h.click("status-java-services", cx);
+    h.click("sidebar-java", cx);
     h.click("java-service-0", cx);
     pump_until(cx, "the build and the run", |_| {
         std::fs::read_to_string(root.join("ran.txt")).is_ok_and(|r| r.lines().count() == 2)
@@ -4883,7 +4883,7 @@ fn running_service_shows_port_and_stop_until_it_exits(cx: &mut TestAppContext) {
     assert_eq!(tasks[0].title, "ShopApplication");
     assert_eq!(tasks[0].port, Some(8080));
 
-    h.click("status-java-services", cx);
+    h.click("sidebar-java", cx);
     let id = tasks[0].id;
     assert!(h.has("java-stop-all", cx), "Stop all is in the menu");
     let stop: &'static str = Box::leak(format!("java-running-stop-{id}").into_boxed_str());
@@ -4926,7 +4926,7 @@ fn test_services_hide_behind_a_tests_row(cx: &mut TestAppContext) {
         app.java_services = vec![svc("App", false), svc("Smoke", true)];
         cx.notify();
     });
-    h.click("status-java-services", cx);
+    h.click("sidebar-java", cx);
     assert!(h.has("java-service-0", cx));
     assert!(h.has("java-tests-1", cx), "a collapsed Tests row");
     assert!(!h.has("java-service-1", cx), "test classes start hidden");
@@ -4954,7 +4954,7 @@ fn long_services_menu_scrolls(cx: &mut TestAppContext) {
             .collect();
         cx.notify();
     });
-    h.click("status-java-services", cx);
+    h.click("sidebar-java", cx);
     let top = |h: &Harness, cx: &mut TestAppContext| {
         cx.update_window(h.window.into(), |_, window, cx| {
             window.render_frame(cx);
@@ -5109,16 +5109,13 @@ fn start_all_runs_every_service_and_keeps_the_menu_open(cx: &mut TestAppContext)
     let b = spring_service(&h, "beta", 8082);
     open_services(&h, 2, cx);
 
-    h.click("status-java-services", cx);
+    h.click("sidebar-java", cx);
     assert!(h.has("java-start-all", cx));
     h.click("java-start-all", cx);
     wait_for(&a.join("up.txt"));
     wait_for(&b.join("up.txt"));
     settle(cx);
-    assert!(
-        cx.read(|cx| h.app.read(cx).java_menu.is_some()),
-        "menu stays open"
-    );
+    assert!(h.has("java-section-services", cx), "the panel stays");
     assert_eq!(running_tasks(&h, cx).len(), 2);
 
     // Nothing left to start: no duplicate tabs.
@@ -5145,7 +5142,7 @@ fn start_all_skips_services_unticked_in_the_menu(cx: &mut TestAppContext) {
             .unwrap()
     });
 
-    h.click("status-java-services", cx);
+    h.click("sidebar-java", cx);
     h.click(
         Box::leak(format!("java-service-{beta}-start-all").into_boxed_str()),
         cx,
@@ -5180,14 +5177,11 @@ fn clicking_a_running_service_keeps_the_menu_open(cx: &mut TestAppContext) {
     settle(cx);
     let id = running_tasks(&h, cx)[0].id;
 
-    h.click("status-java-services", cx);
+    h.click("sidebar-java", cx);
     h.click("java-service-0-toggle", cx);
     let row: &'static str = Box::leak(format!("java-running-{id}").into_boxed_str());
     h.click(row, cx);
-    assert!(
-        cx.read(|cx| h.app.read(cx).java_menu.is_some()),
-        "menu stays open"
-    );
+    assert!(h.has("java-section-services", cx), "the panel stays");
     stop_everything(&h, cx);
 }
 
@@ -5238,7 +5232,7 @@ fn allow_multiple_instances_starts_numbered_instances_on_a_free_port(cx: &mut Te
     h.folder("ws");
     let a = spring_service(&h, "alpha", 8081);
     open_services(&h, 1, cx);
-    h.click("status-java-services", cx);
+    h.click("sidebar-java", cx);
     h.click("java-service-0-options", cx);
     h.click("service-multi", cx);
     h.click("java-options-save", cx);
@@ -5335,7 +5329,7 @@ fn only_the_play_button_starts_a_service_and_the_menu_stays_open(cx: &mut TestAp
     let a = spring_service(&h, "alpha", 8081);
     let b = spring_service(&h, "beta", 8082);
     open_services(&h, 2, cx);
-    h.click("status-java-services", cx);
+    h.click("sidebar-java", cx);
 
     // Clicking the row (not its play button) starts nothing.
     h.click("java-service-0-row", cx);
@@ -5345,15 +5339,9 @@ fn only_the_play_button_starts_a_service_and_the_menu_stays_open(cx: &mut TestAp
 
     // Play starts it and leaves the menu open for the next one.
     h.click("java-service-0", cx);
-    assert!(
-        cx.read(|cx| h.app.read(cx).java_menu.is_some()),
-        "stays open"
-    );
+    assert!(h.has("java-section-services", cx), "the panel stays");
     h.click("java-service-1", cx);
-    assert!(
-        cx.read(|cx| h.app.read(cx).java_menu.is_some()),
-        "still open"
-    );
+    assert!(h.has("java-section-services", cx), "still there");
     wait_for(&a.join("up.txt"));
     wait_for(&b.join("up.txt"));
     settle(cx);
@@ -5437,7 +5425,7 @@ fn stopping_shows_progress_and_closes_the_terminal(cx: &mut TestAppContext) {
     wait_for_running(&h, 1, cx);
     let id = running_tasks(&h, cx)[0].id;
 
-    h.click("status-java-services", cx);
+    h.click("sidebar-java", cx);
     h.click("java-service-0-toggle", cx);
     let stop: &'static str = Box::leak(format!("java-running-stop-{id}").into_boxed_str());
     h.click(stop, cx);
@@ -5466,7 +5454,7 @@ fn restart_stops_the_service_and_starts_it_again(cx: &mut TestAppContext) {
     wait_for_running(&h, 1, cx);
     let old = running_tasks(&h, cx)[0].id;
 
-    h.click("status-java-services", cx);
+    h.click("sidebar-java", cx);
     h.click("java-service-0-restart", cx);
     pump_until(cx, "the new instance", |cx| {
         let tasks = running_tasks(&h, cx);
@@ -5479,10 +5467,7 @@ fn restart_stops_the_service_and_starts_it_again(cx: &mut TestAppContext) {
         "App",
         "no (2): the old tab is gone"
     );
-    assert!(
-        cx.read(|cx| h.app.read(cx).java_menu.is_some()),
-        "menu stays open"
-    );
+    assert!(h.has("java-section-services", cx), "the panel stays");
     stop_everything(&h, cx);
 }
 
@@ -5583,7 +5568,7 @@ fn instances_fold_under_their_service_and_stop_together(cx: &mut TestAppContext)
     wait_for_running(&h, 2, cx);
     let ids: Vec<usize> = running_tasks(&h, cx).iter().map(|t| t.id).collect();
 
-    h.click("status-java-services", cx);
+    h.click("sidebar-java", cx);
     let row =
         |id: usize| -> &'static str { Box::leak(format!("java-running-{id}").into_boxed_str()) };
     assert!(
@@ -5664,7 +5649,7 @@ fn closing_the_folder_with_a_running_service_asks_then_stops_it(cx: &mut TestApp
     h.click("dialog-cancel", cx);
     assert!(
         cx.read(|cx| !h.app.read(cx).workspace.is_empty()),
-        "still open"
+        "still there"
     );
     assert_eq!(running_tasks(&h, cx).len(), 1);
     assert!(!a.join("stopped.txt").exists());
@@ -5730,7 +5715,7 @@ fn start_all_with_many_services_does_not_panic(cx: &mut TestAppContext) {
         .map(|(i, n)| spring_service(&h, n, 8081 + i as u16))
         .collect();
     open_services(&h, 5, cx);
-    h.click("status-java-services", cx);
+    h.click("sidebar-java", cx);
     h.click("java-start-all", cx);
     for m in &mods {
         wait_for(&m.join("up.txt"));
@@ -5778,7 +5763,7 @@ fn start_all_without_wrappers_uses_the_tool_probe(cx: &mut TestAppContext) {
         cx.run_until_parked();
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    h.click("status-java-services", cx);
+    h.click("sidebar-java", cx);
     h.click("java-start-all", cx);
     for m in &mods {
         wait_for(&m.join("up.txt"));
@@ -5884,20 +5869,17 @@ fn reload_project_rereads_the_build_files(cx: &mut TestAppContext) {
         "<dependency><artifactId>lombok</artifactId></dependency>",
     )
     .unwrap();
-    h.click("status-maven", cx);
+    h.click("sidebar-java", cx);
     assert!(
         h.has("java-reload-maven", cx),
-        "Reload project is in the Maven menu"
+        "Reload project is in the Maven section"
     );
     h.click("java-reload-maven", cx);
     assert!(
         cx.read(|cx| h.app.read(cx).java_lombok),
         "the build files were read again (no language server is running: only a warning)"
     );
-    assert!(
-        cx.read(|cx| h.app.read(cx).java_menu.is_none()),
-        "the menu closes"
-    );
+    assert!(h.has("java-reload-maven", cx), "the panel stays");
 }
 
 #[gpui_kit::test]
@@ -5966,13 +5948,13 @@ fn clean_index_asks_then_wipes_the_workspace_index(cx: &mut TestAppContext) {
     std::fs::create_dir_all(index.join(".metadata")).unwrap();
     std::fs::write(index.join(".metadata/.lock"), "x").unwrap();
 
-    h.click("status-maven", cx);
+    h.click("sidebar-java", cx);
     h.click("java-clean-maven", cx);
     assert!(h.has("dialog-secondary", cx), "asks first");
     h.click("dialog-primary", cx);
     assert!(index.exists(), "Keep leaves the index alone");
 
-    h.click("status-maven", cx);
+    h.click("sidebar-java", cx);
     h.click("java-clean-maven", cx);
     h.click("dialog-secondary", cx);
     for _ in 0..100 {
@@ -7969,4 +7951,55 @@ fn closing_the_build_tab_drops_its_services(cx: &mut TestAppContext) {
         steps(&root).contains(&"run".to_string())
     });
     stop_everything(&h, cx);
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn java_view_shows_services_and_maven_together_and_folds(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    let ws = h.folder("ws");
+    std::fs::write(ws.join("pom.xml"), "<project/>").unwrap();
+    spring_service(&h, "alpha", 8081);
+    open_services(&h, 1, cx);
+    assert!(
+        !h.has("status-maven", cx) && !h.has("status-java-services", cx),
+        "no status-bar menus any more"
+    );
+
+    h.click("sidebar-java", cx);
+    assert!(h.has("java-service-0", cx), "services");
+    assert!(h.has("java-task-0-0", cx), "Maven tasks, same panel");
+
+    h.click("java-section-maven", cx);
+    assert!(!h.has("java-task-0-0", cx), "Maven folded");
+    assert!(h.has("java-service-0", cx), "Services stay open");
+    h.click("java-section-services", cx);
+    assert!(!h.has("java-service-0", cx), "Services folded");
+    assert!(h.has("java-start-all", cx), "the header keeps its toolbar");
+    h.click("java-section-maven", cx);
+    assert!(h.has("java-task-0-0", cx));
+}
+
+#[gpui_kit::test]
+fn java_view_is_remembered_and_absent_from_other_folders(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    let proj = h.folder("proj");
+    std::fs::write(proj.join("pom.xml"), "<project/>").unwrap();
+    h.open_folder(&proj, cx);
+    h.click("sidebar-java", cx);
+    assert!(h.has("java-section-maven", cx));
+    assert!(!h.has("java-section-services", cx), "nothing to run");
+
+    let plain = h.folder("plain");
+    h.open_folder(&plain, cx);
+    assert!(!h.has("sidebar-java", cx), "no Java button");
+    h.open_folder(&proj, cx);
+    assert!(h.has("java-section-maven", cx), "restored with the session");
+
+    // The saved view is Java but the build file is gone: Explorer instead.
+    h.open_folder(&plain, cx);
+    std::fs::remove_file(proj.join("pom.xml")).unwrap();
+    h.open_folder(&proj, cx);
+    assert!(!h.has("java-section-maven", cx));
+    assert!(h.has("tree-new-file", cx), "the file tree is shown");
 }

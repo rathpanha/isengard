@@ -173,6 +173,7 @@ impl IsengardApp {
         self.java_multi_services.clear();
         self.java_skip_start_all.clear();
         self.java_expanded.clear();
+        self.java_folded.clear();
     }
 
     /// Reopens saved tabs (with cursor/scroll), expands dirs, and restores terminals.

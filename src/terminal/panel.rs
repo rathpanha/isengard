@@ -51,7 +51,7 @@ const TAB_LABEL_MIN_BYTES: u64 = 50 * 1024 * 1024;
 /// (a plain `main` prints no "started" line).
 const STARTUP_GRACE: std::time::Duration = std::time::Duration::from_secs(45);
 
-/// What a task tab is doing, for the Run menu's loading indicators.
+/// What a task tab is doing, for the Java view's loading indicators.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TaskPhase {
     /// Launched, not ready yet (no port / "Started … in N seconds" seen, and
@@ -144,7 +144,7 @@ pub struct TaskExited {
 
 impl EventEmitter<TaskExited> for TerminalPanel {}
 
-/// A task tab whose program is still running (the Run menu's "Running" list).
+/// A task tab whose program is still running (the Java view's running list).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunningTask {
     pub id: usize,
@@ -263,7 +263,7 @@ pub struct TerminalPanel {
     failure_sound: Arc<AtomicBool>,
     /// Program new plain shells run (`None` → system default).
     shell: Option<String>,
-    /// Latest RAM / CPU sample (labels on the tabs, Run menu).
+    /// Latest RAM / CPU sample (labels on the tabs, Java view).
     usage: Usage,
     /// Process-table reader for the stop checks (kept: creating one is slow).
     sampler: std::sync::Arc<parking_lot::Mutex<Sampler>>,
@@ -373,7 +373,7 @@ impl TerminalPanel {
         self.tabs.iter().find(|t| t.id == id)
     }
 
-    /// Store the latest sample (tab labels, Run menu).
+    /// Store the latest sample (tab labels, Java view).
     pub fn set_usage(&mut self, usage: Usage, cx: &mut Context<Self>) {
         // Only tab rows are shown here; editor / server changes need no repaint.
         let tab_rows = |b: &Bucket| matches!(b, Bucket::Task(_) | Bucket::Shell(_));

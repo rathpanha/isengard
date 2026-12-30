@@ -1,4 +1,4 @@
-//! Maven / Gradle detection and the task list behind the status-bar Run menu.
+//! Maven / Gradle detection and the task list behind the Java view.
 //!
 //! Tasks run in a terminal tab (live output, Ctrl+C to stop) through the
 //! user's own login shell, so `mvn` / `gradle` resolve like they do in any
@@ -557,7 +557,7 @@ impl Build {
     }
 }
 
-/// A class that can be started: it declares `main`. Shown in the Run menu so
+/// A class that can be started: it declares `main`. Shown in the Java view so
 /// nobody has to open the file first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Service {
@@ -567,9 +567,9 @@ pub struct Service {
     /// Nearest folder (up to the workspace root) with a `pom.xml` / Gradle build.
     pub module: Option<PathBuf>,
     /// Outermost folder with a build (up to the workspace root): the heading
-    /// the Services menu groups it under.
+    /// the Services section groups it under.
     pub project: PathBuf,
-    /// Lives in a test source set / test module: the Services menu tucks it
+    /// Lives in a test source set / test module: the Services section tucks it
     /// away in a collapsed "Tests" row.
     pub test: bool,
 }
@@ -579,7 +579,7 @@ impl Service {
         simple_name(&self.main.qualified)
     }
 
-    /// Key of the project's collapsible "Tests" row in the Services menu.
+    /// Key of the project's collapsible "Tests" row in the Services section.
     pub fn tests_key(&self) -> String {
         format!("tests:{}", self.project.display())
     }

@@ -5781,7 +5781,7 @@ fn code_copy_button(block: &CodeBlock, window: &mut Window, cx: &mut App) -> Any
                     cx.background_executor()
                         .timer(std::time::Duration::from_millis(1500))
                         .await;
-                    _ = copied.update(cx, |v, cx| {
+                    copied.update(cx, |v, cx| {
                         *v = false;
                         cx.notify();
                     });

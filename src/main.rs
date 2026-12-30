@@ -103,7 +103,7 @@ gpui_kit::assets::icon_assets!(
         Scissors,      // File tree: row marked as cut (Copy is in the default set)
         Lock,          // Env variables: secret row
         LockOpen,      // Env variables: not a secret
-        TriangleAlert, // Services menu: restart required
+        TriangleAlert, // Services section: restart required
         Lightbulb,     // Editor: quick-fix bulb + code-action popup (quick fix)
         Code,          // Code-action popup: source actions
         // Screenshot tool (status-bar camera, popover rows, editor toolbar).
@@ -115,6 +115,7 @@ gpui_kit::assets::icon_assets!(
         Pen,       // Editor: pen tool
         Crop,      // Editor: crop tool
         Server,    // Sidebar: SSH Hosts strip
+        Coffee,    // Sidebar: Java view strip
     ]
 );
 
@@ -445,6 +446,7 @@ mod asset_tests {
             "pen",
             "crop",
             "server",
+            "coffee",
         ] {
             let path = format!("icons/{name}.svg");
             assert!(

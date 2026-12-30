@@ -30,7 +30,7 @@ mod env_editor;
 mod files;
 mod git;
 mod java;
-mod java_menu;
+mod java_panel;
 mod java_project;
 mod lsp;
 mod quick_fix;
@@ -152,7 +152,7 @@ pub use actions::{
     IncreaseFontSize, NewAgentChat, NewFile, NewTerminal, NewWindow, NewWorkspace, NextTab,
     OpenFile, OpenFolder, OpenWorkspace, PasteIntoTreeSelection, PrevTab, Quit,
     RenameSelectedTreeItem, RenameSymbol, ResetFontSize, RunQuickFix, Save, SaveAll, SaveAs,
-    SaveWorkspaceAs, ShowFileTree, ShowGit, ShowQuickFixes, ShowSsh, TerminalTabsChanged,
+    SaveWorkspaceAs, ShowFileTree, ShowGit, ShowJava, ShowQuickFixes, ShowSsh, TerminalTabsChanged,
     ToggleAgentPanel, TogglePreview, ToggleSidebar, ToggleTerminal,
 };
 pub use screenshot::screenshot_ready_alert;
@@ -216,6 +216,7 @@ pub(super) enum SidebarView {
     Search,
     Git,
     Ssh,
+    Java,
 }
 
 impl From<SidebarView> for SidebarPanel {
@@ -225,6 +226,7 @@ impl From<SidebarView> for SidebarPanel {
             SidebarView::Search => Self::Search,
             SidebarView::Git => Self::Git,
             SidebarView::Ssh => Self::Ssh,
+            SidebarView::Java => Self::Java,
         }
     }
 }
@@ -236,6 +238,7 @@ impl From<SidebarPanel> for SidebarView {
             SidebarPanel::Search => Self::Search,
             SidebarPanel::Git => Self::Git,
             SidebarPanel::Ssh => Self::Ssh,
+            SidebarPanel::Java => Self::Java,
         }
     }
 }
@@ -290,13 +293,13 @@ pub struct IsengardApp {
     java_lombok: bool,
     /// The Lombok download offer was shown this run.
     java_lombok_offered: bool,
-    /// Maven / Gradle builds in the workspace roots (the status-bar Run menu).
+    /// Maven / Gradle builds in the workspace roots (the Java view).
     java_builds: Vec<crate::java_tasks::Build>,
-    /// Open Java status-bar popover (Maven / Gradle / Services).
-    java_menu: Option<java_menu::JavaMenu>,
+    /// Folded sections of the sidebar's Java view (open by default).
+    java_folded: std::collections::HashSet<&'static str>,
     /// Footer tab-size popover is open.
     indent_menu_open: bool,
-    /// Every runnable `main` class in the workspace (the Run menu's Services list).
+    /// Every runnable `main` class in the workspace (the Java view's Services list).
     java_services: Vec<crate::java_tasks::Service>,
     /// Bumps per scan so a slow, stale scan is dropped.
     java_services_gen: u64,
@@ -310,7 +313,7 @@ pub struct IsengardApp {
     java_service_options: std::collections::BTreeMap<String, crate::config::RunOptions>,
     /// Maven user settings file / local repository (`sessions.*.java_maven_*`).
     java_maven: crate::java_tasks::MavenOptions,
-    /// Service / task groups whose instance list is open in the Services menu.
+    /// Service / task groups whose instance list is open in the Java view.
     java_expanded: std::collections::HashSet<String>,
     /// Launches that have no tab yet (tool probe running), per group key.
     java_launching: HashMap<String, usize>,
@@ -594,7 +597,7 @@ impl IsengardApp {
             java_lombok: false,
             java_lombok_offered: false,
             java_builds: Vec::new(),
-            java_menu: None,
+            java_folded: std::collections::HashSet::new(),
             indent_menu_open: false,
             java_services: Vec::new(),
             java_services_gen: 0,

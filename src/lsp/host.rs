@@ -79,7 +79,7 @@ enum Prepared {
     },
     Start {
         spec: ResolvedServerSpec,
-        init: InitializeParams,
+        init: Box<InitializeParams>,
     },
 }
 
@@ -500,7 +500,7 @@ impl LspHost {
             }
             Prepared::Start { spec, init } => AttachOutcome::NeedsStart {
                 spec,
-                init,
+                init: *init,
                 path: path.to_path_buf(),
                 language,
             },
@@ -515,7 +515,7 @@ impl LspHost {
         match self.prepare_server(language) {
             Prepared::Start { spec, init } => AttachOutcome::NeedsStart {
                 spec,
-                init,
+                init: *init,
                 path: hint,
                 language,
             },
@@ -590,7 +590,10 @@ impl LspHost {
         };
         self.lifecycle
             .insert(process_key, ServerDisplayStatus::Starting);
-        Prepared::Start { spec, init }
+        Prepared::Start {
+            spec,
+            init: Box::new(init),
+        }
     }
 
     /// Register a client started off-thread; returns the shared handle.

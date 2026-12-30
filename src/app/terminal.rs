@@ -1,5 +1,5 @@
 //! Bottom integrated terminal: show/hide, create, multi-root cwd.
-use super::java_menu::menu_row;
+use super::java_panel::menu_row;
 use super::terminal_cwd::TerminalCwdPicker;
 use super::*;
 use crate::terminal::pty::interactive_shell;

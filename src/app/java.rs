@@ -424,7 +424,7 @@ impl IsengardApp {
 
     /// Sources and build files changed on disk (a watcher batch): tell jdtls —
     /// it only knows what the editor sends, so a pom edited by `git pull` or a
-    /// generator would otherwise go unnoticed — and keep the Run menus in step.
+    /// generator would otherwise go unnoticed — and keep the Java view in step.
     pub(super) fn java_files_changed(
         &mut self,
         batch: &[crate::watch::FsChange],
@@ -455,7 +455,7 @@ impl IsengardApp {
         self.refresh_java_build_info(build_changed, window, cx);
     }
 
-    /// Re-read what the Run menus and the jdtls launch derive from the build
+    /// Re-read what the Java view and the jdtls launch derive from the build
     /// files: builds, services, and whether the project now uses Lombok.
     fn refresh_java_build_info(
         &mut self,
@@ -665,7 +665,7 @@ impl IsengardApp {
         self.terminal.update(cx, |term, cx| term.set_java(java, cx));
     }
 
-    /// Start one service from the Run menu.
+    /// Start one service from the Java view.
     pub(super) fn run_java_service(
         &mut self,
         index: usize,
@@ -780,7 +780,7 @@ impl IsengardApp {
             .update(cx, |term, cx| term.stop_group(group, true, cx));
     }
 
-    /// Expand / collapse a service's instance list in the Services menu.
+    /// Expand / collapse a service's instance list in the Java view.
     pub(super) fn toggle_java_group(&mut self, group: &str, cx: &mut Context<Self>) {
         if !self.java_expanded.remove(group) {
             self.java_expanded.insert(group.to_string());
@@ -788,7 +788,7 @@ impl IsengardApp {
         cx.notify();
     }
 
-    /// Services menu → gear: VM options, program arguments and profiles.
+    /// Services section → gear: VM options, program arguments and profiles.
     pub(super) fn edit_service_options(
         &mut self,
         group: &str,
@@ -1446,7 +1446,7 @@ impl IsengardApp {
         });
     }
 
-    /// Maven menu → Maven settings…: the user settings file and local repository.
+    /// Maven section → Maven settings…: the user settings file and local repository.
     pub(super) fn edit_maven_options(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let show = |path: &Option<PathBuf>| {
             path.as_ref()

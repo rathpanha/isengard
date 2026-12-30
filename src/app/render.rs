@@ -2,13 +2,12 @@
 use super::lsp::lsp_aggregate_color;
 use super::tab::{DiffKind, TabBody};
 use super::*;
-use crate::java_tasks::Tool;
 use gpui_kit::component::Icon;
 use gpui_kit::component::highlighter::MAX_HIGHLIGHT_BYTES;
 
 impl IsengardApp {
     pub(super) fn render_sidebar_chrome(&self, cx: &mut Context<Self>) -> AnyElement {
-        let view = self.sidebar_view;
+        let view = self.shown_sidebar_view(cx);
         h_flex()
             .id("sidebar-view-toggle")
             .w_full()
@@ -68,7 +67,19 @@ impl IsengardApp {
                         this.on_show_ssh(&ShowSsh, window, cx);
                     })),
             )
+            .when(self.java_view_available(cx), |row| {
+                row.child(self.java_view_button(view == SidebarView::Java, cx))
+            })
             .into_any_element()
+    }
+
+    /// The saved view, except Java in a folder with nothing Java shows Explorer.
+    /// Decided at paint: the service scan finishes after the folder opens.
+    fn shown_sidebar_view(&self, cx: &App) -> SidebarView {
+        match self.sidebar_view {
+            SidebarView::Java if !self.java_view_available(cx) => SidebarView::Files,
+            view => view,
+        }
     }
     /// The strip above the window body. With the OS's own title bar (the normal
     /// case, see `open_main_window`) macOS needs nothing — its menus are in the
@@ -831,12 +842,6 @@ impl IsengardApp {
         // Always offer the icon while a folder is open (empty → short hint).
         let show_lsp = has_folders;
 
-        let java_menus: Vec<AnyElement> = [Tool::Maven, Tool::Gradle]
-            .into_iter()
-            .filter(|tool| self.java_builds.iter().any(|b| b.tool == *tool))
-            .map(|tool| self.java_build_menu(tool, cx))
-            .collect();
-        let services_menu = self.java_services_menu(cx);
         let right = h_flex()
             .gap_4()
             .items_center()
@@ -864,9 +869,6 @@ impl IsengardApp {
                 } else {
                     this.child("Image")
                 }
-            })
-            .when(has_folders, |this| {
-                this.children(java_menus).child(services_menu)
             })
             .when(has_folders && self.java_context(), |this| {
                 let active = self.active_jdk().cloned();
@@ -1349,7 +1351,7 @@ impl Render for IsengardApp {
             panel_card(welcome::render(self, cx), cx).into_any_element()
         } else if self.file_tree.is_open() && self.sidebar_visible {
             let chrome = self.render_sidebar_chrome(cx);
-            let body = match self.sidebar_view {
+            let body = match self.shown_sidebar_view(cx) {
                 SidebarView::Files => {
                     let app = cx.entity().downgrade();
                     let edit = self
@@ -1370,6 +1372,7 @@ impl Render for IsengardApp {
                 SidebarView::Search => self.search.clone().into_any_element(),
                 SidebarView::Git => self.git.clone().into_any_element(),
                 SidebarView::Ssh => self.render_ssh_hosts(cx),
+                SidebarView::Java => self.render_java_panel(cx),
             };
             let sidebar = v_flex().size_full().min_w_0().child(chrome).child(
                 div()

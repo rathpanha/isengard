@@ -1,7 +1,7 @@
 //! Screenshot tool: status-bar menu (what to capture + delay), the capture
 //! itself, and the editor dialog (pen / crop / copy). Pixel work lives in
 //! `crate::screenshot`.
-use super::java_menu::{menu_heading, menu_row};
+use super::java_panel::{menu_heading, menu_row};
 use super::*;
 use crate::screenshot::{self as shot, DisplayInfo, PxRect, Stroke, WindowInfo};
 use gpui_kit::component::{
@@ -677,18 +677,6 @@ fn copy_png(png: Vec<u8>, cx: &mut App) {
     )));
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{ShotEditor, Tool};
-    use image::RgbaImage;
-
-    #[test]
-    fn editor_opens_with_the_pen_selected() {
-        let base = RgbaImage::from_pixel(4, 4, image::Rgba([0, 0, 0, 255]));
-        assert!(ShotEditor::new(base, (100., 100.)).tool == Tool::Pen);
-    }
-}
-
 /// Wayland refuses to raise a window without an activation token. The tray
 /// click's token normally gets the window up (`raise_window`); when it did not
 /// (no token from the shell, or the compositor said no) the editor sits behind
@@ -712,4 +700,16 @@ pub fn screenshot_ready_alert(cx: &App) {
         });
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ShotEditor, Tool};
+    use image::RgbaImage;
+
+    #[test]
+    fn editor_opens_with_the_pen_selected() {
+        let base = RgbaImage::from_pixel(4, 4, image::Rgba([0, 0, 0, 255]));
+        assert!(ShotEditor::new(base, (100., 100.)).tool == Tool::Pen);
+    }
 }

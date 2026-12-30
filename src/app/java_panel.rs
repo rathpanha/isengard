@@ -1,7 +1,7 @@
-//! Status-bar menus for Java: one per build tool (Maven, Gradle — tasks and
-//! saved run configurations) and one for Services (running + runnable classes).
+//! The sidebar's Java view: Services (running + runnable classes) above one
+//! section per build tool (Maven, Gradle — tasks and saved run
+//! configurations). Also the Java / language-server status-bar items.
 use super::*;
-use crate::file_tree::material_icon;
 use crate::java_tasks::{Build, Service, Tool};
 use crate::lsp::ProgressPhase;
 use crate::terminal::panel::{RunningTask, TaskPhase};
@@ -10,39 +10,16 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::spinner::Spinner;
 use std::collections::HashSet;
 
-/// Which Java status-bar popover is open (at most one).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum JavaMenu {
-    Build(Tool),
-    Services,
-}
-
 type AppAction = Box<dyn Fn(&mut IsengardApp, &mut Window, &mut Context<IsengardApp>)>;
 type ClickAction = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
-/// Click handlers that reach the app from inside a popover.
-struct MenuActions {
+/// Click handlers that reach the app from the panel's rows.
+struct PanelActions {
     app: WeakEntity<IsengardApp>,
-    popover: WeakEntity<PopoverState>,
 }
 
-impl MenuActions {
-    /// Close the popover, then run `f` on the app.
+impl PanelActions {
     fn act(&self, f: AppAction) -> ClickAction {
-        let (app, popover) = (self.app.clone(), self.popover.clone());
-        Box::new(move |_, window, cx| {
-            if let Some(p) = popover.upgrade() {
-                p.update(cx, |p, cx| p.dismiss(window, cx));
-            }
-            _ = app.update(cx, |this, cx| {
-                this.java_menu = None;
-                f(this, window, cx);
-            });
-        })
-    }
-
-    /// Same, but the popover stays open (stopping a service, deleting a config).
-    fn keep_open(&self, f: AppAction) -> ClickAction {
         let app = self.app.clone();
         Box::new(move |_, window, cx| {
             _ = app.update(cx, |this, cx| f(this, window, cx));
@@ -85,24 +62,6 @@ pub(super) fn menu_heading(text: impl Into<SharedString>, cx: &App) -> Div {
         .text_xs()
         .text_color(cx.theme().muted_foreground)
         .child(text.into())
-}
-
-/// Rows (headings included) beyond which a menu stops growing and scrolls.
-const MENU_MAX_ROWS: usize = 14;
-const MENU_SCROLL_HEIGHT: f32 = 440.;
-const MENU_WIDTH: f32 = 400.;
-
-/// Popover body. A popover is auto-height, so `max_h` alone never makes the
-/// list overflow (the scroll wrapper just grows): once the list is long it
-/// gets a definite height and scrolls with a scrollbar.
-fn menu_body(rows: usize) -> Div {
-    v_flex()
-        .w(px(MENU_WIDTH))
-        .gap_1()
-        // Right padding keeps the overlay scrollbar off the row checkboxes.
-        .when(rows > MENU_MAX_ROWS, |col| {
-            col.h(px(MENU_SCROLL_HEIGHT)).pr_3()
-        })
 }
 
 impl IsengardApp {
@@ -180,46 +139,26 @@ impl IsengardApp {
         )
     }
 
-    fn java_popover(&self, menu: JavaMenu, id: &'static str, cx: &mut Context<Self>) -> Popover {
-        Popover::new(id)
-            .anchor(Anchor::BottomRight)
-            .open(self.java_menu == Some(menu))
-            .on_open_change(cx.listener(move |this, open, window, cx| {
-                if *open {
-                    this.java_menu = Some(menu);
-                } else if this.java_menu == Some(menu) {
-                    this.java_menu = None;
-                    this.focus_active_editor(window, cx);
-                }
-                cx.notify();
-            }))
+    /// Whether the Java view has anything to show (else its button is hidden).
+    pub(super) fn java_view_available(&self, cx: &App) -> bool {
+        !self.java_builds.is_empty()
+            || !self.java_services.is_empty()
+            || !self.terminal.read(cx).running_tasks().is_empty()
     }
 
-    /// Maven or Gradle: tasks per build folder plus saved run configurations.
-    pub(super) fn java_build_menu(&self, tool: Tool, cx: &mut Context<Self>) -> AnyElement {
-        let builds: Vec<(usize, Build)> = self
-            .java_builds
-            .iter()
-            .cloned()
-            .enumerate()
-            .filter(|(_, b)| b.tool == tool)
-            .collect();
-        let runs = self.java_runs.clone();
-        let app = cx.entity().downgrade();
-        let (id, trigger_id, icon, name) = match tool {
-            Tool::Maven => ("java-maven", "status-maven", "maven", "Maven"),
-            Tool::Gradle => ("java-gradle", "status-gradle", "gradle", "Gradle"),
-        };
-        // How the last import ended, as a mark on the tool's icon.
+    /// The sidebar strip's Java button. Its marks say how the last import ended
+    /// (bottom right) and that something is running (top right).
+    pub(super) fn java_view_button(&self, selected: bool, cx: &mut Context<Self>) -> AnyElement {
+        let running = self.terminal.read(cx).running_tasks().len();
         let outcome = self.lsp.sync_outcome("jdtls", std::time::Instant::now());
-        let (mark, tip) = match outcome.map(|o| o.problem.is_some()) {
+        let (mark, mut tip) = match outcome.map(|o| o.problem.is_some()) {
             Some(false) => (
                 Some(
                     Icon::new(LucideIcon::Check)
                         .xsmall()
                         .text_color(cx.theme().success),
                 ),
-                format!("{name} — synced"),
+                "Java — synced".to_string(),
             ),
             Some(true) => (
                 Some(
@@ -227,91 +166,181 @@ impl IsengardApp {
                         .xsmall()
                         .text_color(cx.theme().danger),
                 ),
-                format!("{name} — sync failed, check the build file"),
+                "Java — sync failed, check the build file".to_string(),
             ),
-            None => (None, name.to_string()),
+            None => (None, "Java".to_string()),
         };
-        self.java_popover(JavaMenu::Build(tool), id, cx)
-            .trigger(
-                Button::new(trigger_id)
-                    .ghost()
-                    .cursor_pointer()
-                    .small()
-                    .tooltip(tip)
-                    .child(
-                        // Fixed box so the mark sits inside the button's clip.
-                        div()
-                            .id(SharedString::from(format!("{trigger_id}-icon")))
-                            .relative()
-                            .w(px(20.))
-                            .h(px(18.))
-                            .child(material_icon(icon, 16.))
-                            .when_some(mark, |this, mark| {
-                                this.child(div().absolute().right_0().bottom_0().child(mark))
-                            }),
-                    ),
+        if running > 0 {
+            tip.push_str(&format!(" · {running} running"));
+        }
+        let success = cx.theme().success;
+        Button::new("sidebar-java")
+            .ghost()
+            .cursor_pointer()
+            .small()
+            // Square like its icon-only neighbours (a child gets text padding).
+            .w_6()
+            .px_0()
+            .tooltip(tip)
+            .selected(selected)
+            .child(
+                // Fixed box so the marks sit inside the button's clip.
+                div()
+                    .relative()
+                    .w(px(20.))
+                    .h(px(18.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(Icon::new(LucideIcon::Coffee).small())
+                    .when(running > 0, |this| {
+                        this.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .right_0()
+                                .size(px(6.))
+                                .rounded_full()
+                                .bg(success),
+                        )
+                    })
+                    .when_some(mark, |this, mark| {
+                        this.child(div().absolute().right_0().bottom_0().child(mark))
+                    }),
             )
-            .content(move |_state: &mut PopoverState, _, cx| {
-                let actions = MenuActions {
-                    app: app.clone(),
-                    popover: cx.weak_entity(),
-                };
-                build_menu_body(&actions, tool, &builds, &runs, cx)
-            })
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.on_show_java(&ShowJava, window, cx);
+            }))
             .into_any_element()
     }
 
-    /// Everything running (port + stop) and every class that can be started.
-    pub(super) fn java_services_menu(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn on_show_java(
+        &mut self,
+        _: &ShowJava,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.workspace.is_empty() {
+            return;
+        }
+        self.sidebar_view = SidebarView::Java;
+        self.sidebar_visible = true;
+        self.persist_session(cx);
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    fn toggle_java_section(&mut self, section: &'static str, cx: &mut Context<Self>) {
+        if !self.java_folded.remove(section) {
+            self.java_folded.insert(section);
+        }
+        cx.notify();
+    }
+
+    /// The docked view: everything scrolls as one.
+    pub(super) fn render_java_panel(&self, cx: &mut Context<Self>) -> AnyElement {
+        let actions = PanelActions {
+            app: cx.entity().downgrade(),
+        };
         let running = self.terminal.read(cx).running_tasks();
-        let services = self.java_services.clone();
-        let skip_start_all = self.java_skip_start_all.clone();
-        let expanded = self.java_expanded.clone();
-        let launching: HashSet<String> = self.java_launching.keys().cloned().collect();
         let stale: HashSet<String> = running
             .iter()
             .map(|t| t.group.clone())
             .filter(|g| self.env_restart_required(g))
             .collect();
-        let app = cx.entity().downgrade();
-        let busy = !running.is_empty();
-        let visible = busy || !services.is_empty();
+        let launching: HashSet<String> = self.java_launching.keys().cloned().collect();
+        let mut sections: Vec<AnyElement> = Vec::new();
+        if !self.java_services.is_empty() || !running.is_empty() {
+            sections.push(services_section(
+                &actions,
+                &running,
+                &self.java_services,
+                &self.java_skip_start_all,
+                &self.java_expanded,
+                &launching,
+                &stale,
+                !self.java_folded.contains("java-section-services"),
+                cx,
+            ));
+        }
+        for tool in [Tool::Maven, Tool::Gradle] {
+            let builds: Vec<(usize, &Build)> = self
+                .java_builds
+                .iter()
+                .enumerate()
+                .filter(|(_, b)| b.tool == tool)
+                .collect();
+            if builds.is_empty() {
+                continue;
+            }
+            let open = !self.java_folded.contains(build_section_id(tool));
+            sections.push(build_section(
+                &actions,
+                tool,
+                &builds,
+                &self.java_runs,
+                open,
+                cx,
+            ));
+        }
         div()
-            .when(visible, |this| {
-                this.child(
-                    self.java_popover(JavaMenu::Services, "java-services", cx)
-                        .trigger(
-                            Button::new("status-java-services")
-                                .ghost()
-                                .cursor_pointer()
-                                .small()
-                                .icon(if busy {
-                                    LucideIcon::Loader
-                                } else {
-                                    LucideIcon::Play
-                                })
-                                .tooltip("Services"),
-                        )
-                        .content(move |_state: &mut PopoverState, _, cx| {
-                            let actions = MenuActions {
-                                app: app.clone(),
-                                popover: cx.weak_entity(),
-                            };
-                            services_menu_body(
-                                &actions,
-                                &running,
-                                &services,
-                                &skip_start_all,
-                                &expanded,
-                                &launching,
-                                &stale,
-                                cx,
-                            )
-                        }),
-                )
-            })
+            .size_full()
+            .child(
+                v_flex()
+                    .size_full()
+                    .children(sections)
+                    .overflow_y_scrollbar(),
+            )
             .into_any_element()
     }
+}
+
+/// Title row of a section: a fold button, then its toolbar.
+fn section_header(
+    actions: &PanelActions,
+    id: &'static str,
+    title: &'static str,
+    open: bool,
+    tools: Vec<Button>,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let on_toggle = actions.act(Box::new(move |this, _, cx| {
+        this.toggle_java_section(id, cx)
+    }));
+    h_flex()
+        .w_full()
+        .h(px(theme::PANEL_HEADER_ROW_H))
+        .flex_none()
+        .items_center()
+        .justify_between()
+        .px_1()
+        .border_b_1()
+        .border_color(cx.theme().border)
+        .child(
+            Button::new(id)
+                .ghost()
+                .cursor_pointer()
+                .small()
+                .icon(if open {
+                    LucideIcon::ChevronDown
+                } else {
+                    LucideIcon::ChevronRight
+                })
+                .label(title)
+                .on_click(move |e, window, cx| on_toggle(e, window, cx)),
+        )
+        .child(h_flex().flex_none().children(tools))
+}
+
+/// Icon-only toolbar button of a section header.
+fn tool_button(id: &'static str, icon: LucideIcon, tip: &'static str, on: ClickAction) -> Button {
+    Button::new(id)
+        .ghost()
+        .cursor_pointer()
+        .small()
+        .icon(icon)
+        .tooltip(tip)
+        .on_click(move |e, window, cx| on(e, window, cx))
 }
 
 /// Running instances grouped by what started them: one entry per service /
@@ -380,7 +409,7 @@ fn phase_mark(phase: TaskPhase, cx: &App) -> AnyElement {
 /// padded, and the play button is always the first item.
 #[allow(clippy::too_many_arguments)]
 fn group_header(
-    actions: &MenuActions,
+    actions: &PanelActions,
     id: SharedString,
     key: &str,
     name: String,
@@ -400,26 +429,25 @@ fn group_header(
     let start_all_key = key.to_string();
     let start_all_app = actions.app.clone();
     let options_key = key.to_string();
-    // A modal dialog follows: close the menu instead of leaving it open behind.
     let on_options = actions.act(Box::new(move |this, window, cx| {
         this.edit_service_options(&options_key, window, cx)
     }));
-    let on_toggle = actions.keep_open(Box::new(move |this, _, cx| {
+    let on_toggle = actions.act(Box::new(move |this, _, cx| {
         this.toggle_java_group(&toggle_key, cx)
     }));
-    let on_stop = actions.keep_open(Box::new(move |this, _, cx| {
+    let on_stop = actions.act(Box::new(move |this, _, cx| {
         this.stop_java_group(&stop_key, cx)
     }));
-    let on_restart = actions.keep_open(Box::new(move |this, _, cx| {
+    let on_restart = actions.act(Box::new(move |this, _, cx| {
         this.restart_java_group(&restart_key, cx)
     }));
-    // The menu stays open so several services can be started in a row.
     let can_restart = start.is_some();
-    let on_start = start.map(|f| actions.keep_open(f));
+    let on_start = start.map(|f| actions.act(f));
     let running = !instances.is_empty();
     let summary = group_summary(instances);
     let busy = GroupBusy::of(instances, launching);
     plain_row(SharedString::from(format!("{id}-row")))
+        .gap_1()
         .when_some(on_start, |row, on_start| {
             row.child(
                 Button::new(id.clone())
@@ -432,10 +460,15 @@ fn group_header(
                     .on_click(move |e, window, cx| on_start(e, window, cx)),
             )
         })
-        .child(div().flex_1().min_w_0().truncate().child(name))
-        .when(running, |row| {
-            row.child(div().text_color(muted).flex_shrink_0().child(summary))
-        })
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(div().truncate().child(name))
+                .when(running, |col| {
+                    col.child(div().text_xs().text_color(muted).child(summary))
+                }),
+        )
         .when(options, |row| {
             row.child(
                 Button::new(SharedString::from(format!("{id}-options")))
@@ -472,7 +505,7 @@ fn group_header(
                     .tooltip("Restart required: the environment changed since it started")
                     .on_click({
                         let restart_key = key.to_string();
-                        let on = actions.keep_open(Box::new(move |this, _, cx| {
+                        let on = actions.act(Box::new(move |this, _, cx| {
                             this.restart_java_group(&restart_key, cx)
                         }));
                         move |e, window, cx| on(e, window, cx)
@@ -525,39 +558,48 @@ fn group_header(
 
 /// One running instance under its group header.
 fn instance_row(
-    actions: &MenuActions,
+    actions: &PanelActions,
     task: &RunningTask,
     can_restart: bool,
     cx: &mut App,
 ) -> impl IntoElement + use<> {
     let muted = cx.theme().muted_foreground;
     let id = task.id;
-    // The menu stays open: it is a control panel for what runs.
-    let on_focus = actions.keep_open(Box::new(move |this, window, cx| {
+    let on_focus = actions.act(Box::new(move |this, window, cx| {
         this.focus_java_task(id, window, cx)
     }));
-    let on_stop = actions.keep_open(Box::new(move |this, _, cx| this.stop_java_task(id, cx)));
-    let on_restart = actions.keep_open(Box::new(move |this, _, cx| this.restart_java_task(id, cx)));
+    let on_stop = actions.act(Box::new(move |this, _, cx| this.stop_java_task(id, cx)));
+    let on_restart = actions.act(Box::new(move |this, _, cx| this.restart_java_task(id, cx)));
+    let detail: Vec<String> = [
+        task.port.map(|p| format!(":{p}")),
+        task.mem.map(|mem| match task.cpu {
+            Some(cpu) => format!("{} · {cpu}%", crate::resources::fmt_bytes(mem)),
+            None => crate::resources::fmt_bytes(mem),
+        }),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
     menu_row(SharedString::from(format!("java-running-{id}")), cx)
-        .pl(px(40.))
+        .pl_6()
+        .gap_1()
         .on_click(move |e, window, cx| on_focus(e, window, cx))
         .child(phase_mark(task.phase, cx))
         .child(
-            div()
+            v_flex()
                 .flex_1()
                 .min_w_0()
-                .truncate()
-                .child(task.title.clone()),
+                .child(div().truncate().child(task.title.clone()))
+                .when(!detail.is_empty(), |col| {
+                    col.child(
+                        div()
+                            .truncate()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(detail.join(" · ")),
+                    )
+                }),
         )
-        .when_some(task.port, |row, port| {
-            row.child(div().text_color(muted).child(format!(":{port}")))
-        })
-        .when_some(task.mem, |row, mem| {
-            row.child(div().text_color(muted).child(match task.cpu {
-                Some(cpu) => format!("{} · {cpu}%", crate::resources::fmt_bytes(mem)),
-                None => crate::resources::fmt_bytes(mem),
-            }))
-        })
         .when(can_restart, |row| {
             row.child(
                 Button::new(SharedString::from(format!("java-running-restart-{id}")))
@@ -590,16 +632,56 @@ fn instance_row(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn services_menu_body(
-    actions: &MenuActions,
+fn services_section(
+    actions: &PanelActions,
     running: &[RunningTask],
     services: &[Service],
     skip_start_all: &HashSet<String>,
     expanded: &HashSet<String>,
     launching: &HashSet<String>,
     stale: &HashSet<String>,
+    section_open: bool,
     cx: &mut App,
-) -> impl IntoElement + use<> {
+) -> AnyElement {
+    let mut tools = Vec::new();
+    if !services.is_empty() {
+        tools.push(tool_button(
+            "java-start-all",
+            LucideIcon::Play,
+            "Start all",
+            actions.act(Box::new(|this, window, cx| {
+                this.start_all_java_services(window, cx)
+            })),
+        ));
+    }
+    if !running.is_empty() {
+        tools.push(tool_button(
+            "java-stop-all",
+            LucideIcon::CircleX,
+            "Stop all",
+            actions.act(Box::new(|this, window, cx| {
+                this.stop_java_tasks(window, cx)
+            })),
+        ));
+    }
+    if !services.is_empty() {
+        tools.push(tool_button(
+            "java-global-env",
+            LucideIcon::Settings,
+            "Global variables: environment passed to every service",
+            actions.act(Box::new(|this, window, cx| {
+                this.edit_global_env(window, cx)
+            })),
+        ));
+    }
+    let header = section_header(
+        actions,
+        "java-section-services",
+        "Services",
+        section_open,
+        tools,
+        cx,
+    );
     let groups = group_running(running);
     let service_keys: Vec<String> = services.iter().map(Service::group_key).collect();
     // Tasks that are not services (`mvn clean`, run configurations).
@@ -607,155 +689,95 @@ fn services_menu_body(
         .iter()
         .filter(|(key, _)| !service_keys.contains(key))
         .collect();
-    let open_instances: usize = groups
-        .iter()
-        .filter(|(key, _)| expanded.contains(key))
-        .map(|(_, list)| list.len())
-        .sum();
     let has_running = |svc: &Service| groups.iter().any(|(k, _)| *k == svc.group_key());
     // A test service shows only when its project's Tests row is open (or it runs).
     let shown =
         |svc: &Service| !svc.test || expanded.contains(&svc.tests_key()) || has_running(svc);
     let first_of_project = |i: usize| i == 0 || services[i - 1].project != services[i].project;
     let first_test = |i: usize| services[i].test && (first_of_project(i) || !services[i - 1].test);
-    let extra_rows = (0..services.len())
-        .filter(|&i| first_of_project(i) || first_test(i))
-        .count();
-    let rows = 2
-        + services.iter().filter(|s| shown(s)).count()
-        + extra_rows
-        + task_groups.len()
-        + open_instances;
-    menu_body(rows)
-        .overflow_y_scrollbar()
+    // Closes the open list, so the next section's header does not run into it.
+    let border = cx.theme().border;
+    let body = v_flex()
+        .w_full()
+        .gap_1()
+        .py_1()
+        .border_b_1()
+        .border_color(border)
         .when(!services.is_empty(), |col| {
-            col.child(
-                h_flex()
-                    .gap_1()
-                    .px_1()
-                    .child(
-                        Button::new("java-start-all")
-                            .ghost()
-                            .cursor_pointer()
-                            .small()
-                            .icon(LucideIcon::Play)
-                            .label("Start all")
-                            .on_click({
-                                let on = actions.keep_open(Box::new(|this, window, cx| {
-                                    this.start_all_java_services(window, cx)
-                                }));
-                                move |e, window, cx| on(e, window, cx)
-                            }),
-                    )
-                    .child(
-                        Button::new("java-global-env")
-                            .ghost()
-                            .cursor_pointer()
-                            .small()
-                            .icon(LucideIcon::Settings)
-                            .label("Global variables")
-                            .tooltip("Environment variables passed to every service")
-                            .on_click({
-                                let on = actions.act(Box::new(|this, window, cx| {
-                                    this.edit_global_env(window, cx)
-                                }));
-                                move |e, window, cx| on(e, window, cx)
-                            }),
-                    )
-                    .when(!running.is_empty(), |row| {
-                        row.child(
-                            Button::new("java-stop-all")
-                                .ghost()
-                                .cursor_pointer()
-                                .small()
-                                .icon(LucideIcon::CircleX)
-                                .label("Stop all")
-                                .on_click({
-                                    let on = actions.keep_open(Box::new(|this, window, cx| {
-                                        this.stop_java_tasks(window, cx)
-                                    }));
-                                    move |e, window, cx| on(e, window, cx)
-                                }),
-                        )
-                    }),
-            )
-            .child(menu_heading(
-                "Services · checkbox = include in Start all",
-                cx,
-            ))
-            .children(services.iter().enumerate().map(|(i, svc)| {
-                // Services are sorted by project: a heading where it changes.
-                let heading = first_of_project(i).then(|| menu_heading(svc.project_name(), cx));
-                // The accordion row that opens the project's test mains.
-                let tests_row = first_test(i).then(|| {
-                    let tests_key = svc.tests_key();
-                    let count = services
+            col.child(menu_heading("Checkbox = include in Start all", cx))
+                .children(services.iter().enumerate().map(|(i, svc)| {
+                    // Services are sorted by project: a heading where it changes.
+                    let heading = first_of_project(i).then(|| menu_heading(svc.project_name(), cx));
+                    // The accordion row that opens the project's test mains.
+                    let tests_row = first_test(i).then(|| {
+                        let tests_key = svc.tests_key();
+                        let count = services
+                            .iter()
+                            .filter(|s| s.test && s.project == svc.project)
+                            .count();
+                        let open = expanded.contains(&tests_key);
+                        let on_toggle = actions.act(Box::new(move |this, _, cx| {
+                            this.toggle_java_group(&tests_key, cx)
+                        }));
+                        plain_row(SharedString::from(format!("java-tests-{i}")))
+                            .child(
+                                Button::new(SharedString::from(format!("java-tests-{i}-toggle")))
+                                    .ghost()
+                                    .cursor_pointer()
+                                    .xsmall()
+                                    .icon(if open {
+                                        LucideIcon::ChevronDown
+                                    } else {
+                                        LucideIcon::ChevronRight
+                                    })
+                                    .label(format!("Tests ({count})"))
+                                    .tooltip(if open {
+                                        "Hide test classes"
+                                    } else {
+                                        "Show test classes"
+                                    })
+                                    .on_click(move |e, window, cx| on_toggle(e, window, cx)),
+                            )
+                            .test_support()
+                    });
+                    let visible = shown(svc);
+                    let key = svc.group_key();
+                    let instances: Vec<&RunningTask> = groups
                         .iter()
-                        .filter(|s| s.test && s.project == svc.project)
-                        .count();
-                    let open = expanded.contains(&tests_key);
-                    let on_toggle = actions.keep_open(Box::new(move |this, _, cx| {
-                        this.toggle_java_group(&tests_key, cx)
-                    }));
-                    plain_row(SharedString::from(format!("java-tests-{i}")))
-                        .child(
-                            Button::new(SharedString::from(format!("java-tests-{i}-toggle")))
-                                .ghost()
-                                .cursor_pointer()
-                                .xsmall()
-                                .icon(if open {
-                                    LucideIcon::ChevronDown
-                                } else {
-                                    LucideIcon::ChevronRight
+                        .find(|(k, _)| *k == key)
+                        .map(|(_, list)| list.clone())
+                        .unwrap_or_default();
+                    let open = expanded.contains(&key) && !instances.is_empty();
+                    let header = group_header(
+                        actions,
+                        SharedString::from(format!("java-service-{i}")),
+                        &key,
+                        svc.name().to_string(),
+                        &instances,
+                        launching.contains(&key),
+                        open,
+                        Some(Box::new(move |this, window, cx| {
+                            this.run_java_service(i, window, cx)
+                        })),
+                        true,
+                        (!svc.test).then(|| !skip_start_all.contains(&key)),
+                        stale.contains(&key),
+                        cx,
+                    );
+                    v_flex()
+                        .children(heading)
+                        .children(tests_row)
+                        .when(visible, |col| {
+                            col.child(div().when(svc.test, |d| d.pl_4()).child(header))
+                                .when(open, |col| {
+                                    col.children(
+                                        instances
+                                            .iter()
+                                            .map(|task| instance_row(actions, task, true, cx)),
+                                    )
                                 })
-                                .label(format!("Tests ({count})"))
-                                .tooltip(if open {
-                                    "Hide test classes"
-                                } else {
-                                    "Show test classes"
-                                })
-                                .on_click(move |e, window, cx| on_toggle(e, window, cx)),
-                        )
-                        .test_support()
-                });
-                let visible = shown(svc);
-                let key = svc.group_key();
-                let instances: Vec<&RunningTask> = groups
-                    .iter()
-                    .find(|(k, _)| *k == key)
-                    .map(|(_, list)| list.clone())
-                    .unwrap_or_default();
-                let open = expanded.contains(&key) && !instances.is_empty();
-                let header = group_header(
-                    actions,
-                    SharedString::from(format!("java-service-{i}")),
-                    &key,
-                    svc.name().to_string(),
-                    &instances,
-                    launching.contains(&key),
-                    open,
-                    Some(Box::new(move |this, window, cx| {
-                        this.run_java_service(i, window, cx)
-                    })),
-                    true,
-                    (!svc.test).then(|| !skip_start_all.contains(&key)),
-                    stale.contains(&key),
-                    cx,
-                );
-                v_flex()
-                    .children(heading)
-                    .children(tests_row)
-                    .when(visible, |col| {
-                        col.child(div().when(svc.test, |d| d.pl_4()).child(header))
-                            .when(open, |col| {
-                                col.children(
-                                    instances
-                                        .iter()
-                                        .map(|task| instance_row(actions, task, true, cx)),
-                                )
-                            })
-                    })
-            }))
+                        })
+                }))
         })
         .when(!task_groups.is_empty(), |col| {
             col.child(menu_heading("Tasks", cx))
@@ -783,76 +805,70 @@ fn services_menu_body(
                         )
                     })
                 }))
-        })
+        });
+    v_flex()
+        .w_full()
+        .child(header)
+        .when(section_open, |col| col.child(body))
+        .into_any_element()
 }
 
-fn build_menu_body(
-    actions: &MenuActions,
+fn build_section_id(tool: Tool) -> &'static str {
+    match tool {
+        Tool::Maven => "java-section-maven",
+        Tool::Gradle => "java-section-gradle",
+    }
+}
+
+fn build_section(
+    actions: &PanelActions,
     tool: Tool,
-    builds: &[(usize, Build)],
+    builds: &[(usize, &Build)],
     runs: &[crate::config::RunConfig],
+    open: bool,
     cx: &mut App,
-) -> impl IntoElement + use<> {
-    let rows: usize = builds
-        .iter()
-        .map(|(_, b)| 1 + b.tasks.len() + runs.iter().filter(|r| r.root == b.root).count())
-        .sum();
-    let reload_id = match tool {
-        Tool::Maven => "java-reload-maven",
-        Tool::Gradle => "java-reload-gradle",
+) -> AnyElement {
+    let (title, reload_id, clean_id) = match tool {
+        Tool::Maven => ("Maven", "java-reload-maven", "java-clean-maven"),
+        Tool::Gradle => ("Gradle", "java-reload-gradle", "java-clean-gradle"),
     };
-    let on_reload = actions.act(Box::new(|this, window, cx| {
-        this.reload_java_projects(window, cx)
-    }));
-    let on_clean = actions.act(Box::new(|this, window, cx| {
-        this.offer_clean_java_workspace(window, cx)
-    }));
-    let on_options = actions.act(Box::new(|this, window, cx| {
-        this.edit_maven_options(window, cx)
-    }));
-    let clean_id = match tool {
-        Tool::Maven => "java-clean-maven",
-        Tool::Gradle => "java-clean-gradle",
-    };
-    menu_body(rows + 1)
-        .overflow_y_scrollbar()
-        .child(
-            h_flex()
-                .px_1()
-                .gap_1()
-                .child(
-                    Button::new(reload_id)
-                        .ghost()
-                        .cursor_pointer()
-                        .small()
-                        .icon(LucideIcon::RotateCw)
-                        .label("Reload project")
-                        .tooltip("Re-read the build files and import the projects again")
-                        .on_click(move |e, window, cx| on_reload(e, window, cx)),
-                )
-                .child(
-                    Button::new(clean_id)
-                        .ghost()
-                        .cursor_pointer()
-                        .small()
-                        .icon(LucideIcon::Trash)
-                        .label("Clean index…")
-                        .tooltip("Delete the Java language server's index and restart it")
-                        .on_click(move |e, window, cx| on_clean(e, window, cx)),
-                )
-                .when(tool == Tool::Maven, |row| {
-                    row.child(
-                        Button::new("java-maven-options")
-                            .ghost()
-                            .cursor_pointer()
-                            .small()
-                            .icon(LucideIcon::Settings)
-                            .label("Maven settings…")
-                            .tooltip("User settings file and local repository")
-                            .on_click(move |e, window, cx| on_options(e, window, cx)),
-                    )
-                }),
-        )
+    let mut tools = vec![
+        tool_button(
+            reload_id,
+            LucideIcon::RotateCw,
+            "Reload project: re-read the build files and import again",
+            actions.act(Box::new(|this, window, cx| {
+                this.reload_java_projects(window, cx)
+            })),
+        ),
+        tool_button(
+            clean_id,
+            LucideIcon::Trash,
+            "Clean index…: delete the Java language server's index and restart it",
+            actions.act(Box::new(|this, window, cx| {
+                this.offer_clean_java_workspace(window, cx)
+            })),
+        ),
+    ];
+    if tool == Tool::Maven {
+        tools.push(tool_button(
+            "java-maven-options",
+            LucideIcon::Settings,
+            "Maven settings…: user settings file and local repository",
+            actions.act(Box::new(|this, window, cx| {
+                this.edit_maven_options(window, cx)
+            })),
+        ));
+    }
+    let header = section_header(actions, build_section_id(tool), title, open, tools, cx);
+    // Closes the open list, so the next section's header does not run into it.
+    let border = cx.theme().border;
+    let body = v_flex()
+        .w_full()
+        .gap_1()
+        .py_1()
+        .border_b_1()
+        .border_color(border)
         .children(builds.iter().map(|(b, build)| {
             let b = *b;
             let heading = build
@@ -895,9 +911,8 @@ fn build_menu_body(
                             let on_run = actions.act(Box::new(move |this, window, cx| {
                                 this.run_java_config(i, window, cx)
                             }));
-                            let on_del = actions.keep_open(Box::new(move |this, _, cx| {
-                                this.remove_run_config(i, cx)
-                            }));
+                            let on_del = actions
+                                .act(Box::new(move |this, _, cx| this.remove_run_config(i, cx)));
                             menu_row(SharedString::from(format!("java-config-{i}")), cx)
                                 .on_click(move |e, window, cx| on_run(e, window, cx))
                                 .child(Icon::new(LucideIcon::Play).small())
@@ -917,7 +932,12 @@ fn build_menu_body(
                                 .test_support()
                         }),
                 )
-        }))
+        }));
+    v_flex()
+        .w_full()
+        .child(header)
+        .when(open, |col| col.child(body))
+        .into_any_element()
 }
 
 impl IsengardApp {

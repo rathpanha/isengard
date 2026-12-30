@@ -211,8 +211,8 @@ What works today:
   changed by `git pull` or a generator used to go unnoticed. jdtls runs with
   `java.configuration.updateBuildConfiguration = automatic` (its default,
   "interactive", asks via a `language/actionableNotification` we do not show).
-  The same batch refreshes the Maven / Gradle / Services menus and the Lombok
-  check. **Reload project** (first row of the Maven / Gradle menus) re-reads
+  The same batch refreshes the Java view (Services / Maven / Gradle) and the Lombok
+  check. **Reload project** (toolbar of the Maven / Gradle sections) re-reads
   the build files and sends `java.project.import`; progress shows in the status
   bar; without a running jdtls it only re-reads and warns. Verified on the real
   project (`jdtls_baseline`): adding a dependency to a module pom is in that
@@ -227,7 +227,7 @@ What works today:
   Restart`** button. Every running or failed server row in the LSP popover has
   a **Restart** (`RotateCw`) button; Restart re-attaches the open tabs (it
   restarts all servers). Opening another Java file after a crash also starts a
-  fresh server. **Clean index…** (Maven / Gradle menu, next to Reload project)
+  fresh server. **Clean index…** (Maven / Gradle section, next to Reload project)
   asks first, then stops jdtls, deletes its per-workspace index
   (`<cache dir>/isengard/jdtls-data/<hash>`, off the UI thread) and restarts —
   nothing in the project changes; the next import is a full one. Still manual:
@@ -258,13 +258,13 @@ What works today:
   Isengard's own environment → a warning toast naming variable and file (a second one when a name comes only from Isengard's own environment, not the service config); the
   start goes ahead (a shell profile may still provide it). A running service
   whose effective env changed since it started gets a warning button
-  (restart required) in the Services menu. Secrets are stored **in plain
+  (restart required) in the Services section. Secrets are stored **in plain
   text** in `config.json` (written 0600 on Linux / macOS; Windows relies on the
   profile ACL), masked in the UI (Kit mask toggle reveals), and masked in
   `Debug` output. Not done: Windows / macOS untested; Phase 2 "local
   overrides" panel (Nacos failover files) — `EnvEditor` / `EnvVar` are
   list-generic so a second list can reuse them.
-  **Maven settings…** (button in the Maven menu): a dialog with the two options
+  **Maven settings…** (button in the Maven section header): a dialog with the two options
   IntelliJ has, **User settings file** (`mvn -s`) and **Local repository**
   (`-Dmaven.repo.local`), per workspace in `sessions.*.java_maven_settings` /
   `java_maven_repo` (blank = Maven's default; `~/` expands; a settings file that
@@ -274,9 +274,16 @@ What works today:
   `-Dmaven.repo.local` via `JAVA_TOOL_OPTIONS`; a change restarts the language
   servers when a Java tab is open. Unit + UI tested; **not yet checked against
   a real jdtls** that it resolves dependencies from the custom repo.
-  **Run menu (Maven / Gradle):** a root with `pom.xml` or `build.gradle*` /
-  `settings.gradle*` (Maven wins if both) adds its own status-bar button with the Material Maven /
-  Gradle icon (one button per tool present) — its menu lists, per build folder, Maven: clean, compile, test, package, clean install (+
+  **Java view (sidebar):** one panel in the left sidebar holds **Services**
+  and, below it, a **Maven** and / or **Gradle** section; each section folds
+  and the panel scrolls as one. Its strip button (`Coffee`, after SSH) shows
+  only when there is something Java to list; a green dot marks running tasks and
+  the last import's check / cross sits on the icon. It stays open while you
+  work (nothing closes on run or reload) and is remembered per workspace; a
+  saved Java view in a folder with nothing Java shows Explorer. With the sidebar
+  hidden, the running dot and sync mark are hidden with it.
+  **Maven / Gradle sections:** a root with `pom.xml` or `build.gradle*` /
+  `settings.gradle*` (Maven wins if both) adds a section for that tool, listing, per build folder, Maven: clean, compile, test, package, clean install (+
   `spring-boot:run` when the pom mentions spring-boot); Gradle: clean, build,
   test (+ `bootRun` for the Spring Boot plugin, else `run` for `application`).
   Multi-root shows one group per build root. A click opens a new terminal tab
@@ -289,8 +296,7 @@ What works today:
   naming the wrapper command instead of an empty tab. The command line itself
   exports `JAVA_HOME` + `PATH` for the selected project JDK (rc files like
   sdkman cannot override it); no JDK → the No JDK dialog.
-  **Services:** a separate Play button (spinner while anything runs) opens the
-  Services menu: every runnable class in the workspace, with what runs from it,
+  **Services section:** every runnable class in the workspace, with what runs from it,
   (`.java` with `static void main(`; test-source ones sit in a collapsed per-project "Tests (N)" row and are not in Start all, found by a background scan on
   open and when a `.java` / `pom.xml` / `build.gradle` changes; skips `target`,
   `build`, `out`, `dist` outside `src`, `node_modules`, gitignored). Grouped under a
@@ -301,7 +307,7 @@ What works today:
   workspace of many microservice folders works): Spring Boot →
   `spring-boot:run -Dspring-boot.run.main-class=<Class>` (Gradle `bootRun`),
   others → `exec:java`, no build → `java File.java`. The tab is titled with the
-  class name. The Services button shows without any root build file.
+  class name. The Java button shows for services even without a root build file.
   **Closing a terminal tab** whose program is still running (a service, a
   task, or a foreground job in a shell) asks first (Stop & Close / Keep
   Running) and stops the program with the tab (SIGTERM to the job and the tab's
@@ -310,11 +316,11 @@ What works today:
   (open another folder or workspace, Close Folder / Close Workspace): **Stop
   running programs?** → Stop & Continue / Keep Running; the terminals closed by
   the switch stop their programs the same way (no silent hang-up).
-  **Menus scroll:** every Java menu (and the LSP / JDK lists) gets a fixed
-  height and a scrollbar once it is long — a popover is auto-height, so `max_h`
-  alone would just grow it (UI-tested with 40 services).
+  **Scrolling:** the Java view is one scroll area. The LSP / JDK popover lists
+  get a fixed height and a scrollbar once long — a popover is auto-height, so
+  `max_h` alone would just grow it.
   **Running instances (accordion):** there is no separate Running list. Each
-  service row in the Services menu carries what runs from it: a summary
+  service row in the Services section carries what runs from it: a summary
   (`:8080` for a lone instance with a known port, else `N running`), a
   **Restart** button, a stop for all its instances and, at the far right, a
   chevron. The chevron opens an accordion of its instances (status mark, tab
@@ -322,11 +328,11 @@ What works today:
   output (`Tomcat started on port 8080`, Netty / Jetty / Undertow, `Listening
   on: http://host:port` — first match wins; no port until it prints one), a
   restart and a stop for that instance). Folded by default; open / folded
-  state is per menu session, not persisted. Clicking an instance shows its
-  terminal tab; the menu stays open for toggle / stop / restart / show.
+  state is kept while the workspace is open, not persisted. Clicking an instance shows its
+  terminal tab.
   Running tasks that are not services (`mvn clean`, run configurations)
   appear under a **Tasks** heading with the same accordion (no restart).
-  **Start all** and **Stop all** are two buttons at the top (Stop all only
+  **Start all** and **Stop all** are two icon buttons in the section header (Stop all only
   while something runs; Start all skips services that already run and services
   whose **Include in Start all** checkbox (the only checkbox on the row;
   kept per folder / workspace in `sessions.*.java_skip_start_all`, default
@@ -383,8 +389,7 @@ What works today:
   tasks are not gated: they always start another run (put a port in the
   arguments yourself).
   **Starting:** only a service's play button starts it (the row is not a click
-  target) and the menu stays open, so several services can be started in a
-  row; Start all behaves the same.
+  target), so several services can be started in a row.
   **Run configurations:** the `+` next to a build's name opens a dialog (name +
   raw Maven/Gradle arguments, e.g. `spring-boot:run
   -Dspring-boot.run.profiles=dev`); saved per workspace in

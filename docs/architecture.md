@@ -312,7 +312,7 @@ src/
 │   ├── terminal.rs      bottom PTY panel show/create/cwd
 │   ├── java.rs          JDK picker, Run tasks / services / run configs, start·stop·restart
 │   ├── java_project.rs  tree New ▸ Java type / package / module, copy names, move refactor
-│   ├── java_menu.rs     Maven / Gradle / Services status-bar popovers (accordion rows)
+│   ├── java_panel.rs    sidebar Java view: Services + Maven / Gradle sections; Java status-bar items
 │   ├── env_editor.rs    `EnvEditor` table entity + effective env, global dialog, preview, missing-placeholder warning
 │   ├── terminal_cwd.rs  multi-root “Open Terminal in…” picker
 │   ├── chrome.rs        sidebar toggle, About, config, quit

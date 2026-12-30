@@ -261,7 +261,7 @@ Add a row here whenever a new shared component is created.
   keeps `px_3`. A narrow panel truncates labels instead of compressing the tree.
 - **Scrolling popovers:** a Popover is auto-height, so `max_h` +
   `overflow_y_scrollbar` never overflows — the wrapper just grows. Once a list
-  is long (Java menus > 14 rows — 400px wide, 440px tall when scrolling — LSP > 8, JDK > 9,
+  is long (LSP > 8, JDK > 9,
   agent chat history > 8) give it a definite `.h(…)` so
   it scrolls with a scrollbar.
 - **Failed server:** the start-up status item turns into a ghost `Button`
@@ -273,7 +273,7 @@ Add a row here whenever a new shared component is created.
   Kit `Spinner` + `Java · 24% Importing project …` (status mark, no button —
   nothing started it), danger `CircleAlert` + message on error, absent when
   ready. Text is cut at 44 characters. When an import ends it says how as a mark
-  on the Maven / Gradle status-bar icon, not as text: success `Check`
+  on the sidebar strip's Java icon, not as text: success `Check`
   (`theme.success`) for 8 s, or danger `CircleX` (jdtls `ProjectStatus` ≠ OK)
   that stays until the next import starts; the button tooltip spells it out.
   This is what tells you a dependency change took. **Reload project** starts
@@ -286,24 +286,23 @@ Add a row here whenever a new shared component is created.
   Absent when nothing runs; a task that goes quiet for 60 s stops showing.
   Any new background job should surface here or as a left-side status mark —
   never as a changing label on the right-hand buttons.
-- **Reload project / Clean index…:** first row of the Maven / Gradle popovers —
-  ghost `RotateCw` and `Trash` buttons with labels (Clean index asks first via a
-  choice dialog: Cancel · **Clean & Restart** (danger outline) · Keep). Reload is a ghost
-  `RotateCw` button with a label (icon present, so `.loading()` would work; the
-  progress is the status-bar start-up item instead). Closes the menu.
-- **Run-menu loading:** follows the in-flight rule above — the control that
+- **Reload project / Clean index…:** toolbar of the Maven / Gradle section headers —
+  icon-only ghost `RotateCw` and `Trash` buttons with tooltips (Clean index asks first via a
+  choice dialog: Cancel · **Clean & Restart** (danger outline) · Keep). Progress is the
+  status-bar start-up item, not a button spinner. The panel stays open.
+- **Java view loading:** follows the in-flight rule above — the control that
   started the work shows Kit's loading spinner (`.loading()`, buttons already
   have an icon): Play while starting, Restart while the old instance stops,
   Stop while stopping. Instance rows (status marks, like tool-call rows) use a
   `Spinner` in place of the green dot while starting / stopping. Starting
-  ends on a readiness line or after 45 s; the menu does not grey anything out.
-- **Menu accordions:** a status-bar menu row that owns children (a service
+  ends on a readiness line or after 45 s; the panel does not grey anything out.
+- **Service accordions:** a Java view row that owns children (a service
   and its running instances) is a custom accordion in the N Files pattern, not
   Kit `Accordion` (its title row toggles the item, but here the row's own click
   must not toggle, and `size_full` fights the scroll body). Row order: ghost
   `Play` button (the only start target and always the first item — the row
   itself is not clickable, so it has no hover fill or pointer), the service
-  **name only** (no folder), muted summary, a small `Checkbox` with a tooltip,
+  **name only** (no folder; truncates) with the muted summary on a second line, a small `Checkbox` with a tooltip,
   ghost `RotateCw` restart, ghost `CircleX` stop, and the ghost `ChevronRight`
   / `ChevronDown` toggle at the **far right**.
   Optional items (summary, stop, chevron) are simply absent on idle rows — no
@@ -312,7 +311,13 @@ Add a row here whenever a new shared component is created.
   so the text is the same size as the plain `Ln, Col` / language labels. Keep
   the default foreground colour: the brighter text next to the muted labels is
   what tells the user the item is clickable. Do not mute it to match.
-- **Status-bar menus (Maven / Gradle / Services / JDK / LSP):** rows are left-aligned full-width
+- **Java view (sidebar):** Services above Maven / Gradle, in one scroll area.
+  Each section has a `PANEL_HEADER_ROW_H` header: chevron + title button that
+  folds it, then icon-only ghost tools with tooltips (the sidebar is 260px by
+  default, too narrow for labelled buttons). Instance rows put port · memory ·
+  CPU on a second line. Controls never shrink; names truncate. An open section's
+  list ends in a `border_b`, so the next header has a line above it.
+- **Menu rows (Java view / JDK / LSP):** rows are left-aligned full-width
   rows with a hover fill (`menu_row` in `app/render.rs`): optional icon, label
   (truncates), muted detail (module, `:port`), trailing ghost icon button
   (stop, delete). Kit's label-only `Button` centres its text, so do not use it
@@ -375,7 +380,7 @@ Add a row here whenever a new shared component is created.
   yet, creates the first. **New Terminal** (`Ctrl+Shift+\`` / `Plus` / View menu)
   always spawns a tab. **Java projects** (build file at a workspace root, a
   service found by the scan, or any task tab) get a **Terminal | Services**
-  switch in that header: Services lists tabs started from the Java menus
+  switch in that header: Services lists tabs started from the Java view
   (services, `main` classes, Maven / Gradle tasks), Terminal everything else.
   Each side shows its own list and console and keeps its own selection. Text
   labels with counts from 280px of list width, icons with count tooltips
@@ -603,7 +608,7 @@ Add a row here whenever a new shared component is created.
   tree keeps every folder's expand state when it re-lists after a
   create/remove/rename. No dialogs, no auto-save.
 - **Sidebar toggle:** file tree can be hidden while the workspace stays open.
-  Width + visibility + which strip (Explorer / Source Control / Search / SSH) are
+  Width + visibility + which strip (Explorer / Source Control / Search / SSH / Java) are
   remembered per workspace in `sessions` (default 260px / visible /
   Explorer). Toggle via status-bar icon, View > Toggle Sidebar, or `⌘B` /
   `Ctrl+B`.
@@ -611,7 +616,10 @@ Add a row here whenever a new shared component is created.
   tree), Search, Source Control, and SSH Hosts (same width — not a second
   column; SSH strip button is Lucide `Server`, rows are alias + muted
   `user@host:port`; row click edits the block in the editor, a trailing
-  `SquareTerminal` ghost button connects).
+  `SquareTerminal` ghost button connects). The Java strip button (`Coffee`, a
+  square `.small()` ghost with a running dot top right and the sync mark bottom
+  right) is present only when the workspace has builds, services or running
+  Java tasks.
   Toggle via the sidebar top strip (`FolderTree` / `Search` / `GitBranch`,
   `.small()`), View > Explorer / Search / Source Control, Edit > Find in
   Files, or `⌘⇧F` / `Ctrl+Shift+F`. Query + case/word/regex (+ replace

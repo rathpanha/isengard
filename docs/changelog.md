@@ -3,6 +3,7 @@
 Newest first. Append **one** bullet per change here only — never duplicate in
 status, architecture, or design. See [README.md](README.md).
 
+- **2026-12-30** — Services, Maven and Gradle moved from three status-bar popovers into one **Java view** in the left sidebar (foldable sections, remembered per workspace). The status bar keeps the JDK item and import progress. Also cleared three clippy warnings (boxed `Prepared::Start` params, test module order, a unit `let`).
 - **2026-12-28** — Release prep v0.3.41: `Cargo.toml` / `Cargo.lock` bumped, `docs/status.md` header, notes in `docs/releases/v0.3.41.md` (memory trim fix; carries the unpublished 0.3.40 changes, whose `check (macos-15)` job was never assigned a runner). Root README reviewed, no change needed.
 - **2026-12-28** — Freed memory was still not returned: the trim waited for 512 MB above the first sample, and a window closed to the tray has no sampler. It now trims whenever the editor is over 512 MB, and after tabs or the last window close. Found on a live 0.3.39 process holding 180 MB of freed blocks.
 - **2026-12-28** — Release prep v0.3.40: `Cargo.toml` / `Cargo.lock` bumped, `docs/status.md` header, notes in `docs/releases/v0.3.40.md` (Chat History scrolling, multi-line command display). Root README reviewed, no change needed.
