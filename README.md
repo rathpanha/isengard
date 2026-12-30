@@ -27,13 +27,16 @@ Ships for **Linux** (`.deb`, `.rpm`, and a binary tarball), **macOS** (universal
   row fits a narrow panel.
 - **Java without the setup** — Eclipse JDT LS IntelliSense (Lombok and
   MapStruct work), JDKs found on your machine with a per-workspace picker,
-  Maven and Gradle tasks, and a Services menu that starts, stops and restarts
+  Maven and Gradle tasks, and a Java sidebar view that starts, stops and restarts
   your `main` classes with their own environment variables (secrets masked).
   Their tabs get their own **Services** list in the terminal panel, apart from
   your shells. Quick fixes on `Alt+Enter`, per-type file icons (also in the New menu), new
   classes written with 2-space indents by default, Windows-aware Stop, and
   multi-module Maven services that rebuild their sibling modules on Start /
   Restart, once for all of them.
+- **Docker containers in the sidebar** — every container on your machine,
+  grouped by Compose project; start or stop one, or all of them. Uses your
+  installed `docker` (the native Engine on Linux).
 - **The rest of the daily loop** — multi-tab terminal (tabs in a resizable
   vertical list, with a choice of shell such as Git Bash or PowerShell),
   project search, and Source Control with stacked multi-root repos, all in
@@ -41,8 +44,9 @@ Ships for **Linux** (`.deb`, `.rpm`, and a binary tarball), **macOS** (universal
   command, a task, or a command in a terminal tab); switch it off in the Agent
   or Terminal settings.
 - **See what it costs** — the footer shows the RAM and CPU (as a share of your
-  whole machine) used by Isengard and everything it started; click for a breakdown per language server, service
-  and terminal tab (a Next.js dev server, a Spring service, …).
+  whole machine) used by Isengard, everything it started and your running
+  Docker containers; click for a breakdown per language server, service,
+  container and terminal tab (a Next.js dev server, a Spring service, …).
 - **Screenshots and a tray icon** — capture a display, window or region from
   the status bar (Linux uses your desktop's own dialog), mark it up with pen
   and crop, and it is already on the clipboard. The tray icon takes a region

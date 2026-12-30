@@ -1,6 +1,6 @@
 # Current status
 
-Shipping editor (v0.3.41): welcome, multi-root workspaces, file tree, tabs,
+Shipping editor (v0.3.42): welcome, multi-root workspaces, file tree, tabs,
 tree-sitter editor, LSP Install, Bun + `bun fmt`, terminal, search, Source
 Control, Claude Agent panel (ACP), and in-app updates on Linux /
 macOS / Windows. Early phased plan (egui → Kit → Agent v1) is finished — do
@@ -442,7 +442,11 @@ What works today:
 - **RAM / CPU readout:** footer item (always on, no setting) with a breakdown
   popover; numbers are resident memory (RSS / Working Set) summed over each
   process subtree, CPU as a share of the whole machine (all cores = 100%, unlike `top`'s per-core scale; first reading is 0).
-  Shared pages are counted per process, so totals run slightly high. On Linux (glibc) the same sampler hands freed heap back to the OS (`malloc_trim`) while the editor is over 512 MB, at most every 30 s, and 1 s after tabs or the last window close. Closing the window does not stop its language servers if the process stays in the tray (seen once on Linux, not investigated). Sampler
+  Shared pages are counted per process, so totals run slightly high. Running
+  Docker containers are listed under **Containers** and counted in the total,
+  from `docker stats` every 5 s (every 30 s while the window is not focused; on
+  Linux only when the daemon already runs, so the readout never
+  socket-activates it). On Linux (glibc) the same sampler hands freed heap back to the OS (`malloc_trim`) while the editor is over 512 MB, at most every 30 s, and 1 s after tabs or the last window close. Closing the window does not stop its language servers if the process stays in the tray (seen once on Linux, not investigated). Sampler
   cost ~21 ms per 2 s on a background thread; every 10 s while the window is
   not focused. With the popover closed the app repaints only when the footer
   text (the two totals) changes; terminal tabs repaint only for their own rows. Linux checked against `/proc`;
@@ -469,6 +473,14 @@ What works today:
   Sidebar / `⌘B` / `Ctrl+B` / status-bar icon); width + visibility persist
   per workspace session. Explorer ↔ Search ↔ Source Control ↔ SSH via top strip
   (`⌘⇧F` / Find in Files for Search; View > Source Control for Git).
+- **Docker (sidebar):** strip button (`Container`) opens every container of the
+  machine, grouped by Compose project (the rest under **Other**), with state dot,
+  image and status. Start / Stop per row; **Start all** / **Stop all** in the
+  header act on every container, without confirmation. Re-read every 3 s while
+  the view is visible and the window is active. Uses the `docker` CLI (on Linux
+  always `--context default`, the native Engine). No logs, exec, remove,
+  images, volumes or compose up/down; rootless Docker's own context is not used
+  on Linux.
 - **SSH Hosts (sidebar):** lists the aliases in `~/.ssh/config` (`Host` lines,
   `Include` followed, wildcard / `!` patterns skipped; `user@host:port`
   subtitle). Click a row → opens the file holding it (`~/.ssh/config` or an

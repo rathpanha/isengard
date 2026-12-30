@@ -40,7 +40,7 @@ pub struct FileViewState {
     pub untitled_save_dir: Option<PathBuf>,
 }
 
-/// Which left sidebar strip is selected (Explorer / Source Control / Search / SSH / Java).
+/// Which left sidebar strip is selected (Explorer / Source Control / Search / SSH / Docker / Java).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SidebarPanel {
@@ -49,6 +49,7 @@ pub enum SidebarPanel {
     Search,
     Git,
     Ssh,
+    Docker,
     Java,
 }
 

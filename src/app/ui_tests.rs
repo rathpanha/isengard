@@ -7091,6 +7091,31 @@ fn footer_shows_ram_and_cpu_with_a_breakdown(cx: &mut TestAppContext) {
         let total = app.usage_lines(cx).pop().unwrap();
         assert_eq!(total.cpu, "13%");
     });
+
+    // Running containers join the breakdown and the total, and stay there
+    // when the next process sample (which knows nothing of them) arrives.
+    h.with_app(cx, |app, _, cx| {
+        app.set_container_usage(
+            vec![crate::docker::Stat {
+                name: "db".into(),
+                mem: 200 << 20,
+                cpu: 0.,
+            }],
+            cx,
+        );
+        app.set_usage(app.usage.clone(), cx);
+        let lines: Vec<(String, String)> = app
+            .usage_lines(cx)
+            .into_iter()
+            .map(|l| (l.label, l.mem))
+            .collect();
+        assert!(lines.contains(&("Containers".into(), String::new())));
+        assert_eq!(lines.iter().filter(|(l, _)| l == "  db").count(), 1);
+        assert!(lines.contains(&("  db".into(), "200 MB".into())));
+        assert_eq!(lines.last().unwrap().1, "2.0 GB");
+        app.set_container_usage(Vec::new(), cx);
+        assert_eq!(app.usage_lines(cx).pop().unwrap().mem, "1.8 GB");
+    });
 }
 
 /// A service whose `mvnw` leaves a child behind that ignores INT / TERM and
@@ -8002,4 +8027,89 @@ fn java_view_is_remembered_and_absent_from_other_folders(cx: &mut TestAppContext
     h.open_folder(&proj, cx);
     assert!(!h.has("java-section-maven", cx));
     assert!(h.has("tree-new-file", cx), "the file tree is shown");
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn docker_view_starts_and_stops_one_or_all(cx: &mut TestAppContext) {
+    let h = Harness::new(cx);
+    let folder = h.folder("proj");
+    h.open_folder(&folder, cx);
+    let fake = h.folder("fake-docker");
+    std::os::unix::fs::symlink(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake-docker.sh"),
+        fake.join("docker"),
+    )
+    .unwrap();
+    std::fs::write(
+        fake.join("containers"),
+        "aaa\tshop-db-1\tpostgres:16\trunning\tUp\tshop\n\
+         bbb\tshop-redis-1\tredis:7\texited\tExited (0)\tshop\n\
+         ccc\tloner\tnginx\texited\tExited (0)\t\n",
+    )
+    .unwrap();
+    h.with_app(cx, |app, _, _| app.docker.program = fake.join("docker"));
+    let states = |cx: &mut TestAppContext| {
+        h.with_app(cx, |app, _, _| {
+            app.docker
+                .containers
+                .iter()
+                .map(|c| c.state.clone())
+                .collect::<Vec<_>>()
+        })
+    };
+    let calls = || {
+        let log = std::fs::read_to_string(fake.join("calls")).unwrap_or_default();
+        log.lines()
+            .filter(|l| !l.starts_with("ps"))
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+
+    h.click("sidebar-docker", cx);
+    assert!(h.has("docker-row-2", cx), "every container is listed");
+    assert!(h.has("docker-stop-0", cx) && !h.has("docker-start-0", cx));
+    assert!(h.has("docker-start-1", cx) && !h.has("docker-stop-1", cx));
+
+    h.click("docker-start-1", cx);
+    assert_eq!(calls(), ["start bbb"]);
+    assert_eq!(states(cx), ["running", "running", "exited"]);
+    h.click("docker-stop-0", cx);
+    assert_eq!(calls().last().unwrap(), "stop aaa");
+
+    // "All" only names the containers it applies to.
+    h.click("docker-start-all", cx);
+    assert_eq!(calls().last().unwrap(), "start aaa ccc");
+    assert_eq!(states(cx), ["running", "running", "running"]);
+    h.click("docker-stop-all", cx);
+    assert_eq!(calls().last().unwrap(), "stop aaa bbb ccc");
+    assert_eq!(states(cx), ["exited", "exited", "exited"]);
+
+    // The visible view re-reads the list on its own.
+    let seeded = std::fs::read_to_string(fake.join("containers")).unwrap();
+    std::fs::write(fake.join("containers"), seeded.replace("exited", "running")).unwrap();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(4));
+    cx.run_until_parked();
+    assert_eq!(states(cx), ["running", "running", "running"]);
+
+    std::fs::write(fake.join("fail"), "Cannot connect to the Docker daemon").unwrap();
+    h.click("docker-refresh", cx);
+    assert!(h.has("docker-message", cx) && !h.has("docker-row-0", cx));
+    std::fs::remove_file(fake.join("fail")).unwrap();
+    std::fs::write(fake.join("containers"), "").unwrap();
+    h.click("docker-refresh", cx);
+    assert!(h.has("docker-message", cx), "no containers");
+
+    // Remembered per folder, and nothing is read once the view is left.
+    let other = h.folder("other");
+    h.open_folder(&other, cx);
+    assert!(!h.has("docker-refresh", cx));
+    let reads = std::fs::read_to_string(fake.join("calls")).unwrap();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(10));
+    cx.run_until_parked();
+    assert_eq!(std::fs::read_to_string(fake.join("calls")).unwrap(), reads);
+    h.open_folder(&folder, cx);
+    assert!(h.has("docker-refresh", cx), "restored with the session");
 }

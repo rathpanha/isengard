@@ -308,6 +308,7 @@ src/
 │   ├── search.rs        project search/replace + selection soft-highlight
 │   ├── git.rs           Source Control diff/conflict tabs
 │   ├── ssh.rs           SSH Hosts sidebar: list, row → edit block, button → `ssh <alias>` tab, args button → `ssh <opts> <alias>`
+│   ├── docker_panel.rs  sidebar Docker view: container list, Start / Stop, 3 s refresh while shown
 │   ├── watch.rs         watcher pump: reload clean tabs, refresh tree + Git
 │   ├── terminal.rs      bottom PTY panel show/create/cwd
 │   ├── java.rs          JDK picker, Run tasks / services / run configs, start·stop·restart
@@ -346,6 +347,7 @@ src/
 ├── branding.rs          logo mark, APP_ID, Dock / window icon helpers
 ├── menus.rs             native menus + AppMenuBar (Windows/Linux)
 ├── config.rs            AppConfig (serde JSON) + recents + sessions + window geometry
+├── docker.rs            `docker` CLI: list / start / stop (tests use `tests/fixtures/fake-docker.sh`)
 ├── process.rs           `process::command`: `Command::new` + Windows `CREATE_NO_WINDOW`;
 │                        spawn every console child through it (GUI-subsystem builds);
 │                        `git_command`: same + for push/pull/fetch/clone on unix,

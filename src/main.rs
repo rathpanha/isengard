@@ -6,6 +6,7 @@ mod agent;
 mod app;
 mod branding;
 mod config;
+mod docker;
 mod editor;
 mod env_vars;
 mod file_tree;
@@ -104,6 +105,7 @@ gpui_kit::assets::icon_assets!(
         Lock,          // Env variables: secret row
         LockOpen,      // Env variables: not a secret
         TriangleAlert, // Services section: restart required
+        Container,     // Sidebar strip: Docker view
         Lightbulb,     // Editor: quick-fix bulb + code-action popup (quick fix)
         Code,          // Code-action popup: source actions
         // Screenshot tool (status-bar camera, popover rows, editor toolbar).

@@ -41,17 +41,15 @@ impl IsengardApp {
         cx.spawn_in(window, async move |this, window| {
             while let Ok(request) = requests.recv_async().await {
                 let alive = this
-                    .update_in(window, |this, window, cx| {
-                        match request {
-                            crate::instance::Request::Raise { file } => {
-                                raise_window(window, None, cx);
-                                if let Some(file) = file {
-                                    this.open_file(&file, true, window, cx);
-                                }
+                    .update_in(window, |this, window, cx| match request {
+                        crate::instance::Request::Raise { file } => {
+                            raise_window(window, None, cx);
+                            if let Some(file) = file {
+                                this.open_file(&file, true, window, cx);
                             }
-                            crate::instance::Request::Tray(pick) => {
-                                this.run_tray_command(&pick, window, cx)
-                            }
+                        }
+                        crate::instance::Request::Tray(pick) => {
+                            this.run_tray_command(&pick, window, cx)
                         }
                     })
                     .is_ok();

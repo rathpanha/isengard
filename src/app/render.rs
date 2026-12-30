@@ -67,6 +67,18 @@ impl IsengardApp {
                         this.on_show_ssh(&ShowSsh, window, cx);
                     })),
             )
+            .child(
+                Button::new("sidebar-docker")
+                    .ghost()
+                    .cursor_pointer()
+                    .small()
+                    .icon(LucideIcon::Container)
+                    .tooltip("Docker")
+                    .selected(view == SidebarView::Docker)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.on_show_docker(&ShowDocker, window, cx);
+                    })),
+            )
             .when(self.java_view_available(cx), |row| {
                 row.child(self.java_view_button(view == SidebarView::Java, cx))
             })
@@ -1372,6 +1384,7 @@ impl Render for IsengardApp {
                 SidebarView::Search => self.search.clone().into_any_element(),
                 SidebarView::Git => self.git.clone().into_any_element(),
                 SidebarView::Ssh => self.render_ssh_hosts(cx),
+                SidebarView::Docker => self.render_docker_panel(cx),
                 SidebarView::Java => self.render_java_panel(cx),
             };
             let sidebar = v_flex().size_full().min_w_0().child(chrome).child(

@@ -311,6 +311,12 @@ Add a row here whenever a new shared component is created.
   so the text is the same size as the plain `Ln, Col` / language labels. Keep
   the default foreground colour: the brighter text next to the muted labels is
   what tells the user the item is clickable. Do not mute it to match.
+- **Docker view (sidebar):** a `PANEL_HEADER_ROW_H` header ("Containers" +
+  ghost Start all `Play`, Stop all `CircleX`, Refresh), then rows under
+  `menu_heading` project names. Row: 7px state dot (`success` running,
+  `warning` paused / restarting, faded muted stopped), short name over muted
+  `image · status`, one ghost Start **or** Stop button. The row is not clickable.
+  In-flight: spinner on the clicked button; an "all" action disables the others.
 - **Java view (sidebar):** Services above Maven / Gradle, in one scroll area.
   Each section has a `PANEL_HEADER_ROW_H` header: chevron + title button that
   folds it, then icon-only ghost tools with tooltips (the sidebar is 260px by

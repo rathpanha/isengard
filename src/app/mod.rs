@@ -26,6 +26,7 @@ mod actions;
 mod agent;
 mod bun;
 mod chrome;
+mod docker_panel;
 mod env_editor;
 mod files;
 mod git;
@@ -152,8 +153,8 @@ pub use actions::{
     IncreaseFontSize, NewAgentChat, NewFile, NewTerminal, NewWindow, NewWorkspace, NextTab,
     OpenFile, OpenFolder, OpenWorkspace, PasteIntoTreeSelection, PrevTab, Quit,
     RenameSelectedTreeItem, RenameSymbol, ResetFontSize, RunQuickFix, Save, SaveAll, SaveAs,
-    SaveWorkspaceAs, ShowFileTree, ShowGit, ShowJava, ShowQuickFixes, ShowSsh, TerminalTabsChanged,
-    ToggleAgentPanel, TogglePreview, ToggleSidebar, ToggleTerminal,
+    SaveWorkspaceAs, ShowDocker, ShowFileTree, ShowGit, ShowJava, ShowQuickFixes, ShowSsh,
+    TerminalTabsChanged, ToggleAgentPanel, TogglePreview, ToggleSidebar, ToggleTerminal,
 };
 pub use screenshot::screenshot_ready_alert;
 pub use tray::{open_screenshot_on_active, run_tray_command_on_active};
@@ -216,6 +217,7 @@ pub(super) enum SidebarView {
     Search,
     Git,
     Ssh,
+    Docker,
     Java,
 }
 
@@ -226,6 +228,7 @@ impl From<SidebarView> for SidebarPanel {
             SidebarView::Search => Self::Search,
             SidebarView::Git => Self::Git,
             SidebarView::Ssh => Self::Ssh,
+            SidebarView::Docker => Self::Docker,
             SidebarView::Java => Self::Java,
         }
     }
@@ -238,6 +241,7 @@ impl From<SidebarPanel> for SidebarView {
             SidebarPanel::Search => Self::Search,
             SidebarPanel::Git => Self::Git,
             SidebarPanel::Ssh => Self::Ssh,
+            SidebarPanel::Docker => Self::Docker,
             SidebarPanel::Java => Self::Java,
         }
     }
@@ -254,6 +258,10 @@ pub struct IsengardApp {
     sidebar_view: SidebarView,
     /// Aliases from `~/.ssh/config`, reloaded when the SSH strip is shown.
     ssh_hosts: Vec<crate::ssh_hosts::SshHost>,
+    /// The sidebar's Docker view.
+    docker: docker_panel::DockerView,
+    /// Running containers in the RAM / CPU readout.
+    container_rows: Vec<crate::resources::Row>,
     /// Bumps on each query change so stale background searches are ignored.
     search_generation: u64,
     /// Flipped to abort an in-flight `run_search` when a newer query arrives.
@@ -583,6 +591,8 @@ impl IsengardApp {
                 SidebarView::Files
             },
             ssh_hosts: Vec::new(),
+            docker: Default::default(),
+            container_rows: Vec::new(),
             search_generation: 0,
             search_cancel: Arc::new(AtomicBool::new(false)),
             search_hit_decorations: None,

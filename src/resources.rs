@@ -24,6 +24,8 @@ pub enum Bucket {
     Shell(usize),
     /// Anything else we started.
     Other,
+    /// A running Docker container, by name (not our process: `docker stats`).
+    Container(String),
 }
 
 /// One process, as read from the OS.
@@ -174,7 +176,9 @@ pub fn attribute(table: &[ProcInfo], me: u32, roots: &[Root]) -> Usage {
     }
     // What is left under the editor: the agent, or something we do not know.
     for child in children.get(&me).into_iter().flatten() {
-        if owner.contains_key(child) {
+        // A direct `docker` child is the Docker view or the container
+        // readout asking the engine, gone a moment later.
+        if owner.contains_key(child) || by_pid[child].name == "docker" {
             continue;
         }
         let bucket = if agent_like(by_pid[child]) {

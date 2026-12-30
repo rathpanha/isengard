@@ -44,7 +44,7 @@ pub(super) fn menu_row(id: impl Into<ElementId>, cx: &App) -> Stateful<Div> {
 }
 
 /// Like [`menu_row`] but not a click target (no hover fill, no pointer).
-fn plain_row(id: impl Into<ElementId>) -> Stateful<Div> {
+pub(super) fn plain_row(id: impl Into<ElementId>) -> Stateful<Div> {
     h_flex()
         .id(id)
         .w_full()

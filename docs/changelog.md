@@ -3,6 +3,9 @@
 Newest first. Append **one** bullet per change here only — never duplicate in
 status, architecture, or design. See [README.md](README.md).
 
+- **2026-12-30** — Release prep v0.3.42: `Cargo.toml` / `Cargo.lock` bumped, `docs/status.md` header, notes in `docs/releases/v0.3.42.md` (Docker view, containers in RAM · CPU, Java sidebar view). Root README updated.
+- **2026-12-30** — Running Docker containers now count in the RAM · CPU readout: a **Containers** group in the breakdown and in the footer total (`docker stats`, its own 5 s loop).
+- **2026-12-30** — New **Docker** view in the sidebar: containers grouped by Compose project, Start / Stop per row, Start all / Stop all, through the `docker` CLI (native Engine on Linux). UI test `docker_view_starts_and_stops_one_or_all` (fake `docker`) and ignored real-engine test `real_engine_starts_and_stops`; driven in the app on a headless compositor.
 - **2026-12-30** — Services, Maven and Gradle moved from three status-bar popovers into one **Java view** in the left sidebar (foldable sections, remembered per workspace). The status bar keeps the JDK item and import progress. Also cleared three clippy warnings (boxed `Prepared::Start` params, test module order, a unit `let`).
 - **2026-12-28** — Release prep v0.3.41: `Cargo.toml` / `Cargo.lock` bumped, `docs/status.md` header, notes in `docs/releases/v0.3.41.md` (memory trim fix; carries the unpublished 0.3.40 changes, whose `check (macos-15)` job was never assigned a runner). Root README reviewed, no change needed.
 - **2026-12-28** — Freed memory was still not returned: the trim waited for 512 MB above the first sample, and a window closed to the tray has no sampler. It now trims whenever the editor is over 512 MB, and after tabs or the last window close. Found on a live 0.3.39 process holding 180 MB of freed blocks.

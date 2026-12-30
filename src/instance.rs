@@ -277,7 +277,9 @@ mod tests {
             token: Some("tok".into()),
         };
         // Our own pid is skipped, so rename the entry the way another process would have it.
-        let other = reg.path.with_file_name(format!("{}.fake", std::process::id()));
+        let other = reg
+            .path
+            .with_file_name(format!("{}.fake", std::process::id()));
         fs::rename(&reg.path, &other).unwrap();
         assert!(forward_tray(&pick));
         let Ok(Request::Tray(got)) = rx.try_recv() else {
